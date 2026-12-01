@@ -71,3 +71,71 @@ def corners_and_faces(p):
     elif p.topology == 5:
         faces = [[0, i, i + 1] for i in range(1, n - 1)]
     return corners, faces, pair
+
+
+def find_atlas(atlas_dir, gindex, tex_w=None, tex_h=None):
+    """Imagen de atlas recvx_tex_NN_g<Gindex>_f<fmt>.(jpg|png|bmp). Si hay varias versiones prefiere la del tamano de la pieza (necesita Pillow;
+    sin Pillow devuelve la primera)."""
+    import os
+    import re
+    if not atlas_dir:
+        return None
+    rx = re.compile(r'_g%d_f\d+\.(jpg|jpeg|png|bmp)$' % gindex, re.I)
+    cands = [os.path.join(atlas_dir, n) for n in sorted(os.listdir(atlas_dir)) if rx.search(n)]
+    if not cands:
+        return None
+    if tex_w and tex_h:
+        try:
+            from PIL import Image
+            for c in cands:
+                if Image.open(c).size == (tex_w, tex_h):
+                    return c
+        except ImportError:
+            pass
+    return cands[0]
+
+
+def image_size(path):
+    """(ancho, alto) de un .jpg/.png/.bmp leyendo solo la cabecera (sin Pillow). None si no se reconoce."""
+    try:
+        with open(path, 'rb') as f:
+            d = f.read(65536)
+        if d[:8] == b'\x89PNG\r\n\x1a\n':
+            return struct.unpack('>II', d[16:24])
+        if d[:2] == b'BM':
+            w, h = struct.unpack('<ii', d[18:26])
+            return abs(w), abs(h)
+        if d[:2] == b'\xff\xd8':
+            i = 2
+            while i + 9 < len(d):
+                if d[i] != 0xFF:
+                    i += 1
+                    continue
+                m = d[i + 1]
+                if m in (0xD8, 0x01) or 0xD0 <= m <= 0xD7:
+                    i += 2
+                    continue
+                n = struct.unpack('>H', d[i + 2:i + 4])[0]
+                if 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
+                    h, w = struct.unpack('>HH', d[i + 5:i + 9])
+                    return w, h
+                i += 2 + n
+    except OSError:
+        pass
+    return None
+
+
+def find_atlas(atlas_dir, gindex, tex_w=None, tex_h=None):
+    """Volcado de textura recvx_tex_NN_g<Gindex>_f<fmt>.(jpg|png|bmp) de esa Gindex; si hay varios, el que mide tex_w x tex_h."""
+    import os
+    import re
+    if not atlas_dir:
+        return None
+    rx = re.compile(r'_g%d_f\d+\.(jpg|jpeg|png|bmp)$' % gindex, re.I)
+    found = [os.path.join(atlas_dir, n) for n in sorted(os.listdir(atlas_dir)) if rx.search(n)]
+    if tex_w and tex_h:
+        for f in found:
+            if image_size(f) == (tex_w, tex_h):
+                return f
+        return None if found else None
+    return found[0] if found else None

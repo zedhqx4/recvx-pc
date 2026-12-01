@@ -18,16 +18,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import uiuv_common as uc
 
 
-def find_atlas(atlas_dir, gindex):
-    if not atlas_dir:
-        return None
-    rx = re.compile(r'_g%d_f\d+\.(jpg|jpeg|png|bmp)$' % gindex, re.I)
-    for name in sorted(os.listdir(atlas_dir)):
-        if rx.search(name):
-            return os.path.join(atlas_dir, name)
-    return None
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('dump')
@@ -66,7 +56,8 @@ def main():
     mtl = []
     for g in gset:
         mtl += ['newmtl atlas_g%d' % g, 'Kd 1.0 1.0 1.0']
-        img = find_atlas(a.atlas_dir, g)
+        tw_, th_ = next((p.tex_w, p.tex_h) for p in pieces if p.gindex == g)
+        img = uc.find_atlas(a.atlas_dir, g, tw_, th_)
         if img:
             mtl.append('map_Kd ' + os.path.relpath(img, os.path.dirname(os.path.abspath(a.obj))))
         else:

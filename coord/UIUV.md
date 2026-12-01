@@ -1,6 +1,74 @@
 # Registro: UVs de la interfaz 2D (LEER PRIMERO al retomar este tema)
 
-Ultima actualizacion: 2026-11-24 (tarde). Version de codigo: 0.9.223 (rama optimizacion). Usuario prueba en el cuarto de agua / menus.
+> ## >>> PUNTO DE RECUPERACION 2026-11-30 (LEER ESTO PRIMERO; lo de mas abajo es historial) <<<
+> Regla del usuario: no volver a investigar. Continuar desde "9. Siguiente paso concreto". No commit sin autorizacion. No cambiar de rama.
+
+### 1. Estado del repositorio
+- Rama `optimizacion`, HEAD `99853b86` (0.9.224, el remoto es igual). Nada preparado (`git diff --cached` vacio), sin stash.
+- SIN COMMIT (todo hecho tras recibir los volcados):
+  - `M src/ps2/veronica/prog/ps2_dummy.c`: `ui_uv_gs_sample` y `ui_uv_clamp` pasan a 1 por defecto; el acotado tambien limita las UV a la textura (exceso <=2 texels).
+  - `M pc/tools/uiuv_common.py` (+68, `find_atlas` con preferencia de tamano) y `M pc/tools/uiuv_dump_to_obj.py` (usa ese `find_atlas`).
+  - `?? pc/tools/uiuv_analyze.py`, `uiuv_autofix.py`, `uiuv_autotrim.py` (autotrim solapa con autofix; no se ha borrado, decidir).
+  - `?? coord/uiuv_out/` (copia durable): `dumps/` (los 3 volcados), `uiuv_autofix_report.txt`, `ui_uv_table.auto.txt` (28 propuestas SIN validar en conjunto), `ui_uv_table.validated.txt` (solo 2 filas validadas, NO instalada en el juego).
+- La CI compila solo lo que esta en GitHub: nada de lo anterior se puede probar en el juego hasta hacer commit + push (pendiente de autorizacion).
+
+### 2. Entradas y salidas conservadas (no borrar, no regenerar)
+- Originales: `/mnt/user-data/attachments/f521b529-4edc-52da-ae06-7104cf27c5e5/` -> `aeb78985-recvx_uiuvStatusMenu.tsv`, `0a7f3d8f-recvx_uiuvOPTIONS.tsv`, `4c23204a-recvx_uiuvIngamePC.tsv`, `275f21d1-recvx.log`.
+- Atlas: `/tmp/claude-0/-home-claude/f521b529-4edc-52da-ae06-7104cf27c5e5/scratchpad/atlas` (44 archivos `recvx_tex_NN_g<Gindex>_f<fmt>.jpg`). Las 7 imagenes nuevas llegaron con nombre generico y se copiaron asi:
+  `62bdb08d-image.jpg`->`recvx_tex_84_g1073941826_f7`, `40dc4364`->`recvx_tex_09_g2222002_f0`, `b52ed8cc`->`recvx_tex_52_g2147683652_f7`, `05107945`->`recvx_tex_53_g3221425472_f7`,
+  `d918a251`->`recvx_tex_54_g3221425473_f7`, `c2a28743`->`recvx_tex_233_g1073851826_f7`, `839a659f`->`recvx_tex_232_g134327728_f5`; los volcados antiguos con su nombre original quitando el prefijo.
+- Salida de la herramienta: `.../scratchpad/out` (10 `overlay_g*.png`, `ui_uv_table.auto.txt`, `uiuv_autofix_report.txt`).
+  Comando: `python3 pc/tools/uiuv_autofix.py <los 3 tsv> --atlas-dir <scratchpad>/atlas --out-dir <scratchpad>/out`.
+
+### 3. Datos recibidos (resumen; no volver a analizar)
+- Status menu 484 piezas: 454 quads FST, 10 tiras ST, 20 abanicos ST. Gindex: 1073941826 (376), 2147683652 (44), 335744323 (28, 256x256), 3221425472 (22), 100044 (12), 3221425473 (2).
+- OPCIONES 37 piezas, TODAS sprites ST (topologia 6, fst 0, n 2): 2222000 (1024x512, 10 rotulos de texto 287x31), 2222001 (1), 2222002 (26: 24 tiras de pelicula + 2 mitades de fondo).
+- Terminal 54 piezas, TODAS sprites ST: 134327728 (30, teclado/fuente), 1073851826 (23, ventanas), 110001 (1, fondo a pantalla completa).
+- El log de las capturas dice `UI UV: ui_uv_gs_sample=1 ui_uv_clamp=1` (el usuario los activo en el INI).
+- CONCLUSION: se confirma la hipotesis 5. Todo lo que no es el inventario son sprites con ST; `ui_uv_gs_sample` y el recorte (hasta 0.9.222) solo actuaban sobre UV enteras (FST).
+
+### 4. Validacion de las 28 correcciones de `uiuv_autofix` (informe + tabla + overlays + pixeles del atlas g2222002)
+| Cuantas | Piezas | Veredicto | Motivo |
+|---|---|---|---|
+| 2 | `bf6177ecdeab448a` (fondo izq. de OPCIONES, UV 24..321 -> 24..320) y `d5d4d569cb54c9ab` (fondo der., 0..297 -> 296) | VALIDAS | Isla superior: luma ~78 hasta la col 319 y 0-1 desde la 320. Isla inferior: arte hasta la col 295, negro desde la 296. El rectangulo UV incluye 1 texel de negro: es la linea negra vertical del centro. Overlay: el cian abraza el arte. En la GS no se veia porque la mitad derecha empieza en x=320 y tapa esa columna, y se muestreaba en pixel entero. |
+| 5 | `40fa7cd47e7d743b`, `53a4c15f6ff0db7b`, `9298630b94701565`, `79b6e7cecaa2d605` (tiras de pelicula) y `556199dab09f2ff0` (tira del estado) | NO NECESARIAS | Solo "fuera del atlas" (u 513 -> 512). Lo cubre el acotado a la textura de `ps2_dummy.c`; reescribir UV cambia la escala un 0.9%. |
+| 20 | resto de tiras de pelicula (`izq3` y/o `arr1`) | NO VALIDAS | Los 3 texels izquierdos (luma 2, 11, 11) y la fila superior (luma 11) son el BORDE OSCURO DEL FOTOGRAMA (arte), no relleno negro puro (0-1). Recortarlos quita el borde que mostraba la GS y rompe la simetria (la col 511, luma 11, se queda). |
+| 1 | `6f5d256eea87a0a0` (recuadro rojo del estado, UV 432.2..508.2 -> 433..506) | NO VALIDA | Margen negro sobre panel negro; con escala 144/76 (~1.9x) recortar 1+3 texels movería el borde derecho del contorno ~6 px. |
+
+### 5. Las 15 piezas sin atlas utilizable
+- Faltan imagenes de atlas para: Gindex `335744323` (256x256, 28 piezas del menu de estado) y Gindex `110001` (512x512, 1 pieza: fondo de pantalla completa de la terminal, UV 0..320 x 0..240 sobre 640x480). El autofix solo evalua rectangulos alineados; sus 15 caen ahi.
+- INFORMACION QUE FALTA: volcados de textura `recvx_tex_*_g335744323_*` y `recvx_tex_*_g110001_*` (los mismos que el usuario ya sabe generar).
+
+### 6. Revision del diff de `ps2_dummy.c` y si los defaults estan justificados
+- `ui_uv_gs_sample` 0 -> 1: JUSTIFICADO para UV enteras (el usuario vio el inventario bien a 1x sin `ui_uv_crop_*`; datos: 197/200 piezas FST con bordes .5).
+- `ui_uv_clamp` 0 -> 1: JUSTIFICADO para FST (el usuario: "mejora el menu de status"). Para ST (opciones, terminal) NO esta probado en el juego: la hipotesis la apoya (piezas pegadas al borde del atlas con GL_REPEAT) pero falta prueba visual.
+- UV fuera de textura (si exceso <= 2 texels se acota a [0.5, tw-0.5]): JUSTIFICADO por datos (26 piezas con u=513 en atlas de 512) y por el codigo (`pc_renderer.c:1510`: las texturas del juego se crean con `GL_REPEAT`; la GS las dejaba en el ultimo texel). Sin probar en el juego. Riesgo bajo.
+- Revisado en el diff: con `inset`=0 y solo `past_edge` el rectangulo es el bbox sin inset (no-op por dentro).
+- NO hecho (decision del usuario tras probar): `ui_uv_gs_sample` para ST (`ps2_dummy.c` ~1175 sigue con `use_uv`). Los datos no lo exigen: los rotulos ST con u entera salen nitidos con GL a centro de pixel; la GS exacta los suavizaria.
+
+### 7. Pruebas realizadas
+- `python3 pc/tools/test_uiuv_tools.py` tras los cambios: TODO BIEN (con y sin gcc).
+- `uiuv_autofix` sobre los 3 volcados: 337 piezas rectangulares, 15 sin atlas, 28 propuestas (validadas arriba).
+- Pixeles del atlas g2222002: columnas 18..26, 316..324, 292..300, 396..408, 509..511; filas 76..83 y 156..163.
+- Overlays `g2222002` y `g2147683652` revisados a ojo. Comprobado `GL_REPEAT` en `pc_renderer.c:1510`.
+- NO compilado con MSVC ni probado en el juego: el diff de `ps2_dummy.c` esta sin commit.
+
+### 8. Terminal: linea vertical en la barra inferior (x ~ 127.5)
+Dos sprites ST contiguos en g1073851826: izquierdo x 0..128, UV (0,432)-(128,472); derecho x 128..640, UV (0,472)-(512,512). La costura esta en x=128, donde el derecho empieza en u=0.0 del atlas. Hipotesis: bilinear a escala sobre el borde del atlas + `GL_REPEAT` mezcla con la columna 511. La cubre `ui_uv_clamp` en ST (desde 0.9.223). Por verificar en el juego.
+
+### 9. SIGUIENTE PASO CONCRETO
+- HECHO 2026-11-30 (autorizado por el usuario): commits en `optimizacion` (a) herramientas + `coord/uiuv_out` + registro, (b) `ps2_dummy.c` + version 0.9.225, y push. Ver `git log`. Quedan los puntos 3 a 5.
+1. Usuario: AUTORIZAR commit + push en `optimizacion` (nada mas). Sin push la CI no puede compilar el diff.
+2. Claude, con autorizacion: dos commits: (a) herramientas + `coord/uiuv_out` + este registro; (b) `ps2_dummy.c` con version 0.9.225. Decidir si se borra `uiuv_autotrim.py` (redundante).
+3. Usuario prueba 0.9.225 con INI en blanco (sin `ui_uv_crop_*`): OPCIONES (linea central, tiras de pelicula), TERMINAL (barra inferior) e INVENTARIO a 1x y a escala alta. Despues copia `coord/uiuv_out/ui_uv_table.validated.txt` como `ui_uv_table.txt` junto al exe y compara la linea central de OPCIONES.
+4. Si va bien: borrar `pc_snap_uv`, el recorte F10, las claves `ui_uv_crop_*` y los archivos de diagnostico. Si no: captura + `recvx.log` + `recvx_uiuv.tsv` de esa pantalla.
+5. Pendiente de datos: volcados de textura de los Gindex 335744323 y 110001.
+- No generar mas herramientas de diagnostico.
+
+---
+## Historial anterior
+
+(historial) Ultima actualizacion: 2026-11-24 (tarde). Version de codigo: 0.9.223 (rama optimizacion). Usuario prueba en el cuarto de agua / menus.
 
 ## Objetivo del usuario
 UVs de las piezas 2D (menus, inventario, opciones, terminal Umbrella) correctas a 1x Y a escala alta, sin valores `ui_uv_crop_*` generales.
