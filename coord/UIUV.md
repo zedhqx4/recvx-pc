@@ -21,6 +21,13 @@
 >   Probado: gcc compila `pc_uvtable.c`, carga/consulta E OK, `test_uiuv_tools.py` TODO BIEN. NO compilado con MSVC ni en juego.
 > - PRUEBA PENDIENTE: (1) CI 0.9.226; (2) con la tabla `.edges.txt`, menu de estado a escala 3: botones y costuras; si mejora -> fin de (a). Si NO: foto ampliada
 >   del boton a 3x y a 1x ampliado, y no repetir esta hipotesis. (b) sigue siendo dato del juego: si se quiere igualar, filas P con u+1 en las copias derechas (lista en este bloque).
+> - 2026-12-01 17:50 (tras 0.9.226 + tabla E): el usuario dice que el TEXTO de los botones ya esta bien; lo que sigue mal son los CUERPOS de los botones:
+>   rojo = atlas g1073941826 (0,5)-(68,50) (boton sin pulsar: bordes + cuerpo u4..68 v12..44) y verde = (60,264)-(124,296) (boton pulsado, UV 60.5-124.5 v264.5-296.5).
+>   Comprobado (no repetir): (1) pixeles del atlas: cuerpo sin pulsar u4..67 simetrico (46,12,29,162,negro...,163,27,7,47; la linea clara es el texel 7 y el 64);
+>   el pulsado 60..123 lleva su propio marco (34,12,32,136 ... 137,32,10,35). Los bordes derechos (u68 / u124) son arte vecino: cerrados es correcto.
+>   (2) Simulacion a x3 de las 5 piezas del boton con el acotado cerrado vs sin acotar (scratchpad/st/btn_cmp.png): IDENTICAS a simple vista => la causa NO es el acotado/costura.
+>   (3) Las dos capturas del usuario difieren en la nitidez de la linea clara vertical interior (izq/der) del cuerpo; apunta a muestreo de una linea de 1 texel
+>   (fase sub-texel o escala no entera), no a UV mal asignadas. Falta saber: escala/ventana usada y cual captura es 1x. NO tocar mas codigo hasta tener ese dato.
 > - Atlas 1073941826 = `a7641b7e-image.jpg` (recvx_tex_50), 3221425472 etc. ver seccion 2. Compuesto GS-1x generado en scratchpad/st (no repo).
 
 ### 1. Estado del repositorio
