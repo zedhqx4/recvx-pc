@@ -3,6 +3,26 @@
 > ## >>> PUNTO DE RECUPERACION 2026-11-30 (LEER ESTO PRIMERO; lo de mas abajo es historial) <<<
 > Regla del usuario: no volver a investigar. Continuar desde "9. Siguiente paso concreto". No commit sin autorizacion. No cambiar de rama.
 
+> ## >>> ACTUALIZACION 2026-12-01 (prueba del usuario con 0.9.225 + tabla) <<<
+> - RESULTADO: con `ui_uv_table.txt` (las 2 filas validadas) la linea central de OPCIONES queda corregida. "Ya casi esta todo".
+> - Pendiente (solo menu de estado, cuando la escala no es 1x): (a) botones EXIT/FILE/MAP/ITEM ligeramente mal; (b) desfase de ~1 px entre piezas
+>   (pestana "STATUS" y piezas de la derecha). Volcados nuevos: `coord/uiuv_out/dumps/{OptionsMenu1x,OptionsDefaultScale,StatusScreen1x,StatusScreenDefaultScale}.tsv`.
+> - DATOS (no repetir): las piezas crudas de los botones son IDENTICAS a 1x y a escala alta (233 de 238 hashes iguales; las 5 distintas son tiras ST del
+>   fondo), asi que el fallo es de renderizado a escala, no de datos. Todas las posiciones son enteras y las UV FST son .5 (o .0).
+> - (b) es DATO DEL JUEGO: 20+ piezas "copia derecha" de los marcos (x412, x596, x536, x492, y288...) llevan u-1 (o v-1) respecto a su gemela izquierda
+>   (u23.5 vs 24.5, 75.5 vs 76.5, 35.5 vs 36.5, 439.5 vs 440.5, v55.5 vs 56.5, v371.5 vs 372.5); el arte del atlas NO es espejo, asi que no se puede
+>   decidir cual es la "buena" sin vista: la GS a 1x produce el mismo desfase de 1 texel (a escala x3 son 3 px).
+> - (a) hipotesis de trabajo: el acotado por pieza (ui_uv_clamp, inset 0.5 texel) deja escalones duros en las costuras entre piezas contiguas del
+>   mismo arte (los botones son 9 piezas: tiras + cuerpo + bordes con UV contiguas); a 1x no se nota (el centro de pixel cae en el centro del texel).
+>   Solucion en curso: NO acotar (abrir) los bordes de una pieza que tocan en pantalla a otra cuyo arte CONTINUA en el atlas (mismo u/v en la costura).
+>   Se generaran filas `E <hash16> <mascara>` en la tabla (mascara: 1 izq, 2 arriba, 4 der, 8 abajo) con `pc/tools/uiuv_edges.py`; el juego las lee en pc_uvtable.c.
+> - HECHO (sin commit al escribir esto): `pc/tools/uiuv_edges.py` (genera filas E), `pc_uvtable.c/.h` (`pcUiUvEdgeMask`), `ps2_dummy.c` (bloque de acotado respeta la mascara),
+>   0.9.226, `claude_notes.md`. Tabla lista para probar: `coord/uiuv_out/ui_uv_table.edges.txt` (2 P validadas + 53 E) -> como `ui_uv_table.txt` junto al exe.
+>   Probado: gcc compila `pc_uvtable.c`, carga/consulta E OK, `test_uiuv_tools.py` TODO BIEN. NO compilado con MSVC ni en juego.
+> - PRUEBA PENDIENTE: (1) CI 0.9.226; (2) con la tabla `.edges.txt`, menu de estado a escala 3: botones y costuras; si mejora -> fin de (a). Si NO: foto ampliada
+>   del boton a 3x y a 1x ampliado, y no repetir esta hipotesis. (b) sigue siendo dato del juego: si se quiere igualar, filas P con u+1 en las copias derechas (lista en este bloque).
+> - Atlas 1073941826 = `a7641b7e-image.jpg` (recvx_tex_50), 3221425472 etc. ver seccion 2. Compuesto GS-1x generado en scratchpad/st (no repo).
+
 ### 1. Estado del repositorio
 - Rama `optimizacion`, HEAD `99853b86` (0.9.224, el remoto es igual). Nada preparado (`git diff --cached` vacio), sin stash.
 - SIN COMMIT (todo hecho tras recibir los volcados):
