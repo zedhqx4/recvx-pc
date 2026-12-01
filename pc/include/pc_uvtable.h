@@ -26,6 +26,9 @@ int pcUiUvWanted(void);
 /* 1 si la tabla tiene entrada para esta pieza; uv = 2*n floats (u0,v0,u1,v1...) en texels, UV FINALES de cada vertice de origen */
 int pcUiUvTableLookup(const PcUiPiece* piece, float* uv);
 
+/* Mascara de bordes que no se acotan (filas E): 1 = u minimo, 2 = v minimo, 4 = u maximo, 8 = v maximo; 0 si no hay fila */
+int pcUiUvEdgeMask(const PcUiPiece* piece);
+
 /* Durante la rafaga F8: anota la pieza (clave + UV que el juego usaria sin tabla) en recvx_uiuv.tsv, una vez por pieza distinta */
 void pcUiUvCapture(const PcUiPiece* piece, const float* default_uv);
 

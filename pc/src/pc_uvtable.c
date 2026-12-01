@@ -51,6 +51,17 @@ uint64_t pcUiPieceHash(const PcUiPiece* p)
     return h;
 }
 
+/* Filas `E <hash> <mascara>`: bordes de la pieza que NO se acotan (la pieza vecina continua el mismo arte), ver uiuv_edges.py */
+typedef struct EdgeEntry { uint64_t hash; int mask; } EdgeEntry;
+static EdgeEntry* edges;
+static int edge_count;
+
+static int edge_cmp(const void* a, const void* b)
+{
+    const uint64_t x = ((const EdgeEntry*)a)->hash, y = ((const EdgeEntry*)b)->hash;
+    return (x > y) - (x < y);
+}
+
 static int entry_cmp(const void* a, const void* b)
 {
     const uint64_t x = ((const UvEntry*)a)->hash, y = ((const UvEntry*)b)->hash;
@@ -82,6 +93,29 @@ static void table_load(void)
         if (p != NULL) *p = 0;
         p = line;
         while (*p == ' ' || *p == '\t') p++;
+        if (*p == 'E')
+        {
+            static int edge_cap;
+            unsigned long long eh;
+            int mask;
+
+            p++;
+            eh = strtoull(p, &hash_end, 16);
+            if (hash_end == p) { bad++; continue; }
+            p = hash_end;
+            mask = (int)strtol(p, &hash_end, 10);
+            if (hash_end == p || mask <= 0 || mask > 15) { bad++; continue; }
+            if (edge_count == edge_cap)
+            {
+                edge_cap = edge_cap ? edge_cap * 2 : 256;
+                edges = (EdgeEntry*)realloc(edges, (size_t)edge_cap * sizeof(EdgeEntry));
+                if (edges == NULL) { edge_count = 0; edge_cap = 0; continue; }
+            }
+            edges[edge_count].hash = (uint64_t)eh;
+            edges[edge_count].mask = mask;
+            edge_count++;
+            continue;
+        }
         if (*p != 'P') continue;
         p++;
         hash = strtoull(p, &hash_end, 16);
@@ -107,13 +141,14 @@ static void table_load(void)
     }
     fclose(f);
     if (entry_count > 1) qsort(entries, (size_t)entry_count, sizeof(UvEntry), entry_cmp);
-    pcLog("UI UV table: %d piezas desde %s (%d lineas descartadas)", entry_count, path, bad);
+    if (edge_count > 1) qsort(edges, (size_t)edge_count, sizeof(EdgeEntry), edge_cmp);
+    pcLog("UI UV table: %d piezas, %d con bordes abiertos desde %s (%d lineas descartadas)", entry_count, edge_count, path, bad);
 }
 
 int pcUiUvWanted(void)
 {
     if (!table_loaded) table_load();
-    return entry_count > 0 || pcRendererBurstDiag();
+    return entry_count > 0 || edge_count > 0 || pcRendererBurstDiag();
 }
 
 int pcUiUvTableLookup(const PcUiPiece* piece, float* uv)
@@ -128,6 +163,18 @@ int pcUiUvTableLookup(const PcUiPiece* piece, float* uv)
     if (hit == NULL || hit->n != piece->n) return 0;
     memcpy(uv, hit->uv, sizeof(float) * 2u * (size_t)piece->n);
     return 1;
+}
+
+int pcUiUvEdgeMask(const PcUiPiece* piece)
+{
+    EdgeEntry key;
+    const EdgeEntry* hit;
+
+    if (!table_loaded) table_load();
+    if (edge_count == 0) return 0;
+    key.hash = pcUiPieceHash(piece);
+    hit = (const EdgeEntry*)bsearch(&key, edges, (size_t)edge_count, sizeof(EdgeEntry), edge_cmp);
+    return hit != NULL ? hit->mask : 0;
 }
 
 void pcUiUvCapture(const PcUiPiece* piece, const float* default_uv)

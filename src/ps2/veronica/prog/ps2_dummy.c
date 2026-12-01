@@ -1056,6 +1056,7 @@ void Ps2AddPrim2D(unsigned long prim, void* dp, unsigned int num)
         int owned = 0;
         int sprite_expanded = 0;
         int ui_table_hit = 0;
+        int ui_edge_mask = 0;   /* bordes UV sin acotar (fila E de la tabla): la pieza vecina continua el arte */
         float texture_width = 1.0f, texture_height = 1.0f;
         float use_last_pri = ((const float*)dp)[(size_t)(count > 0 ? count - 1 : 0) * 12u + 10u];
 
@@ -1239,6 +1240,8 @@ void Ps2AddPrim2D(unsigned long prim, void* dp, unsigned int num)
                 }
                 ui_table_hit = 1;
             }
+            if (unchanged)
+                ui_edge_mask = pcUiUvEdgeMask(&ui_piece);
         }
         if (state.textured && count > 0)
         {
@@ -1269,8 +1272,20 @@ void Ps2AddPrim2D(unsigned long prim, void* dp, unsigned int num)
             {
                 if (inset)
                 {
-                    if (u1 - u0 >= 1.0f) { u0 += 0.5f; u1 -= 0.5f; } else { u0 = u1 = (u0 + u1) * 0.5f; }
-                    if (v1 - v0 >= 1.0f) { v0 += 0.5f; v1 -= 0.5f; } else { v0 = v1 = (v0 + v1) * 0.5f; }
+                    /* un borde abierto (mascara E) no se acota: el filtro bilineal mezcla con el texel vecino, que es el que
+                     * muestra la pieza contigua (sin escalon duro en la costura a escala > 1x) */
+                    if (u1 - u0 >= 1.0f)
+                    {
+                        if (!(ui_edge_mask & 1)) u0 += 0.5f;
+                        if (!(ui_edge_mask & 4)) u1 -= 0.5f;
+                    }
+                    else { u0 = u1 = (u0 + u1) * 0.5f; }
+                    if (v1 - v0 >= 1.0f)
+                    {
+                        if (!(ui_edge_mask & 2)) v0 += 0.5f;
+                        if (!(ui_edge_mask & 8)) v1 -= 0.5f;
+                    }
+                    else { v0 = v1 = (v0 + v1) * 0.5f; }
                 }
                 if (tw > 1.0f && th > 1.0f)
                 {
