@@ -809,3 +809,9 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 ## 0.9.224 - fix de compilacion de 0.9.223: pc_uvtable.c con `long` nativo
 - CI: C2632 `'__int64' followed by 'long'` en pc_uvtable.c (lineas 76 y 155: `unsigned long long`). pc_prefix.h redefine `long` (long -> long long) en todo archivo salvo los de la lista NATIVE_LONG de pc/tools/common.py. pc_uvtable.c habla con el runtime de C (fopen/strtoull/%llx) y no estaba en la lista. Se anade (como pc_renderer.c y pc_texture.c). Su cabecera solo usa int/float/unsigned, asi que no afecta a los archivos del juego.
 - Regla (ya anotada en 0.9.208): en pc/src/*.c que NO estan en NATIVE_LONG no se puede escribir `long long`; si un archivo nuevo necesita tipos de 64 bits con nombre o printf %ll, anadirlo a NATIVE_LONG.
+
+## 0.9.225 - UV 2D: ui_uv_gs_sample y ui_uv_clamp por defecto, acotado a los limites de la textura
+- Datos reales (volcados F8 de inventario, OPCIONES y terminal): fuera del inventario TODO son sprites con ST; las texturas del juego se crean con GL_REPEAT (pc_renderer.c:1510) y 26 piezas llegan a u=513 en atlas de 512 (envuelven al borde opuesto; la GS hacia CLAMP).
+- ps2_dummy.c: `ui_uv_gs_sample` 0 -> 1 (justificado en UV enteras por la prueba a 1x del usuario); `ui_uv_clamp` 0 -> 1 (justificado en FST; en ST sin probar en juego); si el bbox UV se pasa del borde de la textura <=2 texels se acota a [0.5, tw-0.5].
+- NO incluye gs_sample para ST (decision tras probar) ni las 28 correcciones de uiuv_autofix: solo 2 validas (fondo de OPCIONES, 24..321 -> 320 y 0..297 -> 296), en coord/uiuv_out/ui_uv_table.validated.txt, sin instalar. Detalle y pruebas en coord/UIUV.md.
+- Sin compilar con MSVC ni probado en el juego.

@@ -770,15 +770,15 @@ static float pcFixedUv(float word)
  * del texel 4). GL evalua en el centro del pixel (i+0.5): sin corregir, lee medio texel adelantado (mezcla de dos texels, y con
  * pc_snap_uv, un texel entero). Se evalua en el mismo punto que la GS: uv' = uv(X - 0.5, Y - 0.5) = uv - 0.5 * (duv/dx + duv/dy),
  * con el gradiente en pixeles del juego (antes del ajuste de widescreen). Vale para cualquier escala, orientacion o espejo.
- * ui_uv_gs_sample=1 lo activa y desactiva pc_snap_uv y el recorte; 0 deja la ruta anterior. */
+ * ui_uv_gs_sample=1 (por defecto) lo activa y desactiva pc_snap_uv y el recorte; 0 deja la ruta anterior. */
 static int pcUiGsSample(void)
 {
     static int mode = -1;
 
     if (mode < 0)
     {
-        mode = pcIniGetInt("ui_uv_gs_sample", 0) != 0;
-        pcLog("UI UV: ui_uv_gs_sample=%d ui_uv_clamp=%d", mode, pcIniGetInt("ui_uv_clamp", 0));
+        mode = pcIniGetInt("ui_uv_gs_sample", 1) != 0;
+        pcLog("UI UV: ui_uv_gs_sample=%d ui_uv_clamp=%d", mode, pcIniGetInt("ui_uv_clamp", 1));
     }
     return mode;
 }
@@ -1242,28 +1242,47 @@ void Ps2AddPrim2D(unsigned long prim, void* dp, unsigned int num)
         }
         if (state.textured && count > 0)
         {
-            /* Piezas 2D (UV enteras) cortadas de un atlas: ampliadas, el filtrado en su borde mezclaria la pieza vecina del atlas.
-             * Solo pueden muestrear sus propios texels: desde medio texel dentro de su rectangulo UV (lo que hacia el renderer
-             * GS de pc-port). Tambien las piezas 2D con ST (FST=0): ui_uv_clamp las acota igual.
-             * Las piezas con entrada en la tabla de UV siempre se acotan. */
+            /* Piezas 2D cortadas de un atlas. Ampliadas, el filtrado en su borde mezclaria la pieza vecina: solo pueden muestrear sus
+             * propios texels, desde medio texel dentro de su rectangulo UV (lo que hacia el renderer GS de pc-port). Se hace con
+             * ui_uv_clamp (1 por defecto) y siempre con las piezas de la tabla de UV.
+             * Ademas ninguna pieza muestrea fuera de la textura: varias (la tira de pelicula del menu de opciones, el texto lateral del
+             * menu de estado) llegan a u = 513 en una textura de 512 y GL las envolvia (REPEAT) hacia el borde opuesto del atlas; la GS
+             * las dejaba en el ultimo texel (CLAMP). Sobrepasar el borde por poco (2 texels como mucho) es un CLAMP, no un REPEAT. */
             static int uv_clamp_mode = -1;
+            float u0 = vertices[0].u, v0 = vertices[0].v, u1 = u0, v1 = v0;
+            const float tw = texture_width, th = texture_height;
+            int k, inset, past_edge;
 
             if (uv_clamp_mode < 0)
-                uv_clamp_mode = pcIniGetInt("ui_uv_clamp", 0);
-            if ((uv_clamp_mode != 0) || ui_table_hit)
+                uv_clamp_mode = pcIniGetInt("ui_uv_clamp", 1);
+            for (k = 1; k < count; k++)
             {
-                float u0 = vertices[0].u, v0 = vertices[0].v, u1 = u0, v1 = v0;
-                int k;
-
-                for (k = 1; k < count; k++)
+                if (vertices[k].u < u0) u0 = vertices[k].u;
+                if (vertices[k].u > u1) u1 = vertices[k].u;
+                if (vertices[k].v < v0) v0 = vertices[k].v;
+                if (vertices[k].v > v1) v1 = vertices[k].v;
+            }
+            past_edge = ((u1 > tw + 0.01f) && (u1 <= tw + 2.0f)) || ((v1 > th + 0.01f) && (v1 <= th + 2.0f)) ||
+                        ((u0 < -0.01f) && (u0 >= -2.0f)) || ((v0 < -0.01f) && (v0 >= -2.0f));
+            inset = (uv_clamp_mode != 0) || ui_table_hit;
+            if (inset || past_edge)
+            {
+                if (inset)
                 {
-                    if (vertices[k].u < u0) u0 = vertices[k].u;
-                    if (vertices[k].u > u1) u1 = vertices[k].u;
-                    if (vertices[k].v < v0) v0 = vertices[k].v;
-                    if (vertices[k].v > v1) v1 = vertices[k].v;
+                    if (u1 - u0 >= 1.0f) { u0 += 0.5f; u1 -= 0.5f; } else { u0 = u1 = (u0 + u1) * 0.5f; }
+                    if (v1 - v0 >= 1.0f) { v0 += 0.5f; v1 -= 0.5f; } else { v0 = v1 = (v0 + v1) * 0.5f; }
                 }
-                if (u1 - u0 >= 1.0f) { u0 += 0.5f; u1 -= 0.5f; } else { u0 = u1 = (u0 + u1) * 0.5f; }
-                if (v1 - v0 >= 1.0f) { v0 += 0.5f; v1 -= 0.5f; } else { v0 = v1 = (v0 + v1) * 0.5f; }
+                if (tw > 1.0f && th > 1.0f)
+                {
+                    if (u0 < 0.5f) u0 = 0.5f;
+                    if (u0 > tw - 0.5f) u0 = tw - 0.5f;
+                    if (u1 < 0.5f) u1 = 0.5f;
+                    if (u1 > tw - 0.5f) u1 = tw - 0.5f;
+                    if (v0 < 0.5f) v0 = 0.5f;
+                    if (v0 > th - 0.5f) v0 = th - 0.5f;
+                    if (v1 < 0.5f) v1 = 0.5f;
+                    if (v1 > th - 0.5f) v1 = th - 0.5f;
+                }
                 state.uv_clamp = 1;
                 state.uv_clamp_rect[0] = u0; state.uv_clamp_rect[1] = v0;
                 state.uv_clamp_rect[2] = u1; state.uv_clamp_rect[3] = v1;
