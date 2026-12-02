@@ -849,3 +849,7 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 ## 0.9.233 - G5 paso 3: comentarios y etiqueta de log obsoletos
 - Comentarios que nombraban helpers ya retirados (`Ps2BindTextureState`, `LoadToVram`, `Ps2DrawOTagSub`, `SCE_GS_MODULATE`) ahora dicen "antiguo ... (retirado)". Etiqueta del log de perfil: `Send_Tim2_dataEx ms` -> `Upload ms` (game.c:413). Nada ejecutable cambia.
 - Siguiente: paso 2 (PcPrim3D -> PcPrim3DMode con campos con nombre).
+
+## 0.9.234 - G5 paso 2: PcPrim3D -> PcPrim3DMode con constructor
+- `ps2_dummy.c`: tipo renombrado a `PcPrim3DMode`; nuevo `pcPrim3DModeMake(floating_color, shadow_mask, ot, ot_z)` y los 5 inicializadores posicionales (Ps2AddPrim3D, ...Strip, ...Prio/albinoid, ...Mod, ...ExI) lo usan con los mismos valores. Sin cambios de comportamiento; C89 (sin inicializadores designados).
+- Si la CI falla aqui: revertir este commit. Siguiente: medicion de codigo inalcanzable (C4702) y pasos 6/4/5 del plan.

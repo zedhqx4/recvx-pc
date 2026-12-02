@@ -837,7 +837,18 @@ typedef struct {
     int shadow_mask;        /* contexto 2 (volumen de sombra): sin prueba de alfa ni niebla, siempre inmediato */
     PcOtPolicy ot;
     float ot_z;             /* PC_OT_FIXED */
-} PcPrim3D;
+} PcPrim3DMode;
+
+/* Constructor con nombre: evita inicializadores posicionales (el orden de los campos ya no importa a quien llama). */
+static PcPrim3DMode pcPrim3DModeMake(int floating_color, int shadow_mask, PcOtPolicy ot, float ot_z)
+{
+    PcPrim3DMode m;
+    m.floating_color = floating_color;
+    m.shadow_mask = shadow_mask;
+    m.ot = ot;
+    m.ot_z = ot_z;
+    return m;
+}
 
 
 /* Ps2AddOT: con Ps2_ice_flag las texturas de hielo se ordenan con Z >> 12 en lugar de Z >> 4. */
@@ -923,7 +934,7 @@ static float pcFtoi0Sat(float x)
 /* Cola final: vertices ya en pantalla (+ kick y Z de la GS por vertice) -> renderer nativo.
  * La usan el empaquetador del EE (pcSubmitPrepared3D) y pcSubmitStrip3D. */
 static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices, const unsigned char* kick, const float* gs_z,
-                             unsigned int count, const PcPrim3D* mode, float average_z, float tex_width, float tex_height,
+                             unsigned int count, const PcPrim3DMode* mode, float average_z, float tex_width, float tex_height,
                              unsigned int texture, int screen_space)
 {
     PcNativeVertex* assembled;
@@ -1004,9 +1015,9 @@ done:
     return;
 }
 
-static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned int count, const PcPrim3D* mode);
+static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned int count, const PcPrim3DMode* mode);
 
-static void pcSubmitPrepared3D(unsigned long prim, const void* data, unsigned int count, const PcPrim3D* mode)
+static void pcSubmitPrepared3D(unsigned long prim, const void* data, unsigned int count, const PcPrim3DMode* mode)
 {
     const float* source = (const float*)data;
     uint32_t* packed;
@@ -1111,7 +1122,7 @@ static void pcStrips3DRecord(int kind, int gpu, double convert_ms, double submit
  * entre 0 y 65534, color y niebla FTOI0 saturados, S,T en texels. En la CPU quedan solo lo que decide el CPU de verdad: el kick
  * (filtro de recorte ADC de 6 bits) y, solo con ABE, la Z media del OT. El color entero (floating_color=0) se pasa como float
  * 0..255 (mascara 0xFF) para no depender de que la GPU conserve patrones de bits denormales. */
-static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned int count, const PcPrim3D* mode)
+static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned int count, const PcPrim3DMode* mode)
 {
     const float* s = (const float*)data;
     PcNativeVertex* vertices;
@@ -1180,7 +1191,7 @@ static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned
     if (profile) pcStrips3DRecord(1, 1, t_conv - t_start, pcGameProfileNowMs() - t_conv, count);
 }
 
-static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int count, const PcPrim3D* mode)
+static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int count, const PcPrim3DMode* mode)
 {
     const float* rec = (const float*)data;
     PcNativeVertex* vertices;
@@ -1339,7 +1350,7 @@ void Ps2AddPrim3D(unsigned long prim, void* dp, unsigned int num)
     } 
 
     {
-        PcPrim3D mode = { 0, 0, PC_OT_AVERAGE, 0.0f };
+        PcPrim3DMode mode = pcPrim3DModeMake(0, 0, PC_OT_AVERAGE, 0.0f);
         pcPrimDiag("Ps2AddPrim3D", prim, dp, num);
         pcSubmitPrepared3D(prim, dp, num, &mode);
         return;
@@ -1383,7 +1394,7 @@ void Ps2AddPrim3DEx(unsigned long prim, void* dp, unsigned int num)
     } 
 
     {
-        PcPrim3D mode = { 1, 0, PC_OT_AVERAGE, 0.0f };
+        PcPrim3DMode mode = pcPrim3DModeMake(1, 0, PC_OT_AVERAGE, 0.0f);
         pcSubmitStrip3D(prim, dp, num, &mode);
         return;
     }
@@ -1434,7 +1445,7 @@ void Ps2AddPrim3DEx1P(unsigned long prim, void* dp, unsigned int num)
     } 
 
     {
-        PcPrim3D mode = { 1, 0, (Ps2_albinoid_flag == 0) ? PC_OT_FIXED : PC_OT_IMMEDIATE, Ps2AddPrimPrio };
+        PcPrim3DMode mode = pcPrim3DModeMake(1, 0, (Ps2_albinoid_flag == 0) ? PC_OT_FIXED : PC_OT_IMMEDIATE, Ps2AddPrimPrio);
         pcSubmitStrip3D(prim, dp, num, &mode);
         return;
     }
@@ -1446,7 +1457,7 @@ void Ps2AddPrim3DMod(unsigned long prim, void* dp, unsigned int num)
     
     
     {
-        PcPrim3D mode = { 1, 1, PC_OT_IMMEDIATE, 0.0f };
+        PcPrim3DMode mode = pcPrim3DModeMake(1, 1, PC_OT_IMMEDIATE, 0.0f);
         pcPrimDiag("Ps2AddPrim3DMod", prim, dp, num);
         pcSubmitPrepared3D(prim, dp, num, &mode);
         return;
@@ -1877,7 +1888,7 @@ void Ps2AddPrim3DExI(unsigned long prim, void* dp, unsigned int num)
     } 
 
     {
-        PcPrim3D mode = { 1, 0, PC_OT_PER_TRIANGLE, 0.0f };
+        PcPrim3DMode mode = pcPrim3DModeMake(1, 0, PC_OT_PER_TRIANGLE, 0.0f);
         pcSubmitStrip3D(prim, dp, num, &mode);
         return;
     }
