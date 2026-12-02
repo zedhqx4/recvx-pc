@@ -33,7 +33,15 @@
 >   (la linea clara de 1 texel alrededor del negro): a 3x la linea derecha sale ~40% mas debil (68 frente a 113 en el pico) y la izquierda igual => desfase sub-pixel, no UV mal
 >   asignadas. Una simulacion simple (render a 3x + reescalado lineal 1920->1280) NO reproduce la asimetria (izq 128, der 129), asi que la causa exacta sigue sin probar.
 >   PRUEBA PROPUESTA (sin codigo): scale=2 con ventana 1280x960 (blit 1:1, sin reescalado final). Si ahi coincide con 1x, la diferencia viene del reescalado final 1.5:1, no del mapeo.
-> - Atlas 1073941826 = `a7641b7e-image.jpg` (recvx_tex_50), 3221425472 etc. ver seccion 2. Compuesto GS-1x generado en scratchpad/st (no repo).
+> - 2026-12-01 18:20: prueba del usuario: scale=2 + ventana 1280x960 se ve "mal" (5762a796); scale=3 + ventana 640x480 se ve bien (dbef3ccc). Perfil de pixeles de la captura 1280
+>   frente a una simulacion bilineal ideal 2x del atlas (fila v28): la POSICION de la linea clara coincide (pico en el mismo indice), pero la captura muestra un segundo bulto
+>   (73 en el texel 6, donde el atlas tiene 29) => linea "doble". No es un fallo de mapeo del cuerpo: la pieza de rotulo (u400..456,v424..440) lleva su propio marco claro y se
+>   dibuja encima. A 640 con render x3 la linea de 1 texel queda en 1 px y se funde; a 2 px/texel se ve. No se ha encontrado error de UV en cuerpos de botones. Falta una captura de
+>   REFERENCIA (GS/emulador) del mismo recorte para saber que aspecto es el esperado. No repetir esta comprobacion.
+> - 2026-12-01 18:40: el usuario aporta capturas de Dolphin (GameCube, 1920x1580, interno 640x528) y Flycast (Dreamcast, 1280x960 entero): en ambos los botones salen limpios; en emuladores
+>   de PS2 se ve igual de "mal" que en el port. => la causa esta en los DATOS/ARTE de PS2 (el rotulo u400..456 incluye 1 texel de marco claro por lado: doble linea a escala), no en el render del port.
+>   Preparada (OPCIONAL, estetica, sin codigo): `coord/uiuv_out/ui_uv_table.labels_trim.txt` = tabla E + 4 filas P que recortan 1 texel por lado de los 4 rotulos (56 -> 54 texels sobre 56 px, +3.7%).
+> > - Atlas 1073941826 = `a7641b7e-image.jpg` (recvx_tex_50), 3221425472 etc. ver seccion 2. Compuesto GS-1x generado en scratchpad/st (no repo).
 
 ### 1. Estado del repositorio
 - Rama `optimizacion`, HEAD `99853b86` (0.9.224, el remoto es igual). Nada preparado (`git diff --cached` vacio), sin stash.
