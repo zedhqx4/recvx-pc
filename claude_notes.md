@@ -879,3 +879,4 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 
 ## 2026-12-02 - Datos de monitor para el plan FPS
 - Usuario: monitor 60 Hz sin VRR. Objetivo practico 60 fps (1 intermedio). Latencia extra a 60 fps ~16.7 ms (no 33). Registrado en `coord/PLAN_FPS.md` s.5.
+- Usuario: ninguna escena lenta, solo la cadencia de 30 fps. F0 reducido a confirmar margen y medir coste de captura/replay (`coord/PLAN_FPS.md` s.5). Plan FPS listo; no se ha tocado codigo.

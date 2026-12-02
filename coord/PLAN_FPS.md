@@ -37,7 +37,7 @@ Descartado: (a) subir la logica a 60/120 Hz (ver s.1); (b) extrapolar (artefacto
 ## 5. Datos del usuario (respondidos 2026-12-02)
 - Monitor: **60 Hz, sin G-Sync ni FreeSync**. Consecuencia: con vsync no se ve nada por encima de 60 y sin vsync hay tearing => **objetivo practico = 60 fps** (30 -> 60, 1 intermedio por fotograma real). 120/240 quedan en el diseno solo para otro monitor; F4 se simplifica a `fps_target=60` (y mantener 30 = apagado).
 - Latencia: con k presentaciones por fotograma logico, B se muestra ~(k-1)/k x 33.4 ms mas tarde que ahora: **k=2 (60 fps) = 16.7 ms**, k=4 = 25 ms, k=8 = 29 ms. Es opt-in (`frame_interp`), apagado por defecto.
-- Pendiente: escenas donde mas se nota la lentitud (ademas de la sala del agua) para F0.
+- Escenas lentas: ninguna; el juego corre al tope de 30 fps en todas partes ("solo que corre a 30fps"). El problema es la cadencia, no el rendimiento: F0 se reduce a confirmar el margen del fotograma real (CPU/GPU < 33 ms) en las 5 escenas de siempre (menu, sala normal, sala del agua, combate, FMV) y a medir el coste de la captura/replay (F2), que es lo que decide si 60 fps interpolados caben.
 - Con 60 Hz y CPU hilo unico, F0 decide ademas si el fotograma real cabe en 33 ms en todas las escenas (si no, el 60 interpolado tambien tropieza).
 
 ## 6. Reglas
