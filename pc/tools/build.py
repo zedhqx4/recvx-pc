@@ -100,7 +100,7 @@ def main():
         f.write("\n".join('"%s"' % o for o in objs))
     # a Windows program (no console window) that still starts at main(); RECVX_CONSOLE=1 opens one
     link = ["link", "/nologo", "/DEBUG", "/SUBSYSTEM:WINDOWS", "/ENTRY:mainCRTStartup", "/MACHINE:X86", "/OUT:" + EXE,
-            "/LIBPATH:" + os.path.join(sdl, "lib", "x86"), "SDL3.lib", "@" + rsp]
+            "/LIBPATH:" + os.path.join(sdl, "lib", "x86"), "SDL3.lib", "windowscodecs.lib", "ole32.lib", "@" + rsp]
     r = msvc.run(link, capture_output=True, text=True, errors="replace", cwd=common.ROOT)
     out = r.stdout + r.stderr
     with open(os.path.join(common.BUILD, "link.log"), "w") as f:
