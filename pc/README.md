@@ -123,13 +123,14 @@ The native texture loader can replace a decoded TIM2 texture with an RGBA PNG be
 to the OpenGL renderer. This first experiment deliberately requires the PNG to have **the same
 width and height as the original texture**; HD scaling and UV remapping are not implemented yet.
 
-- Default folder: `textures/` next to `recvx.exe`.
+- Default lookup: `textures/` next to `recvx.exe`; if absent, also checks `textures/` relative to the process working directory.
 - Optional folder override: set `RECVX_HDTEX` to the replacement directory.
 - File name: `g<Gindex>_f<PictFormat>_b<bank>.png`.
 - Example: `g2222002_f0_b0.png`.
 - PNG alpha is used by the native renderer. If the file is missing, unreadable, or has different
   dimensions, recvx falls back to the original TIM2 texture.
 - Replacements are cached with the native texture. Restart the game after adding or changing PNGs.
+- `recvx.log` reports the exact candidate path, missing files, PNG decode errors, and dimension mismatches for each texture Gindex.
 
 This loader uses Windows Imaging Component (WIC), which is part of Windows; no extra image library
 needs to be installed. The original TIM2 decoding path remains the fallback and is otherwise
