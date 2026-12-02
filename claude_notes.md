@@ -861,3 +861,6 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 ## 0.9.235 - G5 medicion de codigo inalcanzable (sin tocar codigo del juego)
 - Nuevo `pc/tools/unreachable.py`: compila todo con `/O2 /w34702` a una carpeta temporal y escribe `build_pc/unreachable_c4702.txt` (total, por archivo, lineas). Nuevo workflow `.github/workflows/unreachable-report.yml` (manual y al subir cambios de esos dos archivos a `optimizacion`): ejecuta la herramienta, imprime las primeras 60 lineas en el log y sube el informe como artefacto `unreachable-c4702`.
 - No ejecutado localmente (sin MSVC). Cada linea del informe = inicio de un tramo inalcanzable; revisar a mano antes de borrar (G4 s.7: no mezclar con codigo vivo). Siguiente: con el informe, borrar por archivo en commits separados.
+
+## 2026-12-02 - Resultado medicion C4702 (0.9.235)
+- CI run 46879592729: 34 lineas en 7 archivos (ps2_SaveScreen.c 15, ps2_LoadScreen.c 14, 5 archivos con 1). Son stubs de memory card con `return;` inicial. Detalle y decision pendiente en `coord/PLAN_G5_CAPAS.md` s.5. El artefacto no se pudo bajar (proxy); se leyo el log con `gh run view --log`.

@@ -38,3 +38,14 @@ No hay una cifra actual de codigo inalcanzable. Metodo propuesto (sin ejecutar n
 - Compilacion real solo por CI de Windows del usuario; cada paso termina con version nueva en `pc/res/version.h`, nota en `claude_notes.md` y prueba corta del usuario (menus, 3D, sombras, video si se toca movie).
 - Orden recomendado: 1 -> 3 -> 2 -> (medicion s.3) -> 6 -> 4 -> 5. Los pasos 1 y 3 no cambian codigo ejecutable.
 - Asistente GPT (`optimizacion-gpt`): puede encargarse del paso 1 y de la medicion s.3 con el mismo formato de informe en `coord/reports/G5.md`.
+
+## 5. RESULTADO de la medicion C4702 (CI run 46879592729, 0.9.235, 2026-12-02)
+34 lineas en 7 archivos, 0 fuentes sin compilar. Cada linea = inicio de un tramo inalcanzable (el tamano del tramo NO esta medido):
+| Archivo | Lineas marcadas |
+|---|---|
+| `ps2_SaveScreen.c` | 15 (466 832 1740 1761 1766 1768 1779 1782 1784 1793 1795 1807 1819 1821 1829) |
+| `ps2_LoadScreen.c` | 14 (357 1040 1061 1066 1068 1079 1082 1084 1093 1095 1107 1119 1121 1129) |
+| `en01.c` 4860, `en09.c` 2575, `ps2_NaTextureFunction.c` 805, `ps2_SystemLoadScreen.c` 451, `ps2_SystemSaveScreen.c` 527 | 1 cada uno |
+Lectura: las marcas de Load/SaveScreen son stubs de memory card con `return;` al inicio (p.ej. `SetDispLoadSelectMessage`, `CheckDispLoadMemoryCard`): el cuerpo original queda detras del `return`. Es el patron "colas tras return PC" de G4 s.7; el resto del arbol ya esta limpio (no hay mas tramos que el compilador pueda probar inalcanzables).
+Limites: C4702 no ve codigo detras de condiciones en tiempo de ejecucion (`if (0)`-style por flags) ni funciones sin llamadores. Para eso: grep de funciones sin referencias (siguiente paso opcional).
+Decision pendiente del usuario: borrar los cuerpos tras `return;` en esas pantallas (referencia de decompilacion perdida; sin efecto en el juego) o dejarlos como documentacion del original.
