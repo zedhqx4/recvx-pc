@@ -59,6 +59,8 @@
 >   rotulo u400..455: alfa 128 en TODO (negro opaco), texel u400 claro (184), v424 oscuro, v439 claro-ish (57). Rotulo y56..76 cubre el hueco (y61..74) y 1 fila arriba / 2 abajo.
 >   Hecho 0.9.228 (sin commit): `ui_premul_filter=2` (mascara alfa sin filtrar, del texel mas cercano). PRUEBA: poner ui_premul_filter=2 en el INI y comparar con 1. Si no quita la linea doble,
 >   falta explicar la diferencia de ORDEN/posicion del rotulo respecto al cuerpo (el rotulo cubre filas de la linea interior) -> pedir captura GC/DC mas ampliada o logs de orden de dibujo.
+> > - 2026-12-01 23:15 RESULTADO: `ui_premul_filter=2` ARREGLA los botones (usuario: "parece que se arreglo"). 0.9.229 lo deja como defecto. Resuelto (a). Pendiente solo: (b) desfase 1 px de piezas
+>   (dato del juego, opcional), confirmar inventario/terminal/opciones con el nuevo filtro, y si todo OK retirar pc_snap_uv / F10 / ui_uv_crop_* y herramientas de diagnostico.
 > > - Atlas 1073941826 = `a7641b7e-image.jpg` (recvx_tex_50), 3221425472 etc. ver seccion 2. Compuesto GS-1x generado en scratchpad/st (no repo).
 
 ### 1. Estado del repositorio
