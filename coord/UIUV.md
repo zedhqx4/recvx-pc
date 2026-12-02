@@ -61,6 +61,8 @@
 >   falta explicar la diferencia de ORDEN/posicion del rotulo respecto al cuerpo (el rotulo cubre filas de la linea interior) -> pedir captura GC/DC mas ampliada o logs de orden de dibujo.
 > > - 2026-12-01 23:15 RESULTADO: `ui_premul_filter=2` ARREGLA los botones (usuario: "parece que se arreglo"). 0.9.229 lo deja como defecto. Resuelto (a). Pendiente solo: (b) desfase 1 px de piezas
 >   (dato del juego, opcional), confirmar inventario/terminal/opciones con el nuevo filtro, y si todo OK retirar pc_snap_uv / F10 / ui_uv_crop_* y herramientas de diagnostico.
+> > - 2026-12-01 23:35 (usuario eligio incrustar): 0.9.230 = tabla por defecto dentro de `pc_uvtable.c` (`default_rows[]`, 2 P + 53 E). El archivo externo `ui_uv_table.txt` solo sustituye/anade filas. Para
+>   regenerarla: `uiuv_edges.py ... -o ui_uv_table.edges.txt --base ui_uv_table.validated.txt` y pegar las filas en `default_rows[]`. PENDIENTE: confirmar que las filas E siguen haciendo falta con ui_premul_filter=2.
 > > - Atlas 1073941826 = `a7641b7e-image.jpg` (recvx_tex_50), 3221425472 etc. ver seccion 2. Compuesto GS-1x generado en scratchpad/st (no repo).
 
 ### 1. Estado del repositorio
