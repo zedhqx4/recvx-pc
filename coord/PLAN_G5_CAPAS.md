@@ -49,3 +49,11 @@ No hay una cifra actual de codigo inalcanzable. Metodo propuesto (sin ejecutar n
 Lectura: las marcas de Load/SaveScreen son stubs de memory card con `return;` al inicio (p.ej. `SetDispLoadSelectMessage`, `CheckDispLoadMemoryCard`): el cuerpo original queda detras del `return`. Es el patron "colas tras return PC" de G4 s.7; el resto del arbol ya esta limpio (no hay mas tramos que el compilador pueda probar inalcanzables).
 Limites: C4702 no ve codigo detras de condiciones en tiempo de ejecucion (`if (0)`-style por flags) ni funciones sin llamadores. Para eso: grep de funciones sin referencias (siguiente paso opcional).
 Decision pendiente del usuario: borrar los cuerpos tras `return;` en esas pantallas (referencia de decompilacion perdida; sin efecto en el juego) o dejarlos como documentacion del original.
+
+## 6. CIERRE G5 (2026-12-02)
+Hechos: pasos 1, 2, 3 (0.9.232-0.9.234, verificados por el usuario), medicion C4702 (0.9.235) y retirada de restos sin referencias (0.9.236).
+DECIDIDO DEJAR (no volver a plantear salvo migracion de API):
+- Cuerpos tras `return;` en pantallas de memory card (documentacion del original).
+- `setImageTag` (`pc_movie.c`) y `test_tag`: ya es subida nativa a OpenGL; solo el nombre y 2 parametros ignorados son residuo de PS2 (~22 KB estaticos). Renombrar a `pcMovieUploadFrame(void)` cuando se migre el renderer.
+- `sceGsTex0/1` en cabeceras TIM2: el layout debe conservarse; el cambio seria solo de nombre.
+- Shims `sceSif*`/`sceFs*` de `pc_iop.c`, `ADXT_Entry*`, `pcWritePng`, `pcOsLogStack`.
