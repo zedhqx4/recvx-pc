@@ -853,3 +853,7 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 ## 0.9.234 - G5 paso 2: PcPrim3D -> PcPrim3DMode con constructor
 - `ps2_dummy.c`: tipo renombrado a `PcPrim3DMode`; nuevo `pcPrim3DModeMake(floating_color, shadow_mask, ot, ot_z)` y los 5 inicializadores posicionales (Ps2AddPrim3D, ...Strip, ...Prio/albinoid, ...Mod, ...ExI) lo usan con los mismos valores. Sin cambios de comportamiento; C89 (sin inicializadores designados).
 - Si la CI falla aqui: revertir este commit. Siguiente: medicion de codigo inalcanzable (C4702) y pasos 6/4/5 del plan.
+
+## 2026-12-02 - Verificacion usuario de 0.9.234
+- El usuario compilo y probo 0.9.234 (incluye pasos G5 1, 2 y 3): "todo bien aparentemente". Pasos 1-3 cerrados.
+- Pendiente del plan G5: medicion C4702, movie setImageTag (requiere prueba de intro), sceGsTex0/1 (opcional).
