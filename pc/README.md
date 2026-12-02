@@ -117,6 +117,24 @@ Environment variables for testing:
 | `RECVX_SNDLOG=1` | log sound sequence starts, rejected sequences, sequence uploads and reverb changes |
 | `RECVX_MCLOG=1` | log save-folder (memory card) calls |
 
+## Experimental external PNG texture replacements
+
+The native texture loader can replace a decoded TIM2 texture with an RGBA PNG before it is uploaded
+to the OpenGL renderer. This first experiment deliberately requires the PNG to have **the same
+width and height as the original texture**; HD scaling and UV remapping are not implemented yet.
+
+- Default folder: `textures/` next to `recvx.exe`.
+- Optional folder override: set `RECVX_HDTEX` to the replacement directory.
+- File name: `g<Gindex>_f<PictFormat>_b<bank>.png`.
+- Example: `g2222002_f0_b0.png`.
+- PNG alpha is used by the native renderer. If the file is missing, unreadable, or has different
+  dimensions, recvx falls back to the original TIM2 texture.
+- Replacements are cached with the native texture. Restart the game after adding or changing PNGs.
+
+This loader uses Windows Imaging Component (WIC), which is part of Windows; no extra image library
+needs to be installed. The original TIM2 decoding path remains the fallback and is otherwise
+unchanged.
+
 ## Tools
 
 ```bash
