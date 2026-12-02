@@ -1,5 +1,10 @@
 /* Native TIM2 asset loader. Decodes source image/CLUT data directly into linear RGBA
  * and uploads a standalone OpenGL texture; it has no GS VRAM, TEX0 packet or GIF dependency. */
+#define COBJMACROS
+#include <windows.h>
+#include <wincodec.h>
+#include <objbase.h>
+
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +25,7 @@ typedef struct {
     unsigned short width, height;
     unsigned char image_type, clut_type, pict_format;
     unsigned int texture;
+    unsigned char is_replacement;
     int used;
 } PcNativeTextureEntry;
 
@@ -287,6 +293,7 @@ static struct {
     unsigned int bank;
     unsigned long long frame, clut_generation;
     unsigned int texture;
+    int is_replacement;
     int valid;
 } bind_memo;
 
@@ -506,6 +513,151 @@ static int log_once(unsigned int gindex, unsigned int reason)
     return 1;
 }
 
+
+/* Load PNG replacements through Windows Imaging Component (WIC). The first prototype keeps
+ * the original logical dimensions so texture coordinates and UV behavior remain unchanged. */
+static int decode_png_rgba(const char* path, unsigned char** rgba_out,
+                           unsigned int* width_out, unsigned int* height_out)
+{
+    HRESULT hr;
+    int com_initialized = 0;
+    int result = -1;
+    int wide_length;
+    WCHAR* wide_path = NULL;
+    IWICImagingFactory* factory = NULL;
+    IWICBitmapDecoder* decoder = NULL;
+    IWICBitmapFrameDecode* frame = NULL;
+    IWICFormatConverter* converter = NULL;
+    UINT width = 0, height = 0, stride, bytes;
+    unsigned char* pixels = NULL;
+
+    if (path == NULL || rgba_out == NULL || width_out == NULL || height_out == NULL)
+        return -1;
+
+    *rgba_out = NULL;
+    *width_out = *height_out = 0;
+
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (SUCCEEDED(hr))
+        com_initialized = 1;
+    else if (hr != RPC_E_CHANGED_MODE)
+        goto done;
+
+    wide_length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (wide_length <= 0)
+        goto done;
+    wide_path = (WCHAR*)malloc((size_t)wide_length * sizeof(WCHAR));
+    if (wide_path == NULL)
+        goto done;
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide_path, wide_length) <= 0)
+        goto done;
+
+    hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
+                          &IID_IWICImagingFactory, (void**)&factory);
+    if (FAILED(hr))
+        goto done;
+
+    hr = IWICImagingFactory_CreateDecoderFromFilename(
+        factory, wide_path, NULL, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &decoder);
+    if (FAILED(hr)) {
+        if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
+            hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+            result = 0; /* no replacement file: use the original TIM2 texture */
+        goto done;
+    }
+
+    hr = IWICBitmapDecoder_GetFrame(decoder, 0, &frame);
+    if (FAILED(hr))
+        goto done;
+    hr = IWICBitmapFrameDecode_GetSize(frame, &width, &height);
+    if (FAILED(hr) || width == 0 || height == 0 || width > 2048 || height > 2048)
+        goto done;
+
+    hr = IWICImagingFactory_CreateFormatConverter(factory, &converter);
+    if (FAILED(hr))
+        goto done;
+    hr = IWICFormatConverter_Initialize(
+        converter, (IWICBitmapSource*)frame, &GUID_WICPixelFormat32bppRGBA,
+        WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom);
+    if (FAILED(hr))
+        goto done;
+
+    stride = width * 4u;
+    bytes = stride * height;
+    pixels = (unsigned char*)malloc(bytes);
+    if (pixels == NULL)
+        goto done;
+    hr = IWICBitmapSource_CopyPixels((IWICBitmapSource*)converter, NULL, stride, bytes, pixels);
+    if (FAILED(hr))
+        goto done;
+
+    *rgba_out = pixels;
+    *width_out = width;
+    *height_out = height;
+    pixels = NULL;
+    result = 1;
+
+done:
+    free(pixels);
+    free(wide_path);
+    if (converter != NULL) IWICFormatConverter_Release(converter);
+    if (frame != NULL) IWICBitmapFrameDecode_Release(frame);
+    if (decoder != NULL) IWICBitmapDecoder_Release(decoder);
+    if (factory != NULL) IWICImagingFactory_Release(factory);
+    if (com_initialized) CoUninitialize();
+    return result;
+}
+
+/* RECVX_HDTEX overrides the replacement directory. Otherwise use <exe>/textures.
+ * Names are stable per game texture: g<Gindex>_f<PictFormat>_b<bank>.png. */
+static int load_texture_replacement(unsigned int gindex, unsigned int pict_format, unsigned int bank,
+                                    unsigned int expected_width, unsigned int expected_height,
+                                    unsigned char** rgba_out)
+{
+    char directory[1024], path[1400];
+    const char* override_dir = getenv("RECVX_HDTEX");
+    unsigned char* rgba = NULL;
+    unsigned int width = 0, height = 0;
+    int n, loaded;
+
+    if (override_dir != NULL && override_dir[0] != 0) {
+        snprintf(directory, sizeof(directory), "%s", override_dir);
+    } else {
+        pcPlatformExeDir(directory, sizeof(directory));
+        n = (int)strlen(directory);
+        if (n + 9 >= (int)sizeof(directory))
+            return 0;
+        snprintf(directory + n, sizeof(directory) - (size_t)n, "/textures");
+    }
+
+    n = snprintf(path, sizeof(path), "%s/g%u_f%u_b%u.png",
+                 directory, gindex, pict_format, bank);
+    if (n < 0 || n >= (int)sizeof(path))
+        return 0;
+
+    loaded = decode_png_rgba(path, &rgba, &width, &height);
+    if (loaded == 0)
+        return 0;
+    if (loaded < 0) {
+        if (log_once(gindex, 5))
+            pcLog("native texture replacement: could not decode %s; using original", path);
+        return -1;
+    }
+
+    if (width != expected_width || height != expected_height) {
+        if (log_once(gindex, 6))
+            pcLog("native texture replacement: %s is %ux%u, expected %ux%u; using original",
+                  path, width, height, expected_width, expected_height);
+        free(rgba);
+        return -1;
+    }
+
+    *rgba_out = rgba;
+    if (log_once(gindex, 7))
+        pcLog("native texture replacement: loaded %s (%ux%u)", path, width, height);
+    return 1;
+}
+
 /* Diagnostico (desactivado por defecto): RECVX_TEXDUMP=1 vuelca las primeras 16 texturas decodificadas como BMP y registra
  * cabecera/paleta; RECVX_TEXDUMP=all hasta 400; RECVX_TEXDUMP_GINDEX=n las primeras 8 versiones de esa Gindex. */
 static void debug_dump_texture(const TIM2_PICTUREHEADER_EX* ext, const TIM2_PICTUREHEADER* ph,
@@ -619,6 +771,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
     unsigned int texture;
     int linear = 1, wrap_u = 1, wrap_v = 1;
     int clut_in_vram = 0;
+    int replacement_used = 0;
     double bind_t0 = 0.0;
 
     if (addr == NULL || addr->texinfo.texsurface.pSurface == NULL) {
@@ -685,6 +838,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
     if (bind_memo.valid && bind_memo.surface == (const void*)ext && bind_memo.bank == bank &&
         bind_memo.frame == pcRendererFrameNumber() && bind_memo.clut_generation == vram_clut_generation) {
         texture = bind_memo.texture;
+        replacement_used = bind_memo.is_replacement;
         goto bind;
     }
     {
@@ -713,6 +867,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         entry->image_type == ph->ImageType && entry->clut_type == ph->ClutType &&
         entry->pict_format == ph->PictFormat) {
         texture = entry->texture;
+        replacement_used = entry->is_replacement;
     } else {
         double tn0 = pcGameProfileEnabled() ? pcGameProfileNowMs() : 0.0;
         pixels = (size_t)ph->ImageWidth * ph->ImageHeight;
@@ -731,6 +886,17 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
             return 0;
         }
         debug_dump_texture(ext, ph, image, clut, rgba, bank);
+        {
+            unsigned char* replacement_rgba = NULL;
+            int replacement_result = load_texture_replacement(
+                gindex, (unsigned int)ext->PictFormat, bank,
+                ph->ImageWidth, ph->ImageHeight, &replacement_rgba);
+            if (replacement_result == 1) {
+                free(rgba);
+                rgba = replacement_rgba;
+                replacement_used = 1;
+            }
+        }
         if (clut_in_vram) {
             /* Diagnostico: paleta (RGBA crudos de la VRAM, alfa 0..0x80) con la que se decodifico cada textura paletizada */
             static int logged_clut;
@@ -767,6 +933,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         entry->clut_type = ph->ClutType;
         entry->pict_format = ph->PictFormat;
         entry->texture = texture;
+        entry->is_replacement = (unsigned char)replacement_used;
         if (tn0 != 0.0) { tex_ms_new += pcGameProfileNowMs() - tn0; tex_calls_new++; }
     }
 
@@ -775,6 +942,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
     bind_memo.frame = pcRendererFrameNumber();
     bind_memo.clut_generation = vram_clut_generation;
     bind_memo.texture = texture;
+    bind_memo.is_replacement = replacement_used;
     bind_memo.valid = 1;
 
 bind:
@@ -788,7 +956,8 @@ bind:
     pcRendererBindTexture(texture);
     /* TEX0 lo escribe Ps2BindTextureState, no la cabecera TIM2 (su GsTex0.TFX/TCC es basura: se vio TFX=4): siempre MODULATE, y
      * TCC=1 para las texturas paletizadas / PictFormat 5..8 y TCC=0 para las RGBA32 (el alfa sale solo del vertice). */
-    pcRendererSetTextureCombine(0 /* SCE_GS_MODULATE */, ph->ImageType == TIM2_RGB32 ? 0 : 1);
+    pcRendererSetTextureCombine(0 /* SCE_GS_MODULATE */,
+                                (replacement_used || ph->ImageType != TIM2_RGB32) ? 1 : 0);
     if (bind_t0 != 0.0) tex_ms_bind += pcGameProfileNowMs() - bind_t0;
     return 1;
 }
