@@ -864,3 +864,9 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 
 ## 2026-12-02 - Resultado medicion C4702 (0.9.235)
 - CI run 46879592729: 34 lineas en 7 archivos (ps2_SaveScreen.c 15, ps2_LoadScreen.c 14, 5 archivos con 1). Son stubs de memory card con `return;` inicial. Detalle y decision pendiente en `coord/PLAN_G5_CAPAS.md` s.5. El artefacto no se pudo bajar (proxy); se leyo el log con `gh run view --log`.
+
+## 0.9.236 - G5: restos sin uso (pasada de funciones sin referencias)
+- Metodo: script que cuenta apariciones de cada funcion definida en src/pc/include (sin comentarios); solo 14 sin ninguna referencia. 8 son shims del SDK en `pc_iop.c` y 2 `ADXT_Entry*` de libadxe (API de libreria): se dejan. `pcWritePng` y `pcOsLogStack` son utilidades de depuracion: se dejan.
+- Borrado (0 referencias, verificado con grep y `check_defs.py`): `pc_tim2_hash_bytes`, `PcTim2SourceFingerprint`/`pc_tim2_fingerprints`/`PC_TIM2_FINGERPRINT_SLOTS`, `PcPs2TextureBindCache`/`pc_ps2_texture_bind_cache` (solo se ponian a cero) en `ps2_dummy.c`, y `pcTextureReleaseRenderTargets` en `pc_texture.c`. `Ps2PcTextureSourceCacheReset` conserva el reset real de `Ps2_tex_cache_*`.
+- Usuario decidio dejar los cuerpos tras `return;` de las pantallas de memory card (documentacion del original).
+- Siguiente (opcional): movie `setImageTag` (requiere prueba de video) y `sceGsTex0/1`.

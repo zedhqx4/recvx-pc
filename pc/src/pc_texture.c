@@ -153,16 +153,6 @@ void pcTextureForgetRenderTarget(const void* image)
     memset(entry, 0, sizeof(*entry));
 }
 
-void pcTextureReleaseRenderTargets(void)
-{
-    int i;
-    for (i = 0; i < PC_RENDER_TARGET_MAX; i++) {
-        if (render_targets[i].used && render_targets[i].texture != 0)
-            pcRendererDeleteTexture(render_targets[i].texture);
-        memset(&render_targets[i], 0, sizeof(render_targets[i]));
-    }
-}
-
 static const unsigned char block32[4][8] = {
     {0,1,4,5,16,17,20,21},{2,3,6,7,18,19,22,23},
     {8,9,12,13,24,25,28,29},{10,11,14,15,26,27,30,31}

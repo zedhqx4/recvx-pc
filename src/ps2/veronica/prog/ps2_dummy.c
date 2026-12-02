@@ -17,44 +17,12 @@
 #include "pc_renderer.h"
 #include "pc_uvtable.h"
 
-#define PC_TIM2_FINGERPRINT_SLOTS 1024
-typedef struct {
-    int valid;
-    const void* surface;
-    unsigned int gindex;
-    unsigned int image_size, clut_size;
-    unsigned short header_size, image_width, image_height;
-    unsigned char format_id, image_type, clut_type, pict_format;
-    uint64_t image_hash, clut_hash;
-} PcTim2SourceFingerprint;
-static PcTim2SourceFingerprint pc_tim2_fingerprints[PC_TIM2_FINGERPRINT_SLOTS];
-
-typedef struct {
-    int valid;
-    uint64_t state_generation, image_hash, clut_hash, tex0;
-    unsigned int gindex, tbw, tw, th, psm;
-    unsigned int image_width, image_height, pict_format, image_type, clut_type, clamp_flag, bank, render_sub_flag;
-} PcPs2TextureBindCache;
-static PcPs2TextureBindCache pc_ps2_texture_bind_cache;
-
-static uint64_t pc_tim2_hash_bytes(const unsigned char* data, unsigned int size)
-{
-    uint64_t hash = 14695981039346656037ULL;
-    unsigned int i;
-    for (i = 0; i < size; i++)
-        hash = (hash ^ data[i]) * 1099511628211ULL;
-    return hash;
-}
-
 extern void* Ps2_tex_cache_buff[4];
 extern unsigned int Ps2_tex_cache_beflag[4];
 
 void Ps2PcTextureSourceCacheReset(void)
 {
     unsigned int i;
-
-    memset(pc_tim2_fingerprints, 0, sizeof(pc_tim2_fingerprints));
-    memset(&pc_ps2_texture_bind_cache, 0, sizeof(pc_ps2_texture_bind_cache));
 
     /* Registration may reuse a source address for different bytes. The legacy pointer cache
      * must not report that new source as already transferred. */
