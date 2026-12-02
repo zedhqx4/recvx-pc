@@ -77,25 +77,15 @@ Internal render-resolution test (in `recvx.ini`, next to `recvx.exe`; restart th
 
 Debug mode (in `recvx.ini`, next to `recvx.exe`):
 - `debug=0` is the normal/release default. Diagnostic hotkeys are inert and cannot toggle overlays or edit UV crop values.
-- Set `debug=1` to enable developer diagnostics: F10 enters/leaves live UV crop tuning; F12 toggles the cyan wireframe. These keys remain reserved while debug mode is on.
+- Set `debug=1` to enable developer diagnostics (F10/F12 no longer have a function; the live UV crop tuner was removed).
 - Default game controls remain F11 fullscreen, F9 return to title and F5 save anywhere.
 
-Automatic UI atlas-edge correction:
-- The PC port defaults to trimming one texel from the high-U (right) and high-V (bottom) edges of eligible fixed-UV 2D primitives. Left/top default to no crop.
-- The correction is deliberately limited to 2D geometry with an approximately 1:1 UV-to-screen span and matching edge orientation. 3D surfaces, scaled/mirrored mappings, and ambiguous shapes are left untouched.
-- This default works without adding crop keys to `recvx.ini`; it is not a per-game/user setup step.
-
-Developer diagnostics (in `recvx.ini`, next to `recvx.exe`):
-- `ui_uv_crop_left`, `ui_uv_crop_right`, `ui_uv_crop_top` and `ui_uv_crop_bottom` override the automatic amount for each edge.
-- Values use 1/16-texel units: `8` = half a texel; `16` = one texel; `0` = no crop. Each edge accepts 0–64 (up to four texels).
-- The legacy `ui_uv_crop` key, if present, supplies a fallback for edge keys not specified.
-
-Live tuning (requires `debug=1`; no restart required after the initial config is read):
-- Press `F10` to enter or leave UV crop tuning. While tuning, the game does not receive keyboard input.
-- `Tab` selects the edge in order: left, right, top, bottom.
-- `Up` increases the selected crop by `1/16` texel; `Down` decreases it. Hold `Shift` for steps of `4/16` texel.
-- `Backspace` resets the selected edge to zero; `Shift+Backspace` resets all four edges to zero. `F12` toggles the wireframe while tuning.
-- Every live change takes effect on the next UI draw and is written to `recvx.ini` automatically.
+2D UI texture sampling (menus, inventory, option screen):
+- The GS evaluates a texture coordinate at integer pixel positions, while OpenGL evaluates it at the pixel centre; the PC port compensates with a half-texel shift per primitive (`ui_uv_gs_sample`, default 1).
+- Each 2D piece is clamped to its own texels (`ui_uv_clamp`, default 1), and a piece that reaches past the texture edge is clamped to the texture (the game's textures are created with repeat, the GS used clamp).
+- 2D pieces are filtered with an alpha-weighted (premultiplied) bilinear filter and an unfiltered alpha mask (`ui_premul_filter`, default 2; 1 = premultiplied only, 0 = off). This removes the dark halos next to alpha-0 texels when upscaling.
+- A built-in table (`pc_uvtable.c`) corrects the UVs of the two OPTION background halves. A `ui_uv_table.txt` next to the exe replaces/adds rows; `ui_uv_table=0` disables it. See `pc/tools/UIUV_README.md` for generating rows from an F8 dump (`recvx_uiuv.tsv`).
+- The old `ui_uv_crop_*`, `ui_uv_crop`, `ui_snap_uv` keys and the F10 live tuner no longer exist; they are ignored if present in `recvx.ini`.
 
 Environment variables for testing:
 

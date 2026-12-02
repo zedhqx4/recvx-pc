@@ -61,27 +61,13 @@ Custom backing resolution is not the same as changing the game's logical coordin
 
 ## 3. UI texture sampling and UV correction
 
-A significant graphics-fix line addresses thin seams and neighboring-cell sampling in upscaled 2D UI atlases. It is deliberately more selective than a global UV offset.
+A significant graphics-fix line addresses thin seams and neighbouring-cell sampling in upscaled 2D UI atlases. The earlier hand-tuned per-edge crop (`ui_uv_crop_*`, `pc_snap_uv`, the F10 live tuner) was replaced in 0.9.223-0.9.230 by principled sampling that matches the GS:
 
-The PC path supports independent crop values for the left, right, top and bottom edges. Values are in **1/16 texel units**: 8 is half a texel and 16 is one texel. Signed values are accepted, with each edge clamped to -64…64.
-
-The current defaults in `ps2_dummy.c` are:
-
-| Profile | Left | Right | Top | Bottom |
-|---|---:|---:|---:|---:|
-| Normal | -8 | 16 | -16 | 16 |
-| 90° clockwise | 0 | 8 | 16 | 1 |
-
-The `ui_uv_crop_*` keys override the normal profile. The `ui_uv_crop_rot90_cw_*` keys override the clockwise-rotated profile. The older `ui_uv_crop` setting remains a fallback for normal-profile edges that do not have individual values.
-
-The automatic correction is guarded by geometry/UV eligibility checks. It is intended for suitable 2D fixed-UV atlas primitives, not arbitrary 3D surfaces, scaled mappings or ambiguous/mirrored geometry. Rotated and mirrored cases have separate orientation handling rather than blindly applying the normal profile.
-
-Developer controls documented in `pc/README.md`:
-
-- `debug=1` enables diagnostics.
-- F10 enters/leaves live UV crop tuning; Tab selects an edge, Up/Down adjust it, Backspace resets it, and changes are saved to `recvx.ini`.
-- F12 toggles the cyan wireframe diagnostic.
-- `ui_snap_uv=0` and `ui_uv_inset=0` are A/B switches for the older snapping and renderer inset paths, not normal setup requirements.
+- **Half-texel shift** (`ui_uv_gs_sample=1`): the GS evaluates UV at integer pixel coordinates, OpenGL at pixel centres; each primitive's UV is shifted by -0.5*(duv/dx + duv/dy).
+- **Per-piece clamp** (`ui_uv_clamp=1`) to the piece's own texels, plus clamping of pieces that exceed the texture edge (GL_REPEAT vs the GS clamp).
+- **Premultiplied bilinear + unfiltered alpha mask** (`ui_premul_filter=2`): fixes the dark halos / doubled lines next to alpha-0 texels at high render scale (button bodies and labels of the status menu).
+- **Built-in UV table** (`pc_uvtable.c`, rows `P` = corrected UVs for a piece, `E` = open edges); an external `ui_uv_table.txt` overrides/adds rows. The dump (F8 burst, `recvx_uiuv.tsv`) and the Blender workflow are in `pc/tools/UIUV_README.md`.
+- Recovery/history of the investigation: `coord/UIUV.md`.
 
 A separate PC font-glyph sampling repair pulls samples toward texel centers in `njDrawPolygon2DM()`; it should not be confused with replacing the game's font.
 
@@ -247,9 +233,7 @@ These notes are included to keep reverted tests and related-but-different caches
 | `RECVX_PS2_TEX_CACHE=0` | Disables the static indexed TIM2 asset/image-upload cache; enabled by default |
 | `RECVX_VU0_BATCH=0` | Disables the PC VU0 CALCPOINT batch path |
 | `RECVX_CV_VN_BATCH=0` | Disables the directional CNK SSE2 vertex batch path |
-| `ui_uv_crop_*` | Overrides normal-profile UI UV edge crop |
-| `ui_uv_crop_rot90_cw_*` | Overrides clockwise-rotated UI UV edge crop |
-| `ui_snap_uv=0` | Disables the older PC UV snapping workaround for A/B testing |
+| `ui_uv_gs_sample`, `ui_uv_clamp`, `ui_premul_filter`, `ui_uv_table` | 2D UI sampling (see section 3); defaults 1, 1, 2, 1 |
 | `ui_uv_inset=0` | Disables the GS renderer half-texel inset for A/B testing |
 | `render=WxH` | Selects the internal backing resolution, preserving 640×480 game coordinates |
 | `scale=N` | Selects presentation scale, 1–8 |
