@@ -873,3 +873,6 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 
 ## 2026-12-02 - Cierre G5
 - Usuario: dejar `setImageTag`/`test_tag` y `sceGsTex0/1` (no afectan ni son mala practica). Registrado en `coord/PLAN_G5_CAPAS.md` s.6. G5 cerrado; sin pendientes de codigo.
+
+## 2026-12-02 - Plan de framerate preparado (sin cambios de codigo)
+- `coord/PLAN_FPS.md`: la logica es 30 Hz y la presentacion tambien (un SwapWindow por `Ps2SwapDBuff`); CPU en hilo unico es el limite en escenas pesadas. 120-240 solo por interpolacion en GPU de listas de dibujo (A/B + `mix` en vertex shader), logica a 30 Hz. Fases F0..F5, todo opt-in. Siguiente: F0 medicion; esperar datos del usuario (Hz monitor, VRR).
