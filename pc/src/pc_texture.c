@@ -510,36 +510,53 @@ static int log_once(unsigned int gindex, unsigned int reason)
 }
 
 
-/* Load PNG replacements through Windows Imaging Componenwise use <exe>/textures.
- * Names are stable per game texture: g<Gindex>_f<PictFormat>_b<bank>.png. */
+/* Resolve a replacement PNG either beside recvx.exe or relative to the process working
+ * directory. RECVX_HDTEX overrides both locations. */
 static int load_texture_replacement(unsigned int gindex, unsigned int pict_format, unsigned int bank,
                                     unsigned int expected_width, unsigned int expected_height,
                                     unsigned char** rgba_out)
 {
-    char directory[1024], path[1400];
+    char directory[1024], path[1400], cwd_path[1400];
     const char* override_dir = getenv("RECVX_HDTEX");
     unsigned char* rgba = NULL;
     unsigned int width = 0, height = 0;
     int n, loaded;
 
     if (override_dir != NULL && override_dir[0] != 0) {
-        snprintf(directory, sizeof(directory), "%s", override_dir);
+        n = snprintf(path, sizeof(path), "%s\\g%u_f%u_b%u.png",
+                     override_dir, gindex, pict_format, bank);
+        if (n < 0 || n >= (int)sizeof(path))
+            return -1;
+        cwd_path[0] = 0;
     } else {
         pcPlatformExeDir(directory, sizeof(directory));
-        n = (int)strlen(directory);
-        if (n + 9 >= (int)sizeof(directory))
-            return 0;
-        snprintf(directory + n, sizeof(directory) - (size_t)n, "/textures");
+        n = snprintf(path, sizeof(path), "%s\\textures\\g%u_f%u_b%u.png",
+                     directory, gindex, pict_format, bank);
+        if (n < 0 || n >= (int)sizeof(path))
+            return -1;
+        n = snprintf(cwd_path, sizeof(cwd_path), "textures\\g%u_f%u_b%u.png",
+                     gindex, pict_format, bank);
+        if (n < 0 || n >= (int)sizeof(cwd_path))
+            cwd_path[0] = 0;
     }
 
-    n = snprintf(path, sizeof(path), "%s/g%u_f%u_b%u.png",
-                 directory, gindex, pict_format, bank);
-    if (n < 0 || n >= (int)sizeof(path))
-        return 0;
+    if (log_once(gindex, 8))
+        pcLog("native texture replacement: searching Gindex=%u PictFormat=%u bank=%u file=%s",
+              gindex, pict_format, bank, path);
 
     loaded = pcPngDecodeRgba(path, &rgba, &width, &height);
-    if (loaded == 0)
+    if (loaded == 0 && cwd_path[0] != 0 && strcmp(path, cwd_path) != 0) {
+        loaded = pcPngDecodeRgba(cwd_path, &rgba, &width, &height);
+        if (loaded == 1)
+            snprintf(path, sizeof(path), "%s", cwd_path);
+    }
+
+    if (loaded == 0) {
+        if (log_once(gindex, 9))
+            pcLog("native texture replacement: file not found (tried %s%s%s); using original",
+                  path, cwd_path[0] ? " and " : "", cwd_path[0] ? cwd_path : "");
         return 0;
+    }
     if (loaded < 0) {
         if (log_once(gindex, 5))
             pcLog("native texture replacement: could not decode %s; using original", path);
@@ -777,27 +794,30 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
             pcRendererBindTexture(0);
             return 0;
         }
-        rgba = (unsigned char*)malloc(pixels * 4u);
-        if (rgba == NULL) return 0;
-        if (!decode_tim2(ext, ph, image, clut, clut_in_vram, rgba)) {
-            free(rgba);
-            pcRendererBindTexture(0);
-            if (log_once(gindex, 4))
-                pcLog("native texture: unsupported TIM2 image Gindex=%u type=%u CLUT=%u format=%u size=%ux%u",
-                      gindex, ph->ImageType, ph->ClutType, ph->PictFormat, ph->ImageWidth, ph->ImageHeight);
-            return 0;
-        }
-        debug_dump_texture(ext, ph, image, clut, rgba, bank);
         {
             unsigned char* replacement_rgba = NULL;
             int replacement_result = load_texture_replacement(
                 gindex, (unsigned int)ext->PictFormat, bank,
                 ph->ImageWidth, ph->ImageHeight, &replacement_rgba);
             if (replacement_result == 1) {
-                free(rgba);
                 rgba = replacement_rgba;
                 replacement_used = 1;
             }
+        }
+        /* A valid external PNG does not depend on the original TIM2 decoder. This also
+         * lets replacement packs cover source formats not yet decoded by the native path. */
+        if (!replacement_used) {
+            rgba = (unsigned char*)malloc(pixels * 4u);
+            if (rgba == NULL) return 0;
+            if (!decode_tim2(ext, ph, image, clut, clut_in_vram, rgba)) {
+                free(rgba);
+                pcRendererBindTexture(0);
+                if (log_once(gindex, 4))
+                    pcLog("native texture: unsupported TIM2 image Gindex=%u type=%u CLUT=%u format=%u size=%ux%u",
+                          gindex, ph->ImageType, ph->ClutType, ph->PictFormat, ph->ImageWidth, ph->ImageHeight);
+                return 0;
+            }
+            debug_dump_texture(ext, ph, image, clut, rgba, bank);
         }
         if (clut_in_vram) {
             /* Diagnostico: paleta (RGBA crudos de la VRAM, alfa 0..0x80) con la que se decodifico cada textura paletizada */
