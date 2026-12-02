@@ -28,6 +28,11 @@
 >   (2) Simulacion a x3 de las 5 piezas del boton con el acotado cerrado vs sin acotar (scratchpad/st/btn_cmp.png): IDENTICAS a simple vista => la causa NO es el acotado/costura.
 >   (3) Las dos capturas del usuario difieren en la nitidez de la linea clara vertical interior (izq/der) del cuerpo; apunta a muestreo de una linea de 1 texel
 >   (fase sub-texel o escala no entera), no a UV mal asignadas. Falta saber: escala/ventana usada y cual captura es 1x. NO tocar mas codigo hasta tener ese dato.
+> - 2026-12-01 18:00 DATO DEL USUARIO: `1796167858274_image.png` (9f4a09f7) = 3x; `1796168024723_image.png` (859ff3ef) = 1x; ventana probablemente 1280x960 (por defecto, sin confirmar).
+>   Alineadas (corr. por busqueda, desplazamiento dx=3,dy=7) las dos capturas del boton EXIT son CASI IDENTICAS: diferencia media 1.25/255. Solo difiere un contorno finisimo
+>   (la linea clara de 1 texel alrededor del negro): a 3x la linea derecha sale ~40% mas debil (68 frente a 113 en el pico) y la izquierda igual => desfase sub-pixel, no UV mal
+>   asignadas. Una simulacion simple (render a 3x + reescalado lineal 1920->1280) NO reproduce la asimetria (izq 128, der 129), asi que la causa exacta sigue sin probar.
+>   PRUEBA PROPUESTA (sin codigo): scale=2 con ventana 1280x960 (blit 1:1, sin reescalado final). Si ahi coincide con 1x, la diferencia viene del reescalado final 1.5:1, no del mapeo.
 > - Atlas 1073941826 = `a7641b7e-image.jpg` (recvx_tex_50), 3221425472 etc. ver seccion 2. Compuesto GS-1x generado en scratchpad/st (no repo).
 
 ### 1. Estado del repositorio
