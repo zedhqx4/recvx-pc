@@ -529,6 +529,7 @@ static int decode_png_rgba(const char* path, unsigned char** rgba_out,
     IWICBitmapFrameDecode* frame = NULL;
     IWICFormatConverter* converter = NULL;
     UINT width = 0, height = 0, stride, bytes;
+    DWORD attributes;
     unsigned char* pixels = NULL;
 
     if (path == NULL || rgba_out == NULL || width_out == NULL || height_out == NULL)
@@ -537,12 +538,6 @@ static int decode_png_rgba(const char* path, unsigned char** rgba_out,
     *rgba_out = NULL;
     *width_out = *height_out = 0;
 
-    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    if (SUCCEEDED(hr))
-        com_initialized = 1;
-    else if (hr != RPC_E_CHANGED_MODE)
-        goto done;
-
     wide_length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
     if (wide_length <= 0)
         goto done;
@@ -550,6 +545,19 @@ static int decode_png_rgba(const char* path, unsigned char** rgba_out,
     if (wide_path == NULL)
         goto done;
     if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide_path, wide_length) <= 0)
+        goto done;
+
+    /* Avoid COM/WIC initialization for the usual case where no replacement exists. */
+    attributes = GetFileAttributesW(wide_path);
+    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        result = 0;
+        goto done;
+    }
+
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (SUCCEEDED(hr))
+        com_initialized = 1;
+    else if (hr != RPC_E_CHANGED_MODE)
         goto done;
 
     hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
