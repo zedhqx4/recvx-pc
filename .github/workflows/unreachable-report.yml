@@ -1,0 +1,52 @@
+name: Informe de codigo inalcanzable (C4702)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - optimizacion
+    paths:
+      - 'pc/tools/unreachable.py'
+      - '.github/workflows/unreachable-report.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Apply temporary MSVC fix
+        shell: pwsh
+        run: |
+          $file = Join-Path $env:GITHUB_WORKSPACE 'pc/tools/msvc.py'
+          $source = Get-Content $file -Raw
+          $old = '    exe = shutil.which(args[0], path=env["PATH"]) or args[0]'
+          $new = '    path = next((v for k, v in env.items() if k.casefold() == "path"), "")' + "`r`n" + '    exe = shutil.which(args[0], path=path) or args[0]'
+          if (-not $source.Contains($old)) { throw 'Expected MSVC code not found; refusing to patch.' }
+          $source = $source.Replace($old, $new)
+          Set-Content -Path $file -Value $source -Encoding utf8 -NoNewline
+
+      - name: Measure unreachable code
+        shell: pwsh
+        run: |
+          python pc/tools/unreachable.py -o build_pc/unreachable_c4702.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content build_pc/unreachable_c4702.txt -TotalCount 60
+
+      - name: Upload report
+        uses: actions/upload-artifact@v4
+        with:
+          name: unreachable-c4702
+          path: build_pc/unreachable_c4702.txt
+          if-no-files-found: error

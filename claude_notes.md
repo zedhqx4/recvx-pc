@@ -857,3 +857,7 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 ## 2026-12-02 - Verificacion usuario de 0.9.234
 - El usuario compilo y probo 0.9.234 (incluye pasos G5 1, 2 y 3): "todo bien aparentemente". Pasos 1-3 cerrados.
 - Pendiente del plan G5: medicion C4702, movie setImageTag (requiere prueba de intro), sceGsTex0/1 (opcional).
+
+## 0.9.235 - G5 medicion de codigo inalcanzable (sin tocar codigo del juego)
+- Nuevo `pc/tools/unreachable.py`: compila todo con `/O2 /w34702` a una carpeta temporal y escribe `build_pc/unreachable_c4702.txt` (total, por archivo, lineas). Nuevo workflow `.github/workflows/unreachable-report.yml` (manual y al subir cambios de esos dos archivos a `optimizacion`): ejecuta la herramienta, imprime las primeras 60 lineas en el log y sube el informe como artefacto `unreachable-c4702`.
+- No ejecutado localmente (sin MSVC). Cada linea del informe = inicio de un tramo inalcanzable; revisar a mano antes de borrar (G4 s.7: no mezclar con codigo vivo). Siguiente: con el informe, borrar por archivo en commits separados.

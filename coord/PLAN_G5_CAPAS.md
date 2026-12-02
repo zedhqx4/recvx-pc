@@ -29,7 +29,7 @@ contrastado con el arbol ACTUAL. Regla: un commit por paso, revertible; el usuar
 | Prefijo `Ps2*` (220 llamadas) y `PS2_*` (247) | cosmetico | Renombrar solo con una API destino clara. |
 | Estados semanticos G4 paso 4 (`PcScissorRect`, `PcDepthMode`, `PcFogState`, `PcRenderTargetRect`, `PcTextureSamplerState`) | ver G4 s.5.2-5.3 | Ya hay `pc_scissor.h`; evaluar si merece estructuras o basta la API actual. |
 
-## 3. Medicion antes de borrar mas "codigo muerto"
+## 3. Medicion antes de borrar mas "codigo muerto" (HERRAMIENTA LISTA en 0.9.235: `pc/tools/unreachable.py`, workflow `unreachable-report.yml`)
 No hay una cifra actual de codigo inalcanzable. Metodo propuesto (sin ejecutar nada): (a) activar `/w44702` (C4702, codigo inalcanzable) en la CI y recoger la lista de avisos; (b) `git grep -nE 'return;' -A3` en las funciones `Ps2*`/`nj*` del renderer para localizar tails tras `return`; (c) comparar contra G4 s.7. Cualquier borrado respeta lo anterior al `return` (G4 s.7 "No mezclar con codigo vivo").
 
 ## 4. Pruebas y reglas por paso
