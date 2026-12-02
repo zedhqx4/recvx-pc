@@ -34,10 +34,11 @@ Descartado: (a) subir la logica a 60/120 Hz (ver s.1); (b) extrapolar (artefacto
 - Memoria de GPU/ancho de banda a escala alta (GTX 1050 Ti): medir en F0 con `scale` grande.
 - Latencia de entrada +33 ms respecto al render directo: mostrar en F0/F3 y dejar `frame_interp` opcional.
 
-## 5. Datos que necesito del usuario para F0/F4
-- Hz del monitor (60/120/144/240) y si tiene VRR (G-Sync/FreeSync).
-- Escenas donde mas se nota la lentitud, ademas de la sala del agua.
-- Tolerancia a +33 ms de latencia a cambio de fluidez (si no, solo queda la via de reducir CPU para llegar a 60 reales).
+## 5. Datos del usuario (respondidos 2026-12-02)
+- Monitor: **60 Hz, sin G-Sync ni FreeSync**. Consecuencia: con vsync no se ve nada por encima de 60 y sin vsync hay tearing => **objetivo practico = 60 fps** (30 -> 60, 1 intermedio por fotograma real). 120/240 quedan en el diseno solo para otro monitor; F4 se simplifica a `fps_target=60` (y mantener 30 = apagado).
+- Latencia: con k presentaciones por fotograma logico, B se muestra ~(k-1)/k x 33.4 ms mas tarde que ahora: **k=2 (60 fps) = 16.7 ms**, k=4 = 25 ms, k=8 = 29 ms. Es opt-in (`frame_interp`), apagado por defecto.
+- Pendiente: escenas donde mas se nota la lentitud (ademas de la sala del agua) para F0.
+- Con 60 Hz y CPU hilo unico, F0 decide ademas si el fotograma real cabe en 33 ms en todas las escenas (si no, el 60 interpolado tambien tropieza).
 
 ## 6. Reglas
 Opt-in por INI y apagado por defecto; con la opcion apagada el programa es identico al actual (comprobar con hash de pantalla). Un commit por fase. Solo MSVC por CI de Windows del usuario; `pc_prefix.h` redefine `long` (ver `NATIVE_LONG`); GLSL nunca compilado localmente. Complementa (no sustituye) el hash de texturas en paralelo anotado tras 0.9.158 (`claude_notes.md`), util para reducir CPU si F0 muestra que el fotograma real no cabe en 33 ms en alguna escena.

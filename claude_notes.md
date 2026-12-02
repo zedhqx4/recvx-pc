@@ -876,3 +876,6 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 
 ## 2026-12-02 - Plan de framerate preparado (sin cambios de codigo)
 - `coord/PLAN_FPS.md`: la logica es 30 Hz y la presentacion tambien (un SwapWindow por `Ps2SwapDBuff`); CPU en hilo unico es el limite en escenas pesadas. 120-240 solo por interpolacion en GPU de listas de dibujo (A/B + `mix` en vertex shader), logica a 30 Hz. Fases F0..F5, todo opt-in. Siguiente: F0 medicion; esperar datos del usuario (Hz monitor, VRR).
+
+## 2026-12-02 - Datos de monitor para el plan FPS
+- Usuario: monitor 60 Hz sin VRR. Objetivo practico 60 fps (1 intermedio). Latencia extra a 60 fps ~16.7 ms (no 33). Registrado en `coord/PLAN_FPS.md` s.5.
