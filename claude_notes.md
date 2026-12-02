@@ -835,3 +835,8 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 - Retirado de `pc_platform.c`/`.h`: afinador en vivo F10/F12 (`ui_uv_crop_handle_event` y `pcUiUvCrop*`), y `pc_debug_mode_enabled` (sin usos). F10/F12 ya no se reservan.
 - Retirada la herramienta `pc/tools/uiuv_autotrim.py` (redundante con autofix). Se conservan: `uiuv_common/dump_to_obj/obj_to_table/edges/analyze/autofix`, tests y `UIUV_README.md`, y el volcado de piezas (`pcUiUvCapture`, rafaga F8) para futuras tablas.
 - `pc/README.md` y `DEVELOPMENT_LOG.md` (seccion 3, tabla de claves) actualizados. check_defs.py: 23 definiciones desaparecidas, todas intencionadas, sin referencias colgantes. Balance de llaves/parentesis OK. Sin MSVC ni juego.
+
+## 2026-12-02 - Preparacion G5 (solo plan, sin cambios de codigo)
+- Escrito `coord/PLAN_G5_CAPAS.md` y entrada en `coord/TASKS.md`. HEAD `7d60eb98` (0.9.231), sin cambios en src/pc/include.
+- Hallazgo: G4 (base 0.9.192) esta casi consumido: PC_PRIM_*, PcBlendEquation, colas muertas y sceDma* ya hechos. Queda: GIF_REGLIST en types.h (~170 lineas), PcPrim3D->PcPrim3DMode, comentarios obsoletos, movie setImageTag, sceGsTex0/1 (opcional) y medicion de codigo inalcanzable (C4702).
+- Orden recomendado: 1 -> 3 -> 2 -> medicion -> 6 -> 4 -> 5. Un commit por paso, con autorizacion del usuario.
