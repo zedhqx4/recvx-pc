@@ -54,6 +54,11 @@
 > > - HECHO 2026-12-01 22:10 (sin commit): 0.9.227 = filtro premultiplicado en piezas 2D: `pc_renderer.c` (uniform uUiPremul, shader con 4 texelFetch ponderados por alfa),
 >   `pc_renderer.h` (`ui_premul_filter`), `ps2_dummy.c` (`pcUiPremul()`, INI `ui_premul_filter` = 1 por defecto, log "UI UV: ui_premul_filter=").
 >   PRUEBA: CI + scale=2/ventana 1280x960 y 3x, boton EXIT/pulsado; si empeora algo, `ui_premul_filter=0`. Si no cambia nada, la hipotesis alfa tambien falla: pedir captura de referencia.
+> > - 2026-12-01 23:00 RESULTADO 0.9.227: "mejora y mucho" frente a la anterior, pero queda linea doble (hairline claro alrededor del interior negro, ausente en GC/DC; capturas GC/DC/PC del usuario).
+>   Alfa REAL (main_full.png 2048px = 4x, usar `px(u,v)=a[(v+.5)*4,(u+.5)*4]`): cuerpo: alfa 128 u0..7 y 0 u8..62 (fila 28); en columna u36: alfa 0 en v21..34 (hueco), brillo claro en v19-20 y v35-36 (lineas interiores);
+>   rotulo u400..455: alfa 128 en TODO (negro opaco), texel u400 claro (184), v424 oscuro, v439 claro-ish (57). Rotulo y56..76 cubre el hueco (y61..74) y 1 fila arriba / 2 abajo.
+>   Hecho 0.9.228 (sin commit): `ui_premul_filter=2` (mascara alfa sin filtrar, del texel mas cercano). PRUEBA: poner ui_premul_filter=2 en el INI y comparar con 1. Si no quita la linea doble,
+>   falta explicar la diferencia de ORDEN/posicion del rotulo respecto al cuerpo (el rotulo cubre filas de la linea interior) -> pedir captura GC/DC mas ampliada o logs de orden de dibujo.
 > > - Atlas 1073941826 = `a7641b7e-image.jpg` (recvx_tex_50), 3221425472 etc. ver seccion 2. Compuesto GS-1x generado en scratchpad/st (no repo).
 
 ### 1. Estado del repositorio
