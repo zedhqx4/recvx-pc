@@ -840,3 +840,8 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 - Escrito `coord/PLAN_G5_CAPAS.md` y entrada en `coord/TASKS.md`. HEAD `7d60eb98` (0.9.231), sin cambios en src/pc/include.
 - Hallazgo: G4 (base 0.9.192) esta casi consumido: PC_PRIM_*, PcBlendEquation, colas muertas y sceDma* ya hechos. Queda: GIF_REGLIST en types.h (~170 lineas), PcPrim3D->PcPrim3DMode, comentarios obsoletos, movie setImageTag, sceGsTex0/1 (opcional) y medicion de codigo inalcanzable (C4702).
 - Orden recomendado: 1 -> 3 -> 2 -> medicion -> 6 -> 4 -> 5. Un commit por paso, con autorizacion del usuario.
+
+## 0.9.232 - G5 paso 1: fuera los macros GIF_REGLIST
+- `include/ps2/veronica/prog/types.h`: eliminados `PP_NARG*`, `PP_ARG_N`, `PP_RSEQ_N`, `CAT/CAT_` y `GIF_REGLIST` + `GIF_REGLIST_1..16` (194 lineas). Verificado antes: 0 usuarios en src/pc/include. `check_defs.py HEAD`: 0 definiciones desaparecidas distintas de estas.
+- Solo preprocesador: no cambia codigo ejecutable. Si la CI da "identificador no definido" sobre alguno de estos nombres, revertir este commit.
+- Siguiente: paso 3 (comentarios obsoletos), luego paso 2 (PcPrim3DMode). Ver `coord/PLAN_G5_CAPAS.md`.
