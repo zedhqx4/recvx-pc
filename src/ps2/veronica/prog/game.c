@@ -410,7 +410,7 @@ static void pcGameProfileEnd(int loop_ct, double total_ms)
               cnk_profile.sum_chunks[PC_GAME_PROFILE_SCOPE_ENEMY] / game_profile.count,
               cnk_profile.max_chunks[PC_GAME_PROFILE_SCOPE_ENEMY]);
 
-        pcLog("PROFILE TEX Ps2TexLoad avg/max ms %.2f/%.2f calls/frame %.2f/%.2f | Send_Tim2_dataEx ms %.2f/%.2f calls/frame %.2f/%.2f no-send/frame %.2f",
+        pcLog("PROFILE TEX Ps2TexLoad avg/max ms %.2f/%.2f calls/frame %.2f/%.2f | Upload ms %.2f/%.2f calls/frame %.2f/%.2f no-send/frame %.2f",
               texture_profile.sum_load_ms / n, texture_profile.max_load_ms,
               texture_profile.sum_load_calls / n, texture_profile.max_load_calls,
               texture_profile.sum_send_ms / n, texture_profile.max_send_ms,

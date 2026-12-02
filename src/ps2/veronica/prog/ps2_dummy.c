@@ -1455,7 +1455,7 @@ void Ps2AddPrim3DMod(unsigned long prim, void* dp, unsigned int num)
 
 // 100% matching! 
 /* CLAUDE-NOTE[N8]: en PC esto ya NO recorre el OT; solo vacia la cola de transparencias. El orden de pintado por prioridad
- * (otz) que implementaba Ps2DrawOTagSub no existe. Ademas ya no envuelve el dibujo con Ps2ZbuffOff()/Ps2ZbuffOn(). */
+ * (otz) que implementaba el antiguo Ps2DrawOTagSub (retirado) no existe. Ademas ya no envuelve el dibujo con Ps2ZbuffOff()/Ps2ZbuffOn(). */
 void Ps2DrawOTag()
 {
     pcRendererFlushTransparent();
@@ -1533,7 +1533,7 @@ int Ps2TexLoad(NJS_TEXMEMLIST* addr)
     Ps2_now_bank = addr->bank;
     {
         /* Con el flag de render-tex activo, una textura RGB32 (no paletizada y no PictFormat 5..8) se sustituye por la copia
-         * de pantalla y el flag se consume (rama final de Ps2BindTextureState). */
+         * de pantalla y el flag se consume (rama final del antiguo bind de textura). */
         const TIM2_PICTUREHEADER_EX* timp = (const TIM2_PICTUREHEADER_EX*)addr->texinfo.texsurface.pSurface;
         if (PS2_Render_tex_sub_flag != 0 && timp != NULL &&
             !((timp->PictFormat >= 5) && (timp->PictFormat <= 8)) && timp->ImageType != 4 && timp->ImageType != 5)
@@ -1890,7 +1890,7 @@ void PS2_Render_Tex_Sub()
     PS2_Render_tex_sub_flag = 1;
 
     /* La GS copiaba la pantalla (sprite UV 0..640x480 -> XY 0,-16..320,240) a la zona de VRAM de 256x256 que despues se
-     * enlazaba como textura (Ps2BindTextureState con el flag activo). Ver pcRendererCopyScreenToRenderTexture. */
+     * enlazaba como textura (bind de textura PS2 con el flag activo, ya retirado). Ver pcRendererCopyScreenToRenderTexture. */
     pcRendererCopyScreenToRenderTexture(0, 0, SCR_WIDTH2, SCR_HEIGHT2, 0, -16, SCR_WIDTH2 / 2, SCR_HEIGHT2 / 2);
     return;
 }

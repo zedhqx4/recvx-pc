@@ -845,3 +845,7 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 - `include/ps2/veronica/prog/types.h`: eliminados `PP_NARG*`, `PP_ARG_N`, `PP_RSEQ_N`, `CAT/CAT_` y `GIF_REGLIST` + `GIF_REGLIST_1..16` (194 lineas). Verificado antes: 0 usuarios en src/pc/include. `check_defs.py HEAD`: 0 definiciones desaparecidas distintas de estas.
 - Solo preprocesador: no cambia codigo ejecutable. Si la CI da "identificador no definido" sobre alguno de estos nombres, revertir este commit.
 - Siguiente: paso 3 (comentarios obsoletos), luego paso 2 (PcPrim3DMode). Ver `coord/PLAN_G5_CAPAS.md`.
+
+## 0.9.233 - G5 paso 3: comentarios y etiqueta de log obsoletos
+- Comentarios que nombraban helpers ya retirados (`Ps2BindTextureState`, `LoadToVram`, `Ps2DrawOTagSub`, `SCE_GS_MODULATE`) ahora dicen "antiguo ... (retirado)". Etiqueta del log de perfil: `Send_Tim2_dataEx ms` -> `Upload ms` (game.c:413). Nada ejecutable cambia.
+- Siguiente: paso 2 (PcPrim3D -> PcPrim3DMode con campos con nombre).

@@ -1870,7 +1870,7 @@ void pcRendererBindRenderTexture(void)
     if (render_texture_binds <= 8 && render_texture_copies == 0)
         pcLog("native renderer: render texture bound before any copy (bind #%u): it is still empty", render_texture_binds);
     pcRendererBindTexture(render_texture);
-    pcRendererSetTextureCombine(0 /* MODULATE */, 0);   /* rama final de Ps2BindTextureState: TCC=0 */
+    pcRendererSetTextureCombine(0 /* MODULATE */, 0);   /* rama final del antiguo bind de textura PS2: TCC=0 */
 }
 
 int pcRendererUpdateTextureRGBA(unsigned int texture, const unsigned char* rgba, int width, int height)

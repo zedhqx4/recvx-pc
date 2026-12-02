@@ -413,7 +413,7 @@ static int decode_tim2(const TIM2_PICTUREHEADER_EX* ext, const TIM2_PICTUREHEADE
         return 1;
     }
     /* Ps2PxlconvCheck (ps2_loadtim2.c) convierte EN SITIO las texturas de 4/8 bits con 128 < w,h < 1024: el juego las sube luego
-     * como imagen PSMCT32 (w/2 x h/2 para 8 bits, w/2 x h/4 para 4 bits, ver el cargador con LoadToVram(...,0,...)), de modo que
+     * como imagen PSMCT32 (w/2 x h/2 para 8 bits, w/2 x h/4 para 4 bits, ver el antiguo cargador LoadToVram(...,0,...), ya retirado), de modo que
      * la memoria de la GS queda en layout PSMT8/PSMT4. Para decodificarlas: (1) swizzle PSMCT32 del raster -> memoria GS,
      * (2) lectura swizzle PSMT8/PSMT4 de esa memoria. Las pequenas (<=128) se suben lineales por PSMT8/PSMT4. */
     if ((ph->ImageType == TIM2_IDTEX8 || ph->ImageType == TIM2_IDTEX4) && w > 128 && h > 128 && w < 1024 && h < 1024) {
@@ -786,9 +786,9 @@ bind:
     }
     pcRendererConfigureTexture(texture, linear, wrap_u, wrap_v);
     pcRendererBindTexture(texture);
-    /* TEX0 lo escribe Ps2BindTextureState, no la cabecera TIM2 (su GsTex0.TFX/TCC es basura: se vio TFX=4): siempre MODULATE, y
+    /* TEX0 lo escribia el antiguo Ps2BindTextureState (ya retirado), no la cabecera TIM2 (su GsTex0.TFX/TCC es basura: se vio TFX=4): siempre MODULATE, y
      * TCC=1 para las texturas paletizadas / PictFormat 5..8 y TCC=0 para las RGBA32 (el alfa sale solo del vertice). */
-    pcRendererSetTextureCombine(0 /* SCE_GS_MODULATE */, ph->ImageType == TIM2_RGB32 ? 0 : 1);
+    pcRendererSetTextureCombine(0 /* MODULATE */, ph->ImageType == TIM2_RGB32 ? 0 : 1);
     if (bind_t0 != 0.0) tex_ms_bind += pcGameProfileNowMs() - bind_t0;
     return 1;
 }
