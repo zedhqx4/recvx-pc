@@ -41,6 +41,19 @@
 > - 2026-12-01 18:40: el usuario aporta capturas de Dolphin (GameCube, 1920x1580, interno 640x528) y Flycast (Dreamcast, 1280x960 entero): en ambos los botones salen limpios; en emuladores
 >   de PS2 se ve igual de "mal" que en el port. => la causa esta en los DATOS/ARTE de PS2 (el rotulo u400..456 incluye 1 texel de marco claro por lado: doble linea a escala), no en el render del port.
 >   Preparada (OPCIONAL, estetica, sin codigo): `coord/uiuv_out/ui_uv_table.labels_trim.txt` = tabla E + 4 filas P que recortan 1 texel por lado de los 4 rotulos (56 -> 54 texels sobre 56 px, +3.7%).
+> > - 2026-12-01 18:50 CORRECCION del usuario: GC/DC usan las MISMAS texturas => mi conclusion "es arte de PS2" era incompleta. El juego (ps2_NaDraw2D.c) solo pasa las UV tal cual; lo que cambia
+>   es la CONVENCION DE MUESTREO del renderizador. Experimento propuesto (solo INI, sin compilar): 4 combinaciones `ui_uv_gs_sample` {0,1} x `ui_uv_clamp` {0,1}, SIN `ui_uv_table.txt`
+>   (o con ui_uv_table=0), en scale=2 + ventana 1280x960; ver cual se parece a Flycast/Dolphin. (0,0) = GL natural, como un emulador DC/GC. Esperado: gs_sample=0 desplaza todo ~medio pixel de
+>   juego (y a 1x emborrona); lo que interesa es si desaparece la linea doble del cuerpo/rotulo. Resultado pendiente: anotar aqui.
+> > - 2026-12-01 21:50 USUARIO: las 4 combinaciones gs_sample x clamp NO arreglan nada; la tabla labels_trim NO sirve (no corrige y al pulsar el boton cambia el mapeo: el pulsado usa otras piezas).
+>   Aporta `main_full.png` (textura HD de Code Veronica X HD, mismo atlas 1073941826): las piezas de boton/rotulo tienen MASCARA ALPHA (cuerpo = marco con interior alpha 0; rotulo = texto por mascara).
+>   NUEVA HIPOTESIS (la mas solida, explica escala-dependencia, GC/DC limpios con el mismo arte, y la linea clara mas debil a escala): filtrado bilineal NO premultiplicado. En el borde
+>   entre un texel opaco (linea clara) y uno alpha 0 con RGB negro, GL mezcla RGB y alpha por separado => halo oscuro / linea debil (cae como (1-t)^2 en vez de (1-t)). A 1x no se ve (centro de texel).
+>   Los volcados JPG del atlas NO tienen alpha, por eso mis analisis de pixeles RGB (marco del rotulo, texel 6/7) eran enganosos: NO repetirlos. Solucion planeada: en el shader de piezas 2D,
+>   filtrado bilineal con 4 texelFetch ponderados por alpha (premultiplicado) y des-premultiplicado; en el centro de texel da el mismo resultado que hoy (1x intacto).
+> > - HECHO 2026-12-01 22:10 (sin commit): 0.9.227 = filtro premultiplicado en piezas 2D: `pc_renderer.c` (uniform uUiPremul, shader con 4 texelFetch ponderados por alfa),
+>   `pc_renderer.h` (`ui_premul_filter`), `ps2_dummy.c` (`pcUiPremul()`, INI `ui_premul_filter` = 1 por defecto, log "UI UV: ui_premul_filter=").
+>   PRUEBA: CI + scale=2/ventana 1280x960 y 3x, boton EXIT/pulsado; si empeora algo, `ui_premul_filter=0`. Si no cambia nada, la hipotesis alfa tambien falla: pedir captura de referencia.
 > > - Atlas 1073941826 = `a7641b7e-image.jpg` (recvx_tex_50), 3221425472 etc. ver seccion 2. Compuesto GS-1x generado en scratchpad/st (no repo).
 
 ### 1. Estado del repositorio
