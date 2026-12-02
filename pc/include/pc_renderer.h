@@ -25,6 +25,7 @@ typedef struct {
     int alpha_test;
     float alpha_ref;
     int linear_filter;
+    int ui_premul_filter;      /* 1: bilineal ponderado por alfa (premultiplicado) en el fragmento: sin halos oscuros junto a texels alfa 0 al ampliar (piezas 2D) */
     int screen_space;          /* 0: espacio de vista; 1: pixeles (z = profundidad); 2: pixeles homogeneos, w = 1/q (recorte en GPU);
                                   3: igual que 2 pero los vertices llegan CRUDOS (registro de 12 floats de la VU1 sin el campo de
                                   flags: x=X y=Y z=Z, r..a = RGBA en 0..255, u=S v=T, q=Q, fog=F) y el vertex shader hace la
