@@ -199,7 +199,9 @@ static const char* fragment_shader =
     "      vec4 d=texelFetch(uTexture,clamp(i0+ivec2(0,1),ivec2(0),ts),0); vec4 e=texelFetch(uTexture,clamp(i0+ivec2(1,1),ivec2(0),ts),0);\n"
     "      float wa=(1.0-f.x)*(1.0-f.y), wb=f.x*(1.0-f.y), wd=(1.0-f.x)*f.y, we=f.x*f.y;\n"
     "      float al=wa*a.a+wb*b.a+wd*d.a+we*e.a; vec3 pm=wa*a.a*a.rgb+wb*b.a*b.rgb+wd*d.a*d.rgb+we*e.a*e.rgb;\n"
-    "      t.a=al; t.rgb=al>0.00001 ? pm/al : wa*a.rgb+wb*b.rgb+wd*d.rgb+we*e.rgb; }\n"
+    "      t.a=al; t.rgb=al>0.00001 ? pm/al : wa*a.rgb+wb*b.rgb+wd*d.rgb+we*e.rgb;\n"
+    /* modo 2: la mascara (alfa) NO se filtra, se toma del texel mas cercano (borde duro como la GS/DC); el color sigue ponderado por alfa */
+    "      if(uUiPremul==2) t.a=texelFetch(uTexture,clamp(ivec2(floor(uv)),ivec2(0),ts),0).a; }\n"
     "    else t=texture(uTexture,uv/uTextureSize);\n"
     /* MODULATE de la GS en enteros: Cs = min((Ct*Cv) >> 7, 255), con Ct y Cv de 8 bits */
     "    if(uTextureFunction==0){ c.rgb=min(floor(floor(t.rgb*255.0+0.001)*floor(c.rgb*255.0+0.001)/128.0),vec3(255.0))/255.0; if(uTextureAlpha!=0)c.a=t.a*c.a; }\n"
@@ -904,7 +906,7 @@ static void apply_state(const PcNativeDrawState* st)
         n.alpha_pass = alpha_pass;
         n.zbuf[0] = st->zbuff_a; n.zbuf[1] = st->zbuff_b;
         n.uv_clamp_on = st->uv_clamp != 0;
-        n.ui_premul = st->ui_premul_filter != 0 && st->linear_filter != 0;
+        n.ui_premul = st->linear_filter != 0 ? st->ui_premul_filter : 0;
         if (n.uv_clamp_on) memcpy(n.uv_clamp, st->uv_clamp_rect, sizeof(n.uv_clamp));
 #define UNIFORM_CHANGED(f) (!uniform_cache_valid || memcmp(&uniform_cache.f, &n.f, sizeof(n.f)) != 0)
         if (UNIFORM_CHANGED(target)) glUniform2f(u_target, n.target[0], n.target[1]);

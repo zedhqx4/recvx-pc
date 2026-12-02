@@ -771,14 +771,15 @@ static float pcFixedUv(float word)
  * pc_snap_uv, un texel entero). Se evalua en el mismo punto que la GS: uv' = uv(X - 0.5, Y - 0.5) = uv - 0.5 * (duv/dx + duv/dy),
  * con el gradiente en pixeles del juego (antes del ajuste de widescreen). Vale para cualquier escala, orientacion o espejo.
  * ui_uv_gs_sample=1 (por defecto) lo activa y desactiva pc_snap_uv y el recorte; 0 deja la ruta anterior. */
-/* Filtro bilineal premultiplicado en las piezas 2D (INI ui_premul_filter, 1 por defecto): quita los halos oscuros junto a texels alfa 0 al ampliar */
+/* Filtro bilineal premultiplicado en las piezas 2D (INI ui_premul_filter: 0 no, 1 si (defecto), 2 si + mascara alfa sin filtrar): quita los halos oscuros junto a texels alfa 0 al ampliar */
 static int pcUiPremul(void)
 {
     static int mode = -1;
 
     if (mode < 0)
     {
-        mode = pcIniGetInt("ui_premul_filter", 1) != 0;
+        mode = pcIniGetInt("ui_premul_filter", 1);
+        if (mode < 0 || mode > 2) mode = 1;   /* 0 = off, 1 = bilineal premultiplicado, 2 = ademas la mascara (alfa) del texel mas cercano */
         pcLog("UI UV: ui_premul_filter=%d", mode);
     }
     return mode;
