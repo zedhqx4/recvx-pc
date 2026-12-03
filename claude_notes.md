@@ -896,3 +896,6 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 
 ## 0.9.240 (rama optimizacion-fps) - F2.2
 - Log 05f2832f (0.9.239): 78/82 exactas; 4 iguales con diferencias en la misma zona (textura actualizada a mitad de fotograma: faltaba el contenido inicial). 0.9.240 guarda el contenido anterior de las texturas actualizadas y lo restaura al repetir. Pendiente probar. Plan: `coord/PLAN_FPS.md` s.11.
+
+## 0.9.241 (rama optimizacion-fps) - F3: planificador de interpolacion (CPU puro)
+- Nuevos `pc/src/pc_frame_interp.c`, `pc/include/pc_frame_interp.h`, `pc/tools/test_frame_interp.c` (9 casos, pasan con gcc -Wall -Wextra). Aun no conectado al juego (se compila en el build por el glob). Diseno completo y pasos F3b en `coord/PLAN_FPS.md` s.12. Pendiente: confirmar resultado de 0.9.240 (F2.2) junto con la prueba de F3b.
