@@ -3,6 +3,7 @@
 #include "../../../ps2/veronica/prog/ps2_loadtim2.h"
 #include "../../../ps2/veronica/prog/main.h"
 #include "pc_renderer.h"
+#include "pc_platform.h"
 
 
 PS2_NJ_SAVE Ps2_nj_save_current;
@@ -72,10 +73,12 @@ void Ps2SwapDBuff()
     EorFunc();
     /* The emulated EE kernel (VBLANK interrupt, ADX file-server threads, IOP) only runs when the kernel is entered.
      * Without this wait nothing else advances and every file read stays pending forever. */
+    pcFrameWaitBegin();
     while (Ps2_vcount < 2)
     {
         pcKernelBusyWait();
     }
+    pcFrameWaitEnd();
     pcVideoPresent();
     Ps2_vcount = 0;
     VsyncFunc();

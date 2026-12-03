@@ -30,6 +30,10 @@ int pcPlatformFindFile(const char* dir, const char* ext, char* out, int size);
 /* Window / frame */
 void pcVideoInit(void);
 void pcVideoPresent(void);
+/* Frame budget (F0 of coord/PLAN_FPS.md): bracket the wait for the 2nd VBLANK in Ps2SwapDBuff. CPU busy = time from the end of the
+ * previous present to the start of the wait; idle = the wait itself. Logged as FRAMEBUDGET every 5 s. */
+void pcFrameWaitBegin(void);
+void pcFrameWaitEnd(void);
 int  pcVideoPumpEvents(void);   /* returns 0 when the window was closed */
 float pcVideoAspect(void);      /* display aspect from recvx.ini (4:3 = 1.333) */
 float pcVideoWideScale(void);   /* (4/3) / aspect: horizontal squeeze of the 640 wide frame */

@@ -42,3 +42,8 @@ Descartado: (a) subir la logica a 60/120 Hz (ver s.1); (b) extrapolar (artefacto
 
 ## 6. Reglas
 Opt-in por INI y apagado por defecto; con la opcion apagada el programa es identico al actual (comprobar con hash de pantalla). Un commit por fase. Solo MSVC por CI de Windows del usuario; `pc_prefix.h` redefine `long` (ver `NATIVE_LONG`); GLSL nunca compilado localmente. Complementa (no sustituye) el hash de texturas en paralelo anotado tras 0.9.158 (`claude_notes.md`), util para reducir CPU si F0 muestra que el fotograma real no cabe en 33 ms en alguna escena.
+
+## 7. F0 - protocolo de medicion (rama experimental `optimizacion-fps`, 0.9.237)
+Implementado: linea `FRAMEBUDGET` en el log cada 5 s (`pc_platform.c`, medida alrededor de la espera de 2 VBLANK en `Ps2SwapDBuff`): CPU ocupada antes de la espera (media / p95 / max), espera ociosa, tiempo de presentacion, margen del presupuesto de 33.4 ms y fotogramas que se pasan (espera < 1 ms). Siempre activa, solo lee; no cambia el comportamiento.
+El tiempo de GPU ya existia (`PROFILE gpu scene` / `PROFILE gpu passes`, con `debug=1` + `profile_game=1` en el INI; ver `pc_renderer.c` "Tiempo de GPU de la escena"): no se repite.
+Protocolo para el usuario: arrancar con `debug=1` y `profile_game=1`, quedarse ~30 s en cada escena (menu, sala normal, sala del agua, combate, FMV) y enviar el log. Lectura: si `headroom` >= ~8 ms en todas las escenas, el fotograma real deja sitio para capturar y reproducir listas de dibujo (F2) en el mismo hilo; si no, F1 exige hilo de render.

@@ -880,3 +880,7 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 ## 2026-12-02 - Datos de monitor para el plan FPS
 - Usuario: monitor 60 Hz sin VRR. Objetivo practico 60 fps (1 intermedio). Latencia extra a 60 fps ~16.7 ms (no 33). Registrado en `coord/PLAN_FPS.md` s.5.
 - Usuario: ninguna escena lenta, solo la cadencia de 30 fps. F0 reducido a confirmar margen y medir coste de captura/replay (`coord/PLAN_FPS.md` s.5). Plan FPS listo; no se ha tocado codigo.
+
+## 0.9.237 (rama optimizacion-fps) - F0 del plan FPS: FRAMEBUDGET
+- Rama experimental `optimizacion-fps` creada desde `optimizacion` (d0e66a9f) a peticion del usuario. `optimizacion` no se toca para FPS.
+- Nueva linea de log `FRAMEBUDGET` (pc_platform.c; `pcFrameWaitBegin/End` en pc_platform.h, llamadas en `Ps2SwapDBuff`). GPU ya medida por `PROFILE gpu *`. Protocolo en `coord/PLAN_FPS.md` s.7. Sin cambios de comportamiento.

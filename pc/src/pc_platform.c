@@ -18,6 +18,34 @@
 
 static unsigned int frames;   /* frames presented */
 static struct { double last, sum, worst, swap, present; int n; } frame_time;
+#define BUDGET_HIST 80   /* 1 ms buckets; the last one holds everything >= 79 ms */
+static struct { double wait_t0, busy_sum, busy_max, wait_sum; unsigned n, overrun; unsigned hist[BUDGET_HIST]; } frame_budget;
+
+void pcFrameWaitBegin(void)
+{
+    frame_budget.wait_t0 = pcOsTime();
+}
+
+void pcFrameWaitEnd(void)
+{
+    double t1 = pcOsTime();
+
+    if (frame_time.last > 0 && frame_budget.wait_t0 > frame_time.last)
+    {
+        double busy = (frame_budget.wait_t0 - frame_time.last) * 1000.0;
+        double wait = (t1 - frame_budget.wait_t0) * 1000.0;
+        int b = (int)busy;
+
+        frame_budget.busy_sum += busy;
+        frame_budget.wait_sum += wait;
+        if (busy > frame_budget.busy_max) frame_budget.busy_max = busy;
+        if (b < 0) b = 0;
+        if (b >= BUDGET_HIST) b = BUDGET_HIST - 1;
+        frame_budget.hist[b]++;
+        if (wait < 1.0) frame_budget.overrun++;   /* the CPU used (almost) the whole 2-VBLANK budget */
+        frame_budget.n++;
+    }
+}
 static int pcRenderScale = 3;
 static float pcRenderScaleX = 3.0f;
 static float pcRenderScaleY = 3.0f;
@@ -1041,6 +1069,22 @@ void pcVideoPresent(void)
             pcLog("frame %u: %.1f ms per frame (worst %.1f ms), %.1f ms waiting for the GPU; pcVideoPresent %.1f ms, outside present %.1f ms",
                   frames, avg_frame, frame_time.worst * 1000, avg_swap, avg_present, outside_present);
         }
+        if (frame_budget.n)
+        {
+            unsigned acc = 0, p95 = 0, target = (frame_budget.n * 95 + 99) / 100, k;
+            double busy_avg = frame_budget.busy_sum / frame_budget.n;
+            double present_avg = frame_time.n ? frame_time.present * 1000 / frame_time.n : 0.0;
+
+            for (k = 0; k < BUDGET_HIST; k++)
+            {
+                acc += frame_budget.hist[k];
+                if (acc >= target) { p95 = k + 1; break; }
+            }
+            pcLog("FRAMEBUDGET n=%u: CPU busy before wait avg %.1f / p95 <%u / max %.1f ms | idle wait avg %.1f ms | present avg %.1f ms | headroom of 33.4 ms budget avg %.1f ms | overruns (wait<1 ms) %u (%.1f%%)",
+                  frame_budget.n, busy_avg, p95, frame_budget.busy_max, frame_budget.wait_sum / frame_budget.n, present_avg,
+                  33.4 - busy_avg - present_avg, frame_budget.overrun, 100.0 * frame_budget.overrun / frame_budget.n);
+        }
+        memset(&frame_budget, 0, sizeof(frame_budget));
         frame_time.sum = frame_time.swap = frame_time.present = frame_time.worst = 0;
         frame_time.n = 0;
         {
