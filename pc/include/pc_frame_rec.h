@@ -5,8 +5,9 @@
  * cada gancho es un `if` sobre un entero. */
 #pragma once
 #include "pc_renderer.h"
+#include "pc_frame_interp.h"
 
-extern int pc_frame_rec_mode;        /* 0 apagado, 1 grabar y verificar */
+extern int pc_frame_rec_mode;        /* bits: 1 = grabar y verificar la repeticion (INI frame_replay), 2 = grabar para interpolar (INI frame_interp) */
 extern int pc_frame_rec_replaying;   /* 1 mientras se repite: los ganchos no vuelven a grabar */
 
 #define PCREC(call) do { if (pc_frame_rec_mode && !pc_frame_rec_replaying) { call; } } while (0)
@@ -38,7 +39,15 @@ void pcFrameRecFlush(int two_pass);
 void pcFrameRecShadow(int what, float x0, float y0, float x1, float y1, int shade);   /* what: 0 begin, 1 end, 2 compose */
 void pcFrameRecCopyToRenderTexture(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1);
 void pcFrameRecUpdateTexture(unsigned int texture, const unsigned char* rgba, int width, int height);   /* se graba con sus pixeles y se repite en orden */
-void pcFrameRecMutation(void);       /* textura cambiada a mitad de fotograma: la repeticion al final no seria fiel */
+void pcFrameRecMutation(void);
+
+/* F3b: fotograma intermedio. pcFrameInterpPrepare se llama al empezar la espera de Ps2SwapDBuff con Ps2_vcount: si el fotograma
+ * nuevo esta listo antes del 1er VBLANK y no es un corte, lo repite con las posiciones a medio camino entre el anterior y el nuevo en
+ * el 2o conjunto de destinos y devuelve 1; pcFrameInterpShow lo presenta (el que llama espera antes al 1er VBLANK). */
+int pcFrameInterpPrepare(unsigned int vcount);
+void pcFrameInterpShow(void);
+int pcFrameRecPlanInterp(PcInterpStats* stats);
+void pcFrameRecReplayCommandsInterp(float t);       /* textura cambiada a mitad de fotograma: la repeticion al final no seria fiel */
 
 /* topologias de pcFrameRecDraw */
 enum { PCREC_STRIP, PCREC_TRIANGLES, PCREC_POINTS, PCREC_LINES, PCREC_LINESTRIP, PCREC_SCREEN_TRIANGLES };

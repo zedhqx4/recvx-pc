@@ -235,6 +235,7 @@ These notes are included to keep reverted tests and related-but-different caches
 | `RECVX_CV_VN_BATCH=0` | Disables the directional CNK SSE2 vertex batch path |
 | `ui_uv_gs_sample`, `ui_uv_clamp`, `ui_premul_filter`, `ui_uv_table` | 2D UI sampling (see section 3); defaults 1, 1, 2, 1 |
 | `frame_replay` | Experimental (branch `optimizacion-fps`, diagnostic only): records the renderer calls of each frame and, every 60 frames, replays them and compares the result with the original (`FRAMEREPLAY` log line: differing pixels and GPU cost per replay); default 0 |
+| `frame_interp` | Experimental (branch `optimizacion-fps`): 30 -> 60 fps. Generates one intermediate frame between each pair of game frames (3D screen positions mixed 50/50, UI untouched, skipped on camera cuts and when the frame is late) and presents it at the first VBLANK; the real frame still appears at the second one (no added latency). Default 0; log line `INTERP` every 150 frames |
 | `ui_uv_inset=0` | Disables the GS renderer half-texel inset for A/B testing |
 | `render=WxH` | Selects the internal backing resolution, preserving 640×480 game coordinates |
 | `scale=N` | Selects presentation scale, 1–8 |

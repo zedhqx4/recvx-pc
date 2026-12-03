@@ -291,10 +291,29 @@ static unsigned stat_batches;
 static void batch_flush(void);   /* agrupacion de draws inmediatos, mas abajo */
 
 
+/* F3b: segundo conjunto de destinos (fotograma intermedio). Las variables de destino son estaticas: seleccionar un conjunto las
+ * intercambia, asi que todo el codigo existente sigue usando `framebuffer`, `depth_target`... sin cambios. */
+typedef struct { GLuint fb, color, depth, mask_t, mask_fb; } TargetSet;
+static TargetSet tset[2];
+static int tset_cur;                 /* 0 = escena real, 1 = fotograma intermedio */
+static int tset1_ready, creating_set1;
+
+static void destroy_set1(void)
+{
+    if (tset[1].fb) glDeleteFramebuffers(1, &tset[1].fb);
+    if (tset[1].mask_fb) glDeleteFramebuffers(1, &tset[1].mask_fb);
+    if (tset[1].color) glDeleteTextures(1, &tset[1].color);
+    if (tset[1].mask_t) glDeleteTextures(1, &tset[1].mask_t);
+    if (tset[1].depth) glDeleteTextures(1, &tset[1].depth);
+    memset(&tset[1], 0, sizeof(tset[1]));
+    tset1_ready = 0;
+}
+
 static int create_targets(int width, int height)
 {
     GLenum status;
     batch_flush();
+    if (!creating_set1 && (tset1_ready || tset[1].fb)) destroy_set1();   /* cambio de tamano: el 2o conjunto se recrea al hacer falta */
     render_width = width;
     render_height = height;
 
@@ -2178,7 +2197,7 @@ static GLuint blur_apply(void)
         if (blur_strength > 90) blur_strength = 90;
         pcLog("native renderer: motion blur %s (intensidad %d%%)", blur_enabled ? "activo" : "desactivado", blur_strength);
     }
-    if (!blur_enabled || !blur_prepare()) return framebuffer;
+    if (!blur_enabled || tset_cur || !blur_prepare()) return framebuffer;   /* sin desenfoque en el fotograma intermedio */
 
     out = 1 - blur_history;
     glBindFramebuffer(GL_FRAMEBUFFER, blur_fbo[out]);
@@ -2230,7 +2249,7 @@ static void frame_replay_begin(void)
 {
     size_t need;
     fr_pending = 0;
-    if (!pc_frame_rec_mode || !ready || frame_number % 60 != 0) return;
+    if (!(pc_frame_rec_mode & 1) || tset_cur || !ready || frame_number % 60 != 0) return;
     need = (size_t)render_width * (size_t)render_height * 4;
     if (need != fr_size) {
         free(fr_a); free(fr_b);
@@ -2283,6 +2302,53 @@ static void frame_replay_end(void)
     pcLog("FRAMEREPLAY frame=%u cmds=%u draws=%u verts=%u arena=%.1f MB mutations=%u (updates recorded %u) overflow=%d | RGB pixels differing %u of %u (max channel diff %d, bbox %d,%d-%d,%d) | CPU replay %.2f ms | GPU %.2f ms per replay (8 in a row)",
           (unsigned)frame_number, st.cmds, st.draws, st.vertices, st.bytes / 1048576.0, st.mutations, st.updates, st.overflow,
           (unsigned)diff, (unsigned)(fr_size / 4), maxd, diff ? minx : -1, diff ? miny : -1, maxx, maxy, cpu, (double)ns / 1.0e6 / 8.0);
+}
+
+static int create_second_set(void)
+{
+    TargetSet save;
+    int ok;
+    save.fb = framebuffer; save.color = color_target; save.depth = depth_target; save.mask_t = mask_target; save.mask_fb = mask_framebuffer;
+    framebuffer = color_target = depth_target = mask_target = mask_framebuffer = 0;
+    creating_set1 = 1;
+    ok = create_targets(render_width, render_height);
+    creating_set1 = 0;
+    tset[1].fb = framebuffer; tset[1].color = color_target; tset[1].depth = depth_target;
+    tset[1].mask_t = mask_target; tset[1].mask_fb = mask_framebuffer;
+    framebuffer = save.fb; color_target = save.color; depth_target = save.depth; mask_target = save.mask_t; mask_framebuffer = save.mask_fb;
+    tset1_ready = ok;
+    if (!ok) destroy_set1();
+    gl_shadow_invalidate();
+    return ok;
+}
+
+int pcRendererSelectTargetSet(int set)
+{
+    TargetSet* cur;
+    if (set < 0 || set > 1) return 0;
+    if (set == tset_cur) return 1;
+    if (!ready) return 0;
+    if (set == 1 && !tset1_ready && !create_second_set()) return 0;
+    batch_flush();
+    cur = &tset[tset_cur];
+    cur->fb = framebuffer; cur->color = color_target; cur->depth = depth_target; cur->mask_t = mask_target; cur->mask_fb = mask_framebuffer;
+    tset_cur = set;
+    framebuffer = tset[set].fb; color_target = tset[set].color; depth_target = tset[set].depth;
+    mask_target = tset[set].mask_t; mask_framebuffer = tset[set].mask_fb;
+    active_target = TARGET_SCREEN;
+    gl_shadow_invalidate();
+    return 1;
+}
+
+void pcRendererRenderInterp(float t)
+{
+    batch_flush();
+    gl_shadow_invalidate();
+    stream_cursor = 0;
+    pcFrameRecApplyInitialState();
+    frame_target_reset();
+    pcFrameRecReplayCommandsInterp(t);
+    batch_flush();
 }
 
 void pcRendererPresent(void)

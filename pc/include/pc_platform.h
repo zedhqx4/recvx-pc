@@ -30,6 +30,7 @@ int pcPlatformFindFile(const char* dir, const char* ext, char* out, int size);
 /* Window / frame */
 void pcVideoInit(void);
 void pcVideoPresent(void);
+void pcVideoPresentMid(void);   /* presenta el fotograma intermedio (F3b): solo presentado + intercambio de buffers */
 /* Frame budget (F0 of coord/PLAN_FPS.md): bracket the wait for the 2nd VBLANK in Ps2SwapDBuff. CPU busy = time from the end of the
  * previous present to the start of the wait; idle = the wait itself. Logged as FRAMEBUDGET every 5 s. */
 void pcFrameWaitBegin(void);

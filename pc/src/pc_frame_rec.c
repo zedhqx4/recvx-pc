@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "pc_frame_rec.h"
+#include "pc_frame_interp.h"
 #include "pc_platform.h"
 
 extern int pcIniGetInt(const char* key, int def);
@@ -26,10 +27,17 @@ typedef struct {
 
 #define ARENA_LIMIT ((size_t)256 * 1024 * 1024)
 
-static Cmd* cmds;
-static unsigned int cmd_count, cmd_cap;
-static unsigned char* arena;
-static size_t arena_used, arena_cap;
+/* Dos listas: la que se graba (L) y la del fotograma anterior (P), que se intercambian en cada fotograma (para interpolar). */
+typedef struct { Cmd* c; unsigned int n, cap; unsigned char* a; size_t used, acap; } FrameList;
+static FrameList lists[2];
+static FrameList* L = &lists[0];
+static FrameList* P = &lists[1];
+#define rec_cmds (L->c)
+#define cmd_count (L->n)
+#define cmd_cap (L->cap)
+#define arena (L->a)
+#define arena_used (L->used)
+#define arena_cap (L->acap)
 static Cmd shadow[SLOT_COUNT];
 static int shadow_valid[SLOT_COUNT];
 static Cmd header[SLOT_COUNT];
@@ -51,9 +59,11 @@ static unsigned int frame_index;
 
 void pcFrameRecInit(void)
 {
-    pc_frame_rec_mode = pcIniGetInt("frame_replay", 0) != 0;
-    if (pc_frame_rec_mode)
+    pc_frame_rec_mode = (pcIniGetInt("frame_replay", 0) != 0 ? 1 : 0) | (pcIniGetInt("frame_interp", 0) != 0 ? 2 : 0);
+    if (pc_frame_rec_mode & 1)
         pcLog("frame_rec: frame_replay=1 (grabar y verificar la repeticion de fotogramas; solo diagnostico)");
+    if (pc_frame_rec_mode & 2)
+        pcLog("frame_rec: frame_interp=1 (experimental: fotograma intermedio entre cada par de fotogramas del juego, 30 -> 60 fps)");
 }
 
 static int slot_of(int op)
@@ -80,17 +90,18 @@ static void push(const Cmd* c)
     if (!recording) return;
     if (cmd_count == cmd_cap) {
         unsigned int cap = cmd_cap ? cmd_cap * 2 : 4096;
-        Cmd* p = (Cmd*)realloc(cmds, (size_t)cap * sizeof(Cmd));
+        Cmd* p = (Cmd*)realloc(rec_cmds, (size_t)cap * sizeof(Cmd));
         if (!p) { stats.overflow = 1; return; }
-        cmds = p; cmd_cap = cap;
+        rec_cmds = p; cmd_cap = cap;
     }
-    cmds[cmd_count++] = *c;
+    rec_cmds[cmd_count++] = *c;
     stats.cmds++;
 }
 
 void pcFrameRecFrameBegin(void)
 {
     int s;
+    { FrameList* t = P; P = L; L = t; }   /* el fotograma que acaba de terminar pasa a ser el anterior */
     for (s = 0; s < SLOT_COUNT; s++) { header[s] = shadow[s]; header_valid[s] = shadow_valid[s]; }
     cmd_count = 0;
     arena_used = 0;
@@ -274,6 +285,15 @@ void pcFrameRecMutation(void)
     if (recording) stats.mutations++;
 }
 
+/* ---- interpolacion (F3b) ---- */
+static PcInterpDraw* meta_prev; static const PcNativeVertex** prev_verts; static int prev_cap;
+static PcInterpDraw* meta_cur; static const PcNativeVertex** cur_verts; static int cur_cap;
+static int* i_pair; static unsigned char* i_lerp; static int i_cur_n;
+static int interp_active, interp_draw_counter;
+static float interp_t;
+static PcNativeVertex* scratch; static int scratch_cap;
+static unsigned int n_considered, n_late, n_cuts, n_mids, n_draws3d, n_lerped, n_far;
+
 static void run(const Cmd* c)
 {
     switch (c->op) {
@@ -307,6 +327,19 @@ static void run(const Cmd* c)
         const PcNativeVertex* v = (const PcNativeVertex*)(arena + c->off + sizeof(PcNativeDrawState));
         const PcNativeDrawState* sp = NULL;
         memcpy(&st, arena + c->off, sizeof(st));
+        if (interp_active) {
+            int idx = interp_draw_counter++;
+            if (idx < i_cur_n && i_lerp[idx] && c->i[1] > 0) {
+                if (c->i[1] > scratch_cap) {
+                    PcNativeVertex* np = (PcNativeVertex*)realloc(scratch, (size_t)c->i[1] * sizeof(PcNativeVertex));
+                    if (np) { scratch = np; scratch_cap = c->i[1]; }
+                }
+                if (c->i[1] <= scratch_cap) {
+                    pcInterpVertices(prev_verts[i_pair[idx]], v, c->i[1], interp_t, scratch);
+                    v = scratch;
+                }
+            }
+        }
         if (c->i[2]) sp = &st;
         switch (c->i[0]) {
         case PCREC_STRIP: pcRendererDrawTriangleStrip(v, c->i[1], sp); break;
@@ -340,6 +373,115 @@ void pcFrameRecReplayCommands(void)
     unsigned int k;
     int was = pc_frame_rec_replaying;
     pc_frame_rec_replaying = 1;
-    for (k = 0; k < cmd_count; k++) run(&cmds[k]);
+    for (k = 0; k < cmd_count; k++) run(&rec_cmds[k]);
     pc_frame_rec_replaying = was;
+}
+
+/* Reune los dibujos de una lista (metadatos y punteros a sus vertices). Con meta == NULL solo los cuenta. */
+static int collect(const FrameList* f, PcInterpDraw* meta, const PcNativeVertex** verts)
+{
+    int n = 0;
+    unsigned int k;
+    for (k = 0; k < f->n; k++) {
+        const Cmd* c = &f->c[k];
+        if (c->op != OP_DRAW) continue;
+        if (meta) {
+            PcNativeDrawState st;
+            memcpy(&st, f->a + c->off, sizeof(st));
+            meta[n].topology = c->i[0]; meta[n].count = c->i[1]; meta[n].texture = st.texture;
+            meta[n].screen_space = st.screen_space; meta[n].textured = st.textured; meta[n].blend = st.blend;
+            meta[n].depth_test = st.depth_test; meta[n].depth_write = st.depth_write;
+            verts[n] = (const PcNativeVertex*)(f->a + c->off + sizeof(PcNativeDrawState));
+            meta[n].v = verts[n];
+        }
+        n++;
+    }
+    return n;
+}
+
+static int grow_arrays(int np, int nc)
+{
+    if (np > prev_cap) {
+        PcInterpDraw* m = (PcInterpDraw*)realloc(meta_prev, (size_t)np * sizeof(PcInterpDraw));
+        const PcNativeVertex** v;
+        if (!m) return 0;
+        meta_prev = m;
+        v = (const PcNativeVertex**)realloc(prev_verts, (size_t)np * sizeof(*prev_verts));
+        if (!v) return 0;
+        prev_verts = v; prev_cap = np;
+    }
+    if (nc > cur_cap) {
+        PcInterpDraw* m = (PcInterpDraw*)realloc(meta_cur, (size_t)nc * sizeof(PcInterpDraw));
+        const PcNativeVertex** v;
+        int* pr;
+        unsigned char* lp;
+        if (!m) return 0;
+        meta_cur = m;
+        v = (const PcNativeVertex**)realloc(cur_verts, (size_t)nc * sizeof(*cur_verts));
+        if (!v) return 0;
+        cur_verts = v;
+        pr = (int*)realloc(i_pair, (size_t)nc * sizeof(int));
+        if (!pr) return 0;
+        i_pair = pr;
+        lp = (unsigned char*)realloc(i_lerp, (size_t)nc);
+        if (!lp) return 0;
+        i_lerp = lp; cur_cap = nc;
+    }
+    return 1;
+}
+
+int pcFrameRecPlanInterp(PcInterpStats* out)
+{
+    int np = collect(P, NULL, NULL), nc = collect(L, NULL, NULL);
+    PcInterpStats st;
+    int cut;
+    memset(&st, 0, sizeof(st));
+    i_cur_n = 0;
+    if (out) *out = st;
+    if (np == 0 || nc == 0 || stats.overflow) { if (out) out->cut = 1; return 1; }
+    if (!grow_arrays(np, nc)) { if (out) out->cut = 1; return 1; }
+    collect(P, meta_prev, prev_verts);
+    collect(L, meta_cur, cur_verts);
+    cut = pcInterpPlan(meta_prev, np, meta_cur, nc, i_pair, i_lerp, &st);
+    i_cur_n = nc;
+    if (out) *out = st;
+    return cut;
+}
+
+void pcFrameRecReplayCommandsInterp(float t)
+{
+    interp_active = 1;
+    interp_t = t;
+    interp_draw_counter = 0;
+    pcFrameRecReplayCommands();
+    interp_active = 0;
+}
+
+int pcFrameInterpPrepare(unsigned int vcount)
+{
+    PcInterpStats st;
+    if (!(pc_frame_rec_mode & 2)) return 0;
+    n_considered++;
+    if (n_considered % 150 == 0) {
+        pcLog("INTERP last 150 frames: %u intermediates, %u cuts, %u late (busy past the 1st VBLANK) | 3D draws %u, mixed %u, too far %u",
+              n_mids, n_cuts, n_late, n_draws3d, n_lerped, n_far);
+        n_mids = n_cuts = n_late = n_draws3d = n_lerped = n_far = 0;
+    }
+    if (vcount != 0) { n_late++; return 0; }
+    pcRendererFlushTransparent();   /* completa el fotograma nuevo: equivale al de pcVideoPresent (nada dibuja entre medias) */
+    if (pcFrameRecPlanInterp(&st)) { n_cuts++; return 0; }
+    if (!pcRendererSelectTargetSet(1)) {
+        pc_frame_rec_mode &= ~2;
+        pcLog("frame_rec: could not create the second render target set; frame_interp disabled");
+        return 0;
+    }
+    pcRendererRenderInterp(0.5f);
+    n_mids++; n_draws3d += (unsigned int)st.draws_3d; n_lerped += (unsigned int)st.lerped; n_far += (unsigned int)st.rejected_far;
+    return 1;
+}
+
+void pcFrameInterpShow(void)
+{
+    pcVideoPresentMid();
+    pcRendererSelectTargetSet(0);
 }

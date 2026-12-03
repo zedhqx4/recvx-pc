@@ -899,3 +899,6 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 
 ## 0.9.241 (rama optimizacion-fps) - F3: planificador de interpolacion (CPU puro)
 - Nuevos `pc/src/pc_frame_interp.c`, `pc/include/pc_frame_interp.h`, `pc/tools/test_frame_interp.c` (9 casos, pasan con gcc -Wall -Wextra). Aun no conectado al juego (se compila en el build por el glob). Diseno completo y pasos F3b en `coord/PLAN_FPS.md` s.12. Pendiente: confirmar resultado de 0.9.240 (F2.2) junto con la prueba de F3b.
+
+## 0.9.242 (rama optimizacion-fps) - F3b: fotograma intermedio conectado
+- `frame_interp=1`: intermedio a t=0.5 entre cada par de fotogramas, presentado en el 1er VBLANK; B en el 2o (latencia 0). Dos listas en el grabador, 2o conjunto de destinos, `pcVideoPresentMid`, gancho en `Ps2SwapDBuff`. Verificado: sintaxis gcc (renderer y grabador, 0 avisos nuevos), prueba unitaria del planificador. Sin probar en juego. Detalle y protocolo en `coord/PLAN_FPS.md` s.13. Pendiente: resultado de 0.9.240 (F2.2) y esta prueba.

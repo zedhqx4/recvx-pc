@@ -48,6 +48,9 @@ int pcRendererInit(int width, int height);
 void pcRendererShutdown(void);
 void pcRendererBeginFrame(void);
 void pcRendererPresent(void);
+/* F3b: conjunto de destinos 0 = escena real, 1 = fotograma intermedio (se crea la primera vez; devuelve 0 si no se pudo). */
+int pcRendererSelectTargetSet(int set);
+void pcRendererRenderInterp(float t);   /* repite el fotograma grabado en el conjunto elegido con las posiciones mezcladas a t */
 float pcRendererDepthFromViewZ(float view_z);
 float pcRendererDepthFromReciprocalZ(float reciprocal_z);
 /* GS Z (0..65534, bigger = nearer, as written by the VU0 packer) -> GL depth (0 = nearest). */
