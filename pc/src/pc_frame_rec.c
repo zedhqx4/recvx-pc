@@ -37,6 +37,18 @@ static int header_valid[SLOT_COUNT];
 static int recording;
 static PcFrameRecStats stats;
 
+/* Contenido de las texturas que el juego actualiza (ultima subida conocida). Cuando una textura se actualiza a mitad de fotograma,
+ * los dibujos anteriores a la actualizacion usaron el contenido que tenia al empezar el fotograma: se guarda para restaurarlo al
+ * repetir (despues las actualizaciones grabadas se aplican en orden y dejan el contenido final). */
+#define TEX_SHADOW_MAX 64
+typedef struct { unsigned int texture; int w, h; unsigned char* px; unsigned int last_frame; } TexShadow;
+typedef struct { unsigned int texture; int w, h; size_t off; } InitTex;
+static TexShadow tex_shadow[TEX_SHADOW_MAX];
+static int tex_shadow_n;
+static InitTex* init_tex;
+static unsigned int init_tex_n, init_tex_cap;
+static unsigned int frame_index;
+
 void pcFrameRecInit(void)
 {
     pc_frame_rec_mode = pcIniGetInt("frame_replay", 0) != 0;
@@ -82,6 +94,8 @@ void pcFrameRecFrameBegin(void)
     for (s = 0; s < SLOT_COUNT; s++) { header[s] = shadow[s]; header_valid[s] = shadow_valid[s]; }
     cmd_count = 0;
     arena_used = 0;
+    init_tex_n = 0;
+    frame_index++;
     memset(&stats, 0, sizeof(stats));
     recording = 1;
 }
@@ -199,10 +213,41 @@ void pcFrameRecUpdateTexture(unsigned int texture, const unsigned char* rgba, in
 {
     Cmd c = mk(OP_UPDATETEX);
     size_t bytes, at;
+    TexShadow* e = NULL;
+    int k;
+    if (!rgba || width <= 0 || height <= 0) { if (recording) stats.overflow = 1; return; }
+    bytes = (size_t)width * (size_t)height * 4;
+    for (k = 0; k < tex_shadow_n; k++) if (tex_shadow[k].texture == texture) { e = &tex_shadow[k]; break; }
+    /* Primera actualizacion de esta textura en el fotograma y contenido anterior conocido: guardarlo como contenido inicial. */
+    if (recording && e && e->px && e->last_frame != frame_index) {
+        size_t prev = (size_t)e->w * (size_t)e->h * 4;
+        size_t pat = arena_alloc(prev);
+        if (pat != (size_t)-1) {
+            if (init_tex_n == init_tex_cap) {
+                unsigned int cap = init_tex_cap ? init_tex_cap * 2 : 16;
+                InitTex* p = (InitTex*)realloc(init_tex, (size_t)cap * sizeof(InitTex));
+                if (p) { init_tex = p; init_tex_cap = cap; }
+            }
+            if (init_tex_n < init_tex_cap) {
+                memcpy(arena + pat, e->px, prev);
+                init_tex[init_tex_n].texture = texture; init_tex[init_tex_n].w = e->w; init_tex[init_tex_n].h = e->h;
+                init_tex[init_tex_n].off = pat;
+                init_tex_n++;
+            }
+        }
+    }
+    /* Actualizar el contenido conocido (siempre, grabando o no). */
+    if (!e && tex_shadow_n < TEX_SHADOW_MAX) { e = &tex_shadow[tex_shadow_n++]; memset(e, 0, sizeof(*e)); e->texture = texture; }
+    if (e) {
+        if ((size_t)e->w * (size_t)e->h * 4 != bytes || !e->px) {
+            unsigned char* np = (unsigned char*)realloc(e->px, bytes);
+            if (np) e->px = np;
+        }
+        if (e->px) { memcpy(e->px, rgba, bytes); e->w = width; e->h = height; }
+        e->last_frame = frame_index;
+    }
     if (!recording) return;
     stats.mutations++;
-    if (!rgba || width <= 0 || height <= 0) { stats.overflow = 1; return; }
-    bytes = (size_t)width * (size_t)height * 4;
     at = arena_alloc(bytes);
     if (at == (size_t)-1) return;
     memcpy(arena + at, rgba, bytes);
@@ -278,9 +323,12 @@ static void run(const Cmd* c)
 
 void pcFrameRecApplyInitialState(void)
 {
+    unsigned int k;
     int s;
     int was = pc_frame_rec_replaying;
     pc_frame_rec_replaying = 1;
+    for (k = 0; k < init_tex_n; k++)
+        pcRendererUpdateTextureRGBA(init_tex[k].texture, arena + init_tex[k].off, init_tex[k].w, init_tex[k].h);
     for (s = 0; s < SLOT_COUNT; s++)
         if (header_valid[s]) run(&header[s]);
     /* La limpieza del destino la hace quien llama despues de esto y antes de repetir los comandos, igual que BeginFrame. */

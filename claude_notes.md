@@ -893,3 +893,6 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 
 ## 0.9.239 (rama optimizacion-fps) - F2 resultados y F2.1
 - Log 9cfc5008: 63/67 repeticiones exactas; GPU por repeticion media 2.19 / max 5.08 ms a 3x; las 4 con diferencias eran una textura actualizada a mitad de fotograma (zona 166x20 px). F2.1: `pcFrameRecUpdateTexture` graba los pixeles y los repite en orden; `FRAMEREPLAY` muestra `updates recorded`. Pendiente: probar 0.9.239 (esperado 0 diferencias). Detalle `coord/PLAN_FPS.md` s.10.
+
+## 0.9.240 (rama optimizacion-fps) - F2.2
+- Log 05f2832f (0.9.239): 78/82 exactas; 4 iguales con diferencias en la misma zona (textura actualizada a mitad de fotograma: faltaba el contenido inicial). 0.9.240 guarda el contenido anterior de las texturas actualizadas y lo restaura al repetir. Pendiente probar. Plan: `coord/PLAN_FPS.md` s.11.
