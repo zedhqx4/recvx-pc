@@ -884,3 +884,6 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 ## 0.9.237 (rama optimizacion-fps) - F0 del plan FPS: FRAMEBUDGET
 - Rama experimental `optimizacion-fps` creada desde `optimizacion` (d0e66a9f) a peticion del usuario. `optimizacion` no se toca para FPS.
 - Nueva linea de log `FRAMEBUDGET` (pc_platform.c; `pcFrameWaitBegin/End` en pc_platform.h, llamadas en `Ps2SwapDBuff`). GPU ya medida por `PROFILE gpu *`. Protocolo en `coord/PLAN_FPS.md` s.7. Sin cambios de comportamiento.
+
+## 2026-12-02 - F0 FPS resultados (log 8fb182ee, 42 744 fotogramas)
+- CPU busy mediana 5.2 ms (peor ventana 15.1), margen estable >=18 ms; overruns solo en cargas puntuales (<=1.3%). GPU `TIME_ELAPSED` inflado por huecos (no es coste real). Sin hilo de render. Latencia extra del 60 interpolado = 0 ms (mid en el 1er VBLANK, B en el 2o como hoy). Detalle en `coord/PLAN_FPS.md` s.8. Siguiente: F2 con microbenchmark de GPU. Rama `optimizacion-fps`.

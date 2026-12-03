@@ -36,7 +36,7 @@ Descartado: (a) subir la logica a 60/120 Hz (ver s.1); (b) extrapolar (artefacto
 
 ## 5. Datos del usuario (respondidos 2026-12-02)
 - Monitor: **60 Hz, sin G-Sync ni FreeSync**. Consecuencia: con vsync no se ve nada por encima de 60 y sin vsync hay tearing => **objetivo practico = 60 fps** (30 -> 60, 1 intermedio por fotograma real). 120/240 quedan en el diseno solo para otro monitor; F4 se simplifica a `fps_target=60` (y mantener 30 = apagado).
-- Latencia: con k presentaciones por fotograma logico, B se muestra ~(k-1)/k x 33.4 ms mas tarde que ahora: **k=2 (60 fps) = 16.7 ms**, k=4 = 25 ms, k=8 = 29 ms. Es opt-in (`frame_interp`), apagado por defecto.
+- (CORREGIDO por F0, ver s.8: la latencia extra es 0 ms mientras B este listo antes del 1er VBLANK.) Latencia teorica sin esa holgura: con k presentaciones por fotograma logico, B se muestra ~(k-1)/k x 33.4 ms mas tarde que ahora: **k=2 (60 fps) = 16.7 ms**, k=4 = 25 ms, k=8 = 29 ms. Es opt-in (`frame_interp`), apagado por defecto.
 - Escenas lentas: ninguna; el juego corre al tope de 30 fps en todas partes ("solo que corre a 30fps"). El problema es la cadencia, no el rendimiento: F0 se reduce a confirmar el margen del fotograma real (CPU/GPU < 33 ms) en las 5 escenas de siempre (menu, sala normal, sala del agua, combate, FMV) y a medir el coste de la captura/replay (F2), que es lo que decide si 60 fps interpolados caben.
 - Con 60 Hz y CPU hilo unico, F0 decide ademas si el fotograma real cabe en 33 ms en todas las escenas (si no, el 60 interpolado tambien tropieza).
 
@@ -47,3 +47,14 @@ Opt-in por INI y apagado por defecto; con la opcion apagada el programa es ident
 Implementado: linea `FRAMEBUDGET` en el log cada 5 s (`pc_platform.c`, medida alrededor de la espera de 2 VBLANK en `Ps2SwapDBuff`): CPU ocupada antes de la espera (media / p95 / max), espera ociosa, tiempo de presentacion, margen del presupuesto de 33.4 ms y fotogramas que se pasan (espera < 1 ms). Siempre activa, solo lee; no cambia el comportamiento.
 El tiempo de GPU ya existia (`PROFILE gpu scene` / `PROFILE gpu passes`, con `debug=1` + `profile_game=1` en el INI; ver `pc_renderer.c` "Tiempo de GPU de la escena"): no se repite.
 Protocolo para el usuario: arrancar con `debug=1` y `profile_game=1`, quedarse ~30 s en cada escena (menu, sala normal, sala del agua, combate, FMV) y enviar el log. Lectura: si `headroom` >= ~8 ms en todas las escenas, el fotograma real deja sitio para capturar y reproducir listas de dibujo (F2) en el mismo hilo; si no, F1 exige hilo de render.
+
+## 8. RESULTADO F0 (log del usuario, 0.9.237, 286 ventanas de 150 fotogramas = 42 744 fotogramas, escenas variadas, 1280x960 con render 640x480)
+CPU (hilo unico), por fotograma logico de 33.4 ms:
+- ocupada antes de la espera: media por ventana mediana **5.2 ms**, p90 10.1, peor ventana 15.1; p95 de fotograma: mediana <8 ms, p90 <13 ms. Margen de presupuesto (33.4 - busy - present): mediana 28.1, p10 23.1, **minimo estable ~18 ms** (la unica ventana negativa es el arranque: `present` 77 ms).
+- overruns: 15 de 286 ventanas, 1-2 fotogramas de 150 (<=1.3%), todos en cargas puntuales (texturas/CLUT al cambiar de sala, inicio de FMV), nunca sostenidos.
+GPU (`PROFILE gpu scene`, 356 ventanas): mediana 8.1 ms, p75 13.6, p90 19.7, pico 24.5 ms de media (59 ventanas > 16.7). OJO: `TIME_ELAPSED` abarca de BeginFrame al presentado e incluye los huecos en que la GPU espera a la CPU (el "CPU de la escena" medido es 33.28 ms = todo el intervalo), asi que NO es el coste real de la GPU. En las ventanas mas pesadas hay 12-18k vertices, ~2600 draws y 377 lotes por fotograma: carga minima para una GTX 1050 Ti a 640x480. El coste real de repetir un fotograma se mide en F2 (repetir la lista K veces seguidas con `GL_TIME_ELAPSED`).
+CONCLUSIONES:
+1. **No hace falta hilo de render (F1 hilo): se descarta.** La CPU termina el fotograma real en ~5 ms de media y se pasa ~28 ms esperando el 2o VBLANK.
+2. **CORRECCION sobre la latencia** (s.5): el juego ya tiene B calculado casi siempre antes del 1er VBLANK de su intervalo (busy < 16.7 ms) y hoy lo deja esperando hasta el 2o. Con `A -> mid(A,B) -> B`, mid se presenta en el 1er VBLANK y B en el 2o, **exactamente cuando B se presenta hoy: latencia extra 0 ms**. Condicion: B listo (CPU + GPU) antes del 1er VBLANK. Si no (busy > ~15 ms, ~2-5% de fotogramas y las cargas), ese fotograma se presenta como hoy (sin intermedio) o repitiendo A.
+3. El intermedio se genera dentro de la espera de `Ps2SwapDBuff` (`pcFrameWaitBegin/End`), en el mismo hilo y contexto GL.
+4. Siguiente: F2 (captura/replay) con microbenchmark de GPU para confirmar que B + mid caben en 16.7 ms por intervalo; con los 18-28 ms de margen de CPU no es el cuello.
