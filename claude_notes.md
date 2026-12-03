@@ -890,3 +890,6 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 
 ## 0.9.238 (rama optimizacion-fps) - F2: grabador de comandos + verificador de repeticion
 - `pc_frame_rec.c/.h` nuevos, ganchos PCREC en `pc_renderer.c`, `frame_target_reset()` extraida de BeginFrame, `frame_replay_begin/end` en Present, INI `frame_replay` (defecto 0). Sin compilar (CI del usuario) ni probar. Detalle y lectura de resultados en `coord/PLAN_FPS.md` s.9. Parche reproducible: no se guardo en el repo (aplicado una vez). Copia previa de pc_renderer.c solo en scratchpad.
+
+## 0.9.239 (rama optimizacion-fps) - F2 resultados y F2.1
+- Log 9cfc5008: 63/67 repeticiones exactas; GPU por repeticion media 2.19 / max 5.08 ms a 3x; las 4 con diferencias eran una textura actualizada a mitad de fotograma (zona 166x20 px). F2.1: `pcFrameRecUpdateTexture` graba los pixeles y los repite en orden; `FRAMEREPLAY` muestra `updates recorded`. Pendiente: probar 0.9.239 (esperado 0 diferencias). Detalle `coord/PLAN_FPS.md` s.10.

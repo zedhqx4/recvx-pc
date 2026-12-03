@@ -12,7 +12,7 @@ extern int pc_frame_rec_replaying;   /* 1 mientras se repite: los ganchos no vue
 #define PCREC(call) do { if (pc_frame_rec_mode && !pc_frame_rec_replaying) { call; } } while (0)
 
 typedef struct {
-    unsigned int cmds, draws, vertices, mutations, bytes;
+    unsigned int cmds, draws, vertices, mutations, updates, bytes;
     int overflow;                    /* 1: el fotograma no cupo en el limite de memoria (la repeticion no es valida) */
 } PcFrameRecStats;
 
@@ -37,6 +37,7 @@ void pcFrameRecDraw(int topology, const PcNativeVertex* vertices, int count, con
 void pcFrameRecFlush(int two_pass);
 void pcFrameRecShadow(int what, float x0, float y0, float x1, float y1, int shade);   /* what: 0 begin, 1 end, 2 compose */
 void pcFrameRecCopyToRenderTexture(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1);
+void pcFrameRecUpdateTexture(unsigned int texture, const unsigned char* rgba, int width, int height);   /* se graba con sus pixeles y se repite en orden */
 void pcFrameRecMutation(void);       /* textura cambiada a mitad de fotograma: la repeticion al final no seria fiel */
 
 /* topologias de pcFrameRecDraw */

@@ -12,7 +12,7 @@ int pc_frame_rec_replaying;
 
 enum {
     OP_PROJ, OP_RSCALE, OP_CLEARCOLOR, OP_DEPTH, OP_SCISSOR, OP_FOG, OP_BLEND, OP_BLEND2, OP_TEXCOMB, OP_BIND, OP_BINDRTT,
-    OP_CLEAR, OP_DRAW, OP_FLUSH, OP_SHADOW, OP_COPYRTT, OP_CONFIGTEX
+    OP_CLEAR, OP_DRAW, OP_FLUSH, OP_SHADOW, OP_COPYRTT, OP_CONFIGTEX, OP_UPDATETEX
 };
 /* Los ajustes de estado persistentes (los que sobreviven de un fotograma al siguiente) tienen una casilla en la fotografia. */
 enum { SLOT_PROJ, SLOT_RSCALE, SLOT_CLEARCOLOR, SLOT_DEPTH, SLOT_SCISSOR, SLOT_FOG, SLOT_BLEND, SLOT_BLEND2, SLOT_TEXCOMB, SLOT_BIND, SLOT_COUNT };
@@ -161,28 +161,54 @@ void pcFrameRecConfigureTexture(unsigned int texture, int linear, int wrap_u, in
     c.i[0] = (int)texture; c.i[1] = linear; c.i[2] = wrap_u; c.i[3] = wrap_v;
     push(&c);
 }
-void pcFrameRecDraw(int topology, const PcNativeVertex* vertices, int count, const PcNativeDrawState* state)
+/* Reserva `need` bytes en el arena; devuelve su posicion o (size_t)-1 si no cabe (el fotograma queda marcado como desbordado). */
+static size_t arena_alloc(size_t need)
 {
-    Cmd c = mk(OP_DRAW);
-    size_t need;
-    if (!recording) return;
-    if (count < 0) count = 0;
-    need = sizeof(PcNativeDrawState) + (size_t)count * sizeof(PcNativeVertex);
+    size_t at;
     if (arena_used + need > arena_cap) {
         size_t cap = arena_cap ? arena_cap : (size_t)4 * 1024 * 1024;
         unsigned char* p;
         while (cap < arena_used + need) cap *= 2;
-        if (cap > ARENA_LIMIT || !(p = (unsigned char*)realloc(arena, cap))) { stats.overflow = 1; return; }
+        if (cap > ARENA_LIMIT || !(p = (unsigned char*)realloc(arena, cap))) { stats.overflow = 1; return (size_t)-1; }
         arena = p; arena_cap = cap;
     }
-    c.i[0] = topology; c.i[1] = count; c.i[2] = state != NULL;
-    c.off = arena_used;
-    if (state) memcpy(arena + arena_used, state, sizeof(PcNativeDrawState));
-    else memset(arena + arena_used, 0, sizeof(PcNativeDrawState));
-    if (count > 0 && vertices) memcpy(arena + arena_used + sizeof(PcNativeDrawState), vertices, (size_t)count * sizeof(PcNativeVertex));
+    at = arena_used;
     arena_used += need;
+    return at;
+}
+
+void pcFrameRecDraw(int topology, const PcNativeVertex* vertices, int count, const PcNativeDrawState* state)
+{
+    Cmd c = mk(OP_DRAW);
+    size_t at;
+    if (!recording) return;
+    if (count < 0) count = 0;
+    at = arena_alloc(sizeof(PcNativeDrawState) + (size_t)count * sizeof(PcNativeVertex));
+    if (at == (size_t)-1) return;
+    c.i[0] = topology; c.i[1] = count; c.i[2] = state != NULL;
+    c.off = at;
+    if (state) memcpy(arena + at, state, sizeof(PcNativeDrawState));
+    else memset(arena + at, 0, sizeof(PcNativeDrawState));
+    if (count > 0 && vertices) memcpy(arena + at + sizeof(PcNativeDrawState), vertices, (size_t)count * sizeof(PcNativeVertex));
     stats.draws++;
     stats.vertices += (unsigned int)count;
+    push(&c);
+}
+
+void pcFrameRecUpdateTexture(unsigned int texture, const unsigned char* rgba, int width, int height)
+{
+    Cmd c = mk(OP_UPDATETEX);
+    size_t bytes, at;
+    if (!recording) return;
+    stats.mutations++;
+    if (!rgba || width <= 0 || height <= 0) { stats.overflow = 1; return; }
+    bytes = (size_t)width * (size_t)height * 4;
+    at = arena_alloc(bytes);
+    if (at == (size_t)-1) return;
+    memcpy(arena + at, rgba, bytes);
+    c.i[0] = (int)texture; c.i[1] = width; c.i[2] = height;
+    c.off = at;
+    stats.updates++;
     push(&c);
 }
 void pcFrameRecFlush(int two_pass) { Cmd c = mk(OP_FLUSH); c.i[0] = two_pass; push(&c); }
@@ -222,6 +248,7 @@ static void run(const Cmd* c)
     case OP_TEXCOMB: pcRendererSetTextureCombine(c->i[0], c->i[1]); break;
     case OP_BIND: pcRendererBindTexture((unsigned int)c->i[0]); break;
     case OP_BINDRTT: pcRendererBindRenderTexture(); break;
+    case OP_UPDATETEX: pcRendererUpdateTextureRGBA((unsigned int)c->i[0], arena + c->off, c->i[1], c->i[2]); break;
     case OP_CONFIGTEX: pcRendererConfigureTexture((unsigned int)c->i[0], c->i[1], c->i[2], c->i[3]); break;
     case OP_FLUSH: if (c->i[0]) pcRendererFlushTransparentI(); else pcRendererFlushTransparent(); break;
     case OP_SHADOW:

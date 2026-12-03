@@ -1905,7 +1905,7 @@ void pcRendererBindRenderTexture(void)
 int pcRendererUpdateTextureRGBA(unsigned int texture, const unsigned char* rgba, int width, int height)
 {
     int i;
-    PCREC(pcFrameRecMutation());
+    PCREC(pcFrameRecUpdateTexture(texture, rgba, width, height));
     batch_flush();
     if (!ready || texture == 0 || rgba == NULL || width <= 0 || height <= 0)
         return 0;
@@ -2280,8 +2280,8 @@ static void frame_replay_end(void)
     for (k = 0; k < 8; k++) frame_replay_once();
     glEndQuery(GL_TIME_ELAPSED);
     glGetQueryObjectui64v(fr_query, GL_QUERY_RESULT, &ns);
-    pcLog("FRAMEREPLAY frame=%u cmds=%u draws=%u verts=%u arena=%.1f MB mutations=%u overflow=%d | RGB pixels differing %u of %u (max channel diff %d, bbox %d,%d-%d,%d) | CPU replay %.2f ms | GPU %.2f ms per replay (8 in a row)",
-          (unsigned)frame_number, st.cmds, st.draws, st.vertices, st.bytes / 1048576.0, st.mutations, st.overflow,
+    pcLog("FRAMEREPLAY frame=%u cmds=%u draws=%u verts=%u arena=%.1f MB mutations=%u (updates recorded %u) overflow=%d | RGB pixels differing %u of %u (max channel diff %d, bbox %d,%d-%d,%d) | CPU replay %.2f ms | GPU %.2f ms per replay (8 in a row)",
+          (unsigned)frame_number, st.cmds, st.draws, st.vertices, st.bytes / 1048576.0, st.mutations, st.updates, st.overflow,
           (unsigned)diff, (unsigned)(fr_size / 4), maxd, diff ? minx : -1, diff ? miny : -1, maxx, maxy, cpu, (double)ns / 1.0e6 / 8.0);
 }
 
