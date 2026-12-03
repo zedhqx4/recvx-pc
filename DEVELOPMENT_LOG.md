@@ -234,6 +234,7 @@ These notes are included to keep reverted tests and related-but-different caches
 | `RECVX_VU0_BATCH=0` | Disables the PC VU0 CALCPOINT batch path |
 | `RECVX_CV_VN_BATCH=0` | Disables the directional CNK SSE2 vertex batch path |
 | `ui_uv_gs_sample`, `ui_uv_clamp`, `ui_premul_filter`, `ui_uv_table` | 2D UI sampling (see section 3); defaults 1, 1, 2, 1 |
+| `frame_replay` | Experimental (branch `optimizacion-fps`, diagnostic only): records the renderer calls of each frame and, every 60 frames, replays them and compares the result with the original (`FRAMEREPLAY` log line: differing pixels and GPU cost per replay); default 0 |
 | `ui_uv_inset=0` | Disables the GS renderer half-texel inset for A/B testing |
 | `render=WxH` | Selects the internal backing resolution, preserving 640×480 game coordinates |
 | `scale=N` | Selects presentation scale, 1–8 |

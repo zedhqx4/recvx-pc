@@ -11,6 +11,7 @@
 #include "pc_renderer.h"
 #include "pc_platform.h"
 #include "pc_game_profile.h"
+#include "pc_frame_rec.h"
 
 typedef struct {
     float x, y, z;
@@ -354,6 +355,7 @@ int pcRendererInit(int width, int height)
 {
     GLuint vs;
     if (ready) return 1;
+    pcFrameRecInit();
     if (!pcGlLoad()) {
         pcPlatformFatal("The graphics driver does not expose the OpenGL 3.3 functions required by the native renderer.");
         return 0;
@@ -559,6 +561,24 @@ static void gpu_timer_end(void)
     }
 }
 
+/* Estado de GL y limpieza del destino al empezar un fotograma (BeginFrame y la repeticion de F2 comparten estas lineas). */
+static void frame_target_reset(void)
+{
+    active_target = TARGET_SCREEN;
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glViewport(0, 0, render_width, render_height);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);   /* glClear respeta el scissor: un recorte de un draw anterior dejaria restos del frame previo */
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    if (debug_magenta) glClearColor(1.0f, 0.0f, 1.0f, 1.0f); /* RECVX_CLEAR_DEBUG=1: magenta = blit works, nothing drawn */
+    else glClearColor(clear_color[0], clear_color[1], clear_color[2], clear_color[3]);
+    glClearDepth(1.0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+}
+
 void pcRendererBeginFrame(void)
 {
     batch_flush();
@@ -566,6 +586,7 @@ void pcRendererBeginFrame(void)
     stream_cursor = 0;
     if (!ready) return;
     frame_number++;
+    PCREC(pcFrameRecFrameBegin());
     if (debug_magenta < 0) { const char* e = getenv("RECVX_CLEAR_DEBUG"); debug_magenta = (e && *e && *e != '0'); }
     if (frame_number % 120 == 0) {
         /* A frame with 0 draws means the problem is before the renderer; >0 means it is in the renderer. */
@@ -583,19 +604,7 @@ void pcRendererBeginFrame(void)
     alpha_histogram_used = 0;
     stat_immediate = stat_queued = stat_vertices = stat_screen_space = stat_batches = 0;
     flush_pending_deletes();
-    active_target = TARGET_SCREEN;
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glViewport(0, 0, render_width, render_height);
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
-    glDisable(GL_SCISSOR_TEST);   /* glClear respeta el scissor: un recorte de un draw anterior dejaria restos del frame previo */
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    if (debug_magenta) glClearColor(1.0f, 0.0f, 1.0f, 1.0f); /* RECVX_CLEAR_DEBUG=1: magenta = blit works, nothing drawn */
-    else glClearColor(clear_color[0], clear_color[1], clear_color[2], clear_color[3]);
-    glClearDepth(1.0);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    frame_target_reset();
     gl_shadow_invalidate();
     gpu_timer_begin();
 }
@@ -635,6 +644,7 @@ void pcRendererSetProjection(float projection, float aw, float ah,
     static int projection_log_valid;
     static float logged_projection, logged_aspect_w, logged_aspect_h;
     static float logged_offset_x, logged_offset_y, logged_near, logged_far;
+    PCREC(pcFrameRecSetProjection(projection, aw, ah, ox, oy, near_value, far_value));
     batch_flush();
 
     projection_value = projection;
@@ -675,6 +685,7 @@ void pcRendererSetRenderScale(float sx, float sy)
 {
     int w = (int)(output_width * sx + 0.5f);
     int h = (int)(output_height * sy + 0.5f);
+    PCREC(pcFrameRecSetRenderScale(sx, sy));
     batch_flush();
     if (w < 1) w = 1;
     if (h < 1) h = 1;
@@ -685,6 +696,7 @@ void pcRendererSetRenderScale(float sx, float sy)
 
 void pcRendererSetClearColor(float r, float g, float b, float a)
 {
+    PCREC(pcFrameRecSetClearColor(r, g, b, a));
     clear_color[0] = r; clear_color[1] = g; clear_color[2] = b; clear_color[3] = a;
 }
 
@@ -694,6 +706,7 @@ void pcRendererSetClearColor(float r, float g, float b, float a)
 void pcRendererClear(float r, float g, float b, float a, int clear_depth)
 {
     GLbitfield mask = GL_COLOR_BUFFER_BIT;
+    PCREC(pcFrameRecClear(r, g, b, a, clear_depth));
     batch_flush();
     if (!ready) return;
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
@@ -714,6 +727,7 @@ void pcRendererClear(float r, float g, float b, float a, int clear_depth)
  * parte del estado de cada draw/pasada, no un global que pisa al estado del draw. */
 void pcRendererSetDepthMode(int depth_test, int depth_write)
 {
+    PCREC(pcFrameRecSetDepthMode(depth_test, depth_write));
     batch_flush();
     depth_override_test = depth_test < 0 ? -1 : (depth_test != 0);
     depth_override_write = depth_write < 0 ? -1 : (depth_write != 0);
@@ -722,6 +736,7 @@ void pcRendererSetDepthMode(int depth_test, int depth_write)
 
 void pcRendererSetScissor(int enabled, int x, int y, int width, int height)
 {
+    PCREC(pcFrameRecSetScissor(enabled, x, y, width, height));
     batch_flush();
     scissor_enabled = enabled != 0;
     scissor_rect[0] = x; scissor_rect[1] = y; scissor_rect[2] = width; scissor_rect[3] = height;
@@ -729,6 +744,7 @@ void pcRendererSetScissor(int enabled, int x, int y, int width, int height)
 
 void pcRendererSetGlobalFog(int enabled, float r, float g, float b)
 {
+    PCREC(pcFrameRecSetGlobalFog(enabled, r, g, b));
     batch_flush();
     global_fog_enabled = enabled != 0;
     global_fog_color[0] = r; global_fog_color[1] = g; global_fog_color[2] = b;
@@ -772,13 +788,14 @@ void pcRendererSetBlend(const PcBlendEquation* eq)
 {
     int i;
     const uint64_t reg = (uint64_t)eq->a | ((uint64_t)eq->b << 2) | ((uint64_t)eq->c << 4) | ((uint64_t)eq->d << 6) | ((uint64_t)eq->fix << 32);   /* clave del histograma de diagnostico */
+    PCREC(pcFrameRecSetBlend(0, eq));
     batch_flush();
     for (i = 0; i < alpha_histogram_used && alpha_histogram[i].reg != reg; i++);
     if (i == alpha_histogram_used && i < ALPHA_HISTOGRAM) { alpha_histogram[i].reg = reg; alpha_histogram[i].count = 0; alpha_histogram_used++; }
     if (i < ALPHA_HISTOGRAM) alpha_histogram[i].count++;
     blend_decode(eq, &gs_blend);
 }
-void pcRendererSetBlend2(const PcBlendEquation* eq) { batch_flush(); blend_decode(eq, &gs_blend2); }
+void pcRendererSetBlend2(const PcBlendEquation* eq) { PCREC(pcFrameRecSetBlend(1, eq)); batch_flush(); blend_decode(eq, &gs_blend2); }
 
 /* CLAUDE-NOTE[N3][CORREGIDO]: apply_state() lee GLOBALES (projection_value, aspect, offset, near/far, global_fog_*,
  * blend_*_rgb/alpha, scissor_*, depth_override_*), no el estado del draw. Para los draws opacos da igual (se dibujan al
@@ -1159,32 +1176,38 @@ static void draw(const PcNativeVertex* v, int n, const PcNativeDrawState* state,
 
 void pcRendererDrawTriangleStrip(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
+    PCREC(pcFrameRecDraw(PCREC_STRIP, v, n, s));
     draw(v, n, s, GL_TRIANGLE_STRIP);
 }
 
 void pcRendererDrawTriangles(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
+    PCREC(pcFrameRecDraw(PCREC_TRIANGLES, v, n, s));
     draw(v, n, s, GL_TRIANGLES);
 }
 
 void pcRendererDrawPoints(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
+    PCREC(pcFrameRecDraw(PCREC_POINTS, v, n, s));
     draw(v, n, s, GL_POINTS);
 }
 
 void pcRendererDrawLines(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
+    PCREC(pcFrameRecDraw(PCREC_LINES, v, n, s));
     draw(v, n, s, GL_LINES);
 }
 
 void pcRendererDrawLineStrip(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
+    PCREC(pcFrameRecDraw(PCREC_LINESTRIP, v, n, s));
     draw(v, n, s, GL_LINE_STRIP);
 }
 
 void pcRendererDrawScreenTriangles(const PcNativeVertex* v, int n, const PcNativeDrawState* state)
 {
     PcNativeDrawState ss;
+    PCREC(pcFrameRecDraw(PCREC_SCREEN_TRIANGLES, v, n, state));
     if (state) ss = *state; else memset(&ss, 0, sizeof(ss));
     ss.screen_space = 1;
     draw(v, n, &ss, GL_TRIANGLES);
@@ -1342,13 +1365,14 @@ static void flush_transparent(int two_pass)
     gpu_mark(GPUCAT_DIRECT);
 }
 
-void pcRendererFlushTransparent(void) { batch_flush(); flush_transparent(0); }
-void pcRendererFlushTransparentI(void) { batch_flush(); flush_transparent(1); }
+void pcRendererFlushTransparent(void) { PCREC(pcFrameRecFlush(0)); batch_flush(); flush_transparent(0); }
+void pcRendererFlushTransparentI(void) { PCREC(pcFrameRecFlush(1)); batch_flush(); flush_transparent(1); }
 
 /* ---- Sombras: volumen (prisma) dibujado en la mascara, luego oscurecimiento de la pantalla ---------------------------- */
 
 void pcRendererShadowBegin(void)
 {
+    PCREC(pcFrameRecShadow(0, 0, 0, 0, 0, 0));
     batch_flush();
     gpu_mark(GPUCAT_SHADOW);
     gl_shadow_invalidate();
@@ -1365,6 +1389,7 @@ void pcRendererShadowBegin(void)
 
 void pcRendererShadowEnd(void)
 {
+    PCREC(pcFrameRecShadow(1, 0, 0, 0, 0, 0));
     batch_flush();
     gl_shadow_invalidate();
     if (!ready) return;
@@ -1448,6 +1473,7 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
 
 void pcRendererShadowCompose(float x0, float y0, float x1, float y1, int shade)
 {
+    PCREC(pcFrameRecShadow(2, x0, y0, x1, y1, shade));
     batch_flush();
     gpu_mark(GPUCAT_SHADOW);
     shadow_compose_impl(x0, y0, x1, y1, shade);
@@ -1618,6 +1644,7 @@ static void copy_to_render_texture_impl(int sx0, int sy0, int sx1, int sy1, int 
 
 void pcRendererCopyScreenToRenderTexture(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1)
 {
+    PCREC(pcFrameRecCopyToRenderTexture(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1));
     batch_flush();
     gpu_mark(GPUCAT_RTT);
     copy_to_render_texture_impl(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1);
@@ -1806,6 +1833,7 @@ static int copy_rect_to_texture_impl(unsigned int* texture, int x, int y, int w,
 
 int pcRendererCopyScreenRectToTexture(unsigned int* texture, int x, int y, int w, int h, int image_width, int image_height)
 {
+    PCREC(pcFrameRecMutation());
     int result;
     batch_flush();
     gpu_mark(GPUCAT_RTT);
@@ -1864,6 +1892,7 @@ int pcRendererReadScreenRect(int x, int y, int w, int h, unsigned char* rgba)
 
 void pcRendererBindRenderTexture(void)
 {
+    PCREC(pcFrameRecBindTexture(0, 1));
     batch_flush();
     if (!ensure_render_texture()) return;
     render_texture_binds++;
@@ -1876,6 +1905,7 @@ void pcRendererBindRenderTexture(void)
 int pcRendererUpdateTextureRGBA(unsigned int texture, const unsigned char* rgba, int width, int height)
 {
     int i;
+    PCREC(pcFrameRecMutation());
     batch_flush();
     if (!ready || texture == 0 || rgba == NULL || width <= 0 || height <= 0)
         return 0;
@@ -1941,6 +1971,7 @@ void pcRendererDeleteTexture(unsigned int texture)
 void pcRendererBindTexture(unsigned int texture)
 {
     int i;
+    PCREC(pcFrameRecBindTexture(texture, 0));
     current_texture = (GLuint)texture;
     current_texture_width = current_texture_height = 1.0f;
     for (i = 0; i < native_texture_count; i++) {
@@ -2175,10 +2206,90 @@ static GLuint blur_apply(void)
     return blur_fbo[out];
 }
 
+/* ---- F2: verificacion de la repeticion de fotogramas (INI frame_replay=1; solo diagnostico) ----------------------------------
+ * Al empezar pcRendererPresent se lee el fotograma ya dibujado (copia A). Al terminar (el fotograma ya esta en la ventana) se
+ * repite la lista grabada en el mismo destino, se vuelve a leer (copia B) y se compara; despues se repite 8 veces seguidas con
+ * GL_TIME_ELAPSED para medir lo que cuesta de verdad en GPU una repeticion (sin los huecos de espera a la CPU). Cada 60 fotogramas. */
+static unsigned char *fr_a, *fr_b;
+static size_t fr_size;
+static int fr_pending;
+static GLuint fr_query;
+
+static void frame_replay_once(void)
+{
+    batch_flush();
+    gl_shadow_invalidate();
+    stream_cursor = 0;
+    pcFrameRecApplyInitialState();
+    frame_target_reset();
+    pcFrameRecReplayCommands();
+    batch_flush();
+}
+
+static void frame_replay_begin(void)
+{
+    size_t need;
+    fr_pending = 0;
+    if (!pc_frame_rec_mode || !ready || frame_number % 60 != 0) return;
+    need = (size_t)render_width * (size_t)render_height * 4;
+    if (need != fr_size) {
+        free(fr_a); free(fr_b);
+        fr_a = (unsigned char*)malloc(need); fr_b = (unsigned char*)malloc(need);
+        fr_size = (fr_a && fr_b) ? need : 0;
+    }
+    if (!fr_size) return;
+    batch_flush();
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glReadPixels(0, 0, render_width, render_height, GL_RGBA, GL_UNSIGNED_BYTE, fr_a);
+    fr_pending = 1;
+}
+
+static void frame_replay_end(void)
+{
+    PcFrameRecStats st;
+    size_t i, diff = 0;
+    int maxd = 0, minx = 1 << 30, miny = 1 << 30, maxx = -1, maxy = -1, k;
+    double t0, cpu;
+    uint64_t ns = 0;
+    if (!fr_pending) return;
+    fr_pending = 0;
+    pcFrameRecGetStats(&st);
+    t0 = pcGameProfileNowMs();
+    frame_replay_once();
+    cpu = pcGameProfileNowMs() - t0;
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glReadPixels(0, 0, render_width, render_height, GL_RGBA, GL_UNSIGNED_BYTE, fr_b);
+    for (i = 0; i < fr_size; i += 4) {
+        int any = 0, c;
+        for (c = 0; c < 3; c++) {
+            int d = abs((int)fr_a[i + c] - (int)fr_b[i + c]);
+            if (d > maxd) maxd = d;
+            if (d) any = 1;
+        }
+        if (any) {
+            int px = (int)((i / 4) % (size_t)render_width), py = (int)((i / 4) / (size_t)render_width);
+            diff++;
+            if (px < minx) minx = px;
+            if (px > maxx) maxx = px;
+            if (py < miny) miny = py;
+            if (py > maxy) maxy = py;
+        }
+    }
+    if (!fr_query) glGenQueries(1, &fr_query);
+    glBeginQuery(GL_TIME_ELAPSED, fr_query);
+    for (k = 0; k < 8; k++) frame_replay_once();
+    glEndQuery(GL_TIME_ELAPSED);
+    glGetQueryObjectui64v(fr_query, GL_QUERY_RESULT, &ns);
+    pcLog("FRAMEREPLAY frame=%u cmds=%u draws=%u verts=%u arena=%.1f MB mutations=%u overflow=%d | RGB pixels differing %u of %u (max channel diff %d, bbox %d,%d-%d,%d) | CPU replay %.2f ms | GPU %.2f ms per replay (8 in a row)",
+          (unsigned)frame_number, st.cmds, st.draws, st.vertices, st.bytes / 1048576.0, st.mutations, st.overflow,
+          (unsigned)diff, (unsigned)(fr_size / 4), maxd, diff ? minx : -1, diff ? miny : -1, maxx, maxy, cpu, (double)ns / 1.0e6 / 8.0);
+}
+
 void pcRendererPresent(void)
 {
     batch_flush();
     gl_shadow_invalidate();
+    frame_replay_begin();
     /* Native GDI overlays are composed into the same framebuffer before the final blit. */
     {
         extern const unsigned char* pcOverlayImage(int height, int* width, int* image_height);
@@ -2298,10 +2409,12 @@ void pcRendererPresent(void)
                       x, y, x + vw, y + vh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     gl_shadow_invalidate();
+    frame_replay_end();
 }
 
 void pcRendererSetTextureCombine(int function, int texture_alpha)
 {
+    PCREC(pcFrameRecSetTextureCombine(function, texture_alpha));
     current_texture_function = (function >= 0 && function <= 3) ? function : 0;
     current_texture_alpha = texture_alpha != 0;
 }
@@ -2316,6 +2429,7 @@ void pcRendererConfigureTexture(unsigned int texture, int linear, int wrap_u, in
 {
     GLenum wu = (wrap_u == 1 || wrap_u == 2) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
     GLenum wv = (wrap_v == 1 || wrap_v == 2) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
+    PCREC(pcFrameRecConfigureTexture(texture, linear, wrap_u, wrap_v));
     batch_flush();
     if (!ready || texture == 0) return;
     glBindTexture(GL_TEXTURE_2D, (GLuint)texture);

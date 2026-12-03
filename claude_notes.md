@@ -887,3 +887,6 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 
 ## 2026-12-02 - F0 FPS resultados (log 8fb182ee, 42 744 fotogramas)
 - CPU busy mediana 5.2 ms (peor ventana 15.1), margen estable >=18 ms; overruns solo en cargas puntuales (<=1.3%). GPU `TIME_ELAPSED` inflado por huecos (no es coste real). Sin hilo de render. Latencia extra del 60 interpolado = 0 ms (mid en el 1er VBLANK, B en el 2o como hoy). Detalle en `coord/PLAN_FPS.md` s.8. Siguiente: F2 con microbenchmark de GPU. Rama `optimizacion-fps`.
+
+## 0.9.238 (rama optimizacion-fps) - F2: grabador de comandos + verificador de repeticion
+- `pc_frame_rec.c/.h` nuevos, ganchos PCREC en `pc_renderer.c`, `frame_target_reset()` extraida de BeginFrame, `frame_replay_begin/end` en Present, INI `frame_replay` (defecto 0). Sin compilar (CI del usuario) ni probar. Detalle y lectura de resultados en `coord/PLAN_FPS.md` s.9. Parche reproducible: no se guardo en el repo (aplicado una vez). Copia previa de pc_renderer.c solo en scratchpad.

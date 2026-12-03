@@ -1,0 +1,270 @@
+/* Grabador de comandos del renderer: ver pc/include/pc_frame_rec.h. Solo int/float/unsigned (sin `long`). */
+#include <stdlib.h>
+#include <string.h>
+
+#include "pc_frame_rec.h"
+#include "pc_platform.h"
+
+extern int pcIniGetInt(const char* key, int def);
+
+int pc_frame_rec_mode;
+int pc_frame_rec_replaying;
+
+enum {
+    OP_PROJ, OP_RSCALE, OP_CLEARCOLOR, OP_DEPTH, OP_SCISSOR, OP_FOG, OP_BLEND, OP_BLEND2, OP_TEXCOMB, OP_BIND, OP_BINDRTT,
+    OP_CLEAR, OP_DRAW, OP_FLUSH, OP_SHADOW, OP_COPYRTT, OP_CONFIGTEX
+};
+/* Los ajustes de estado persistentes (los que sobreviven de un fotograma al siguiente) tienen una casilla en la fotografia. */
+enum { SLOT_PROJ, SLOT_RSCALE, SLOT_CLEARCOLOR, SLOT_DEPTH, SLOT_SCISSOR, SLOT_FOG, SLOT_BLEND, SLOT_BLEND2, SLOT_TEXCOMB, SLOT_BIND, SLOT_COUNT };
+
+typedef struct {
+    int op;
+    int i[8];
+    float f[8];
+    size_t off;      /* OP_DRAW: posicion de [estado][vertices] en el arena */
+} Cmd;
+
+#define ARENA_LIMIT ((size_t)256 * 1024 * 1024)
+
+static Cmd* cmds;
+static unsigned int cmd_count, cmd_cap;
+static unsigned char* arena;
+static size_t arena_used, arena_cap;
+static Cmd shadow[SLOT_COUNT];
+static int shadow_valid[SLOT_COUNT];
+static Cmd header[SLOT_COUNT];
+static int header_valid[SLOT_COUNT];
+static int recording;
+static PcFrameRecStats stats;
+
+void pcFrameRecInit(void)
+{
+    pc_frame_rec_mode = pcIniGetInt("frame_replay", 0) != 0;
+    if (pc_frame_rec_mode)
+        pcLog("frame_rec: frame_replay=1 (grabar y verificar la repeticion de fotogramas; solo diagnostico)");
+}
+
+static int slot_of(int op)
+{
+    switch (op) {
+    case OP_PROJ: return SLOT_PROJ;
+    case OP_RSCALE: return SLOT_RSCALE;
+    case OP_CLEARCOLOR: return SLOT_CLEARCOLOR;
+    case OP_DEPTH: return SLOT_DEPTH;
+    case OP_SCISSOR: return SLOT_SCISSOR;
+    case OP_FOG: return SLOT_FOG;
+    case OP_BLEND: return SLOT_BLEND;
+    case OP_BLEND2: return SLOT_BLEND2;
+    case OP_TEXCOMB: return SLOT_TEXCOMB;
+    case OP_BIND: case OP_BINDRTT: return SLOT_BIND;   /* la ultima textura enlazada, sea normal o la de render */
+    default: return -1;
+    }
+}
+
+static void push(const Cmd* c)
+{
+    int slot = slot_of(c->op);
+    if (slot >= 0) { shadow[slot] = *c; shadow_valid[slot] = 1; }
+    if (!recording) return;
+    if (cmd_count == cmd_cap) {
+        unsigned int cap = cmd_cap ? cmd_cap * 2 : 4096;
+        Cmd* p = (Cmd*)realloc(cmds, (size_t)cap * sizeof(Cmd));
+        if (!p) { stats.overflow = 1; return; }
+        cmds = p; cmd_cap = cap;
+    }
+    cmds[cmd_count++] = *c;
+    stats.cmds++;
+}
+
+void pcFrameRecFrameBegin(void)
+{
+    int s;
+    for (s = 0; s < SLOT_COUNT; s++) { header[s] = shadow[s]; header_valid[s] = shadow_valid[s]; }
+    cmd_count = 0;
+    arena_used = 0;
+    memset(&stats, 0, sizeof(stats));
+    recording = 1;
+}
+
+void pcFrameRecGetStats(PcFrameRecStats* out)
+{
+    stats.bytes = (unsigned int)(arena_used > 0xFFFFFFFFu ? 0xFFFFFFFFu : arena_used);
+    *out = stats;
+}
+
+static Cmd mk(int op)
+{
+    Cmd c;
+    memset(&c, 0, sizeof(c));
+    c.op = op;
+    return c;
+}
+
+void pcFrameRecSetProjection(float projection, float aw, float ah, float ox, float oy, float near_value, float far_value)
+{
+    Cmd c = mk(OP_PROJ);
+    c.f[0] = projection; c.f[1] = aw; c.f[2] = ah; c.f[3] = ox; c.f[4] = oy; c.f[5] = near_value; c.f[6] = far_value;
+    push(&c);
+}
+void pcFrameRecSetRenderScale(float sx, float sy) { Cmd c = mk(OP_RSCALE); c.f[0] = sx; c.f[1] = sy; push(&c); }
+void pcFrameRecSetClearColor(float r, float g, float b, float a)
+{
+    Cmd c = mk(OP_CLEARCOLOR);
+    c.f[0] = r; c.f[1] = g; c.f[2] = b; c.f[3] = a;
+    push(&c);
+}
+void pcFrameRecClear(float r, float g, float b, float a, int clear_depth)
+{
+    Cmd c = mk(OP_CLEAR);
+    c.f[0] = r; c.f[1] = g; c.f[2] = b; c.f[3] = a; c.i[0] = clear_depth;
+    push(&c);
+}
+void pcFrameRecSetDepthMode(int depth_test, int depth_write)
+{
+    Cmd c = mk(OP_DEPTH);
+    c.i[0] = depth_test; c.i[1] = depth_write;
+    push(&c);
+}
+void pcFrameRecSetScissor(int enabled, int x, int y, int width, int height)
+{
+    Cmd c = mk(OP_SCISSOR);
+    c.i[0] = enabled; c.i[1] = x; c.i[2] = y; c.i[3] = width; c.i[4] = height;
+    push(&c);
+}
+void pcFrameRecSetGlobalFog(int enabled, float r, float g, float b)
+{
+    Cmd c = mk(OP_FOG);
+    c.i[0] = enabled; c.f[0] = r; c.f[1] = g; c.f[2] = b;
+    push(&c);
+}
+void pcFrameRecSetBlend(int second_context, const PcBlendEquation* e)
+{
+    Cmd c = mk(second_context ? OP_BLEND2 : OP_BLEND);
+    c.i[0] = e->a; c.i[1] = e->b; c.i[2] = e->c; c.i[3] = e->d; c.i[4] = e->fix;
+    push(&c);
+}
+void pcFrameRecSetTextureCombine(int function, int texture_alpha)
+{
+    Cmd c = mk(OP_TEXCOMB);
+    c.i[0] = function; c.i[1] = texture_alpha;
+    push(&c);
+}
+void pcFrameRecBindTexture(unsigned int texture, int render_texture)
+{
+    Cmd c = mk(render_texture ? OP_BINDRTT : OP_BIND);
+    c.i[0] = (int)texture;
+    push(&c);
+}
+void pcFrameRecConfigureTexture(unsigned int texture, int linear, int wrap_u, int wrap_v)
+{
+    Cmd c = mk(OP_CONFIGTEX);
+    c.i[0] = (int)texture; c.i[1] = linear; c.i[2] = wrap_u; c.i[3] = wrap_v;
+    push(&c);
+}
+void pcFrameRecDraw(int topology, const PcNativeVertex* vertices, int count, const PcNativeDrawState* state)
+{
+    Cmd c = mk(OP_DRAW);
+    size_t need;
+    if (!recording) return;
+    if (count < 0) count = 0;
+    need = sizeof(PcNativeDrawState) + (size_t)count * sizeof(PcNativeVertex);
+    if (arena_used + need > arena_cap) {
+        size_t cap = arena_cap ? arena_cap : (size_t)4 * 1024 * 1024;
+        unsigned char* p;
+        while (cap < arena_used + need) cap *= 2;
+        if (cap > ARENA_LIMIT || !(p = (unsigned char*)realloc(arena, cap))) { stats.overflow = 1; return; }
+        arena = p; arena_cap = cap;
+    }
+    c.i[0] = topology; c.i[1] = count; c.i[2] = state != NULL;
+    c.off = arena_used;
+    if (state) memcpy(arena + arena_used, state, sizeof(PcNativeDrawState));
+    else memset(arena + arena_used, 0, sizeof(PcNativeDrawState));
+    if (count > 0 && vertices) memcpy(arena + arena_used + sizeof(PcNativeDrawState), vertices, (size_t)count * sizeof(PcNativeVertex));
+    arena_used += need;
+    stats.draws++;
+    stats.vertices += (unsigned int)count;
+    push(&c);
+}
+void pcFrameRecFlush(int two_pass) { Cmd c = mk(OP_FLUSH); c.i[0] = two_pass; push(&c); }
+void pcFrameRecShadow(int what, float x0, float y0, float x1, float y1, int shade)
+{
+    Cmd c = mk(OP_SHADOW);
+    c.i[0] = what; c.i[1] = shade; c.f[0] = x0; c.f[1] = y0; c.f[2] = x1; c.f[3] = y1;
+    push(&c);
+}
+void pcFrameRecCopyToRenderTexture(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1)
+{
+    Cmd c = mk(OP_COPYRTT);
+    c.i[0] = sx0; c.i[1] = sy0; c.i[2] = sx1; c.i[3] = sy1; c.i[4] = dx0; c.i[5] = dy0; c.i[6] = dx1; c.i[7] = dy1;
+    push(&c);
+}
+void pcFrameRecMutation(void)
+{
+    if (recording) stats.mutations++;
+}
+
+static void run(const Cmd* c)
+{
+    switch (c->op) {
+    case OP_PROJ: pcRendererSetProjection(c->f[0], c->f[1], c->f[2], c->f[3], c->f[4], c->f[5], c->f[6]); break;
+    case OP_RSCALE: pcRendererSetRenderScale(c->f[0], c->f[1]); break;
+    case OP_CLEARCOLOR: pcRendererSetClearColor(c->f[0], c->f[1], c->f[2], c->f[3]); break;
+    case OP_CLEAR: pcRendererClear(c->f[0], c->f[1], c->f[2], c->f[3], c->i[0]); break;
+    case OP_DEPTH: pcRendererSetDepthMode(c->i[0], c->i[1]); break;
+    case OP_SCISSOR: pcRendererSetScissor(c->i[0], c->i[1], c->i[2], c->i[3], c->i[4]); break;
+    case OP_FOG: pcRendererSetGlobalFog(c->i[0], c->f[0], c->f[1], c->f[2]); break;
+    case OP_BLEND: case OP_BLEND2: {
+        PcBlendEquation e;
+        e.a = (unsigned char)c->i[0]; e.b = (unsigned char)c->i[1]; e.c = (unsigned char)c->i[2]; e.d = (unsigned char)c->i[3];
+        e.fix = (unsigned char)c->i[4];
+        if (c->op == OP_BLEND) pcRendererSetBlend(&e); else pcRendererSetBlend2(&e);
+        break; }
+    case OP_TEXCOMB: pcRendererSetTextureCombine(c->i[0], c->i[1]); break;
+    case OP_BIND: pcRendererBindTexture((unsigned int)c->i[0]); break;
+    case OP_BINDRTT: pcRendererBindRenderTexture(); break;
+    case OP_CONFIGTEX: pcRendererConfigureTexture((unsigned int)c->i[0], c->i[1], c->i[2], c->i[3]); break;
+    case OP_FLUSH: if (c->i[0]) pcRendererFlushTransparentI(); else pcRendererFlushTransparent(); break;
+    case OP_SHADOW:
+        if (c->i[0] == 0) pcRendererShadowBegin();
+        else if (c->i[0] == 1) pcRendererShadowEnd();
+        else pcRendererShadowCompose(c->f[0], c->f[1], c->f[2], c->f[3], c->i[1]);
+        break;
+    case OP_COPYRTT: pcRendererCopyScreenToRenderTexture(c->i[0], c->i[1], c->i[2], c->i[3], c->i[4], c->i[5], c->i[6], c->i[7]); break;
+    case OP_DRAW: {
+        PcNativeDrawState st;
+        const PcNativeVertex* v = (const PcNativeVertex*)(arena + c->off + sizeof(PcNativeDrawState));
+        const PcNativeDrawState* sp = NULL;
+        memcpy(&st, arena + c->off, sizeof(st));
+        if (c->i[2]) sp = &st;
+        switch (c->i[0]) {
+        case PCREC_STRIP: pcRendererDrawTriangleStrip(v, c->i[1], sp); break;
+        case PCREC_TRIANGLES: pcRendererDrawTriangles(v, c->i[1], sp); break;
+        case PCREC_POINTS: pcRendererDrawPoints(v, c->i[1], sp); break;
+        case PCREC_LINES: pcRendererDrawLines(v, c->i[1], sp); break;
+        case PCREC_LINESTRIP: pcRendererDrawLineStrip(v, c->i[1], sp); break;
+        default: pcRendererDrawScreenTriangles(v, c->i[1], sp); break;
+        }
+        break; }
+    default: break;
+    }
+}
+
+void pcFrameRecApplyInitialState(void)
+{
+    int s;
+    int was = pc_frame_rec_replaying;
+    pc_frame_rec_replaying = 1;
+    for (s = 0; s < SLOT_COUNT; s++)
+        if (header_valid[s]) run(&header[s]);
+    /* La limpieza del destino la hace quien llama despues de esto y antes de repetir los comandos, igual que BeginFrame. */
+    pc_frame_rec_replaying = was;
+}
+
+void pcFrameRecReplayCommands(void)
+{
+    unsigned int k;
+    int was = pc_frame_rec_replaying;
+    pc_frame_rec_replaying = 1;
+    for (k = 0; k < cmd_count; k++) run(&cmds[k]);
+    pc_frame_rec_replaying = was;
+}
