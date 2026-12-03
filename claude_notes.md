@@ -902,3 +902,6 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 
 ## 0.9.242 (rama optimizacion-fps) - F3b: fotograma intermedio conectado
 - `frame_interp=1`: intermedio a t=0.5 entre cada par de fotogramas, presentado en el 1er VBLANK; B en el 2o (latencia 0). Dos listas en el grabador, 2o conjunto de destinos, `pcVideoPresentMid`, gancho en `Ps2SwapDBuff`. Verificado: sintaxis gcc (renderer y grabador, 0 avisos nuevos), prueba unitaria del planificador. Sin probar en juego. Detalle y protocolo en `coord/PLAN_FPS.md` s.13. Pendiente: resultado de 0.9.240 (F2.2) y esta prueba.
+
+## 2026-12-03 - F3b resultado (log db65ffb2)
+- 5 533 intermedios, 97.5% de dibujos 3D mezclados, cortes solo en menus/video/cambios de camara, 3 tarde, sin coste en CPU (busy 5.7 ms, overruns 0.10%). Falta la valoracion visual del usuario. Detalle `coord/PLAN_FPS.md` s.14.
