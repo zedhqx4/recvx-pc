@@ -102,3 +102,12 @@ Prueba del usuario: compilar `optimizacion-fps`, INI `frame_interp=1` (y opciona
 - **Sin coste en el ritmo del juego**: CPU ocupada mediana 5.7 ms (antes 5.2), p95 <9 ms, overruns 8 de 7 685 (0.10%, solo cargas); el log de fps sigue en 33.4 ms por fotograma (el intermedio se genera en la espera ociosa).
 - NO medido por log: el aspecto visual (fluidez, dobles imagenes, tirones) -> pendiente de la valoracion del usuario.
 - Pendiente de afinar si hay artefactos: umbral `PC_INTERP_FAR_PX` (96), fraccion de corte, interpolar tambien `screen_space` 0/1 si algun 3D no se mueve.
+
+## 15. Flickering de geometria (prueba usuario 0.9.242) -> arreglo 0.9.243 (sin probar en juego)
+Informe: "se ve mas fluido, pero la geometria sufre flickering, como si los calculos estuvieran mal". Hipotesis (no verificadas): (1) emparejado por orden entre dibujos con la misma clave (textura/n. vertices/estado) pero otra malla: el orden de los dibujos (OT/Z) cambia entre fotogramas y se mezclaba una malla con otra durante un fotograma; (2) dibujos "too far" dejados en B mientras sus vecinos van a medio camino -> grietas; (3) semantica de vertices en modos 3/4 (u,v premultiplicadas por Q).
+Cambios: pareja solo si ademas las u,v (crudas o u/q) coinciden en todos los vertices (misma malla); `far_px` 96 -> 256 (con identidad confirmada un salto grande es movimiento real); corte del fotograma si la mediana del desplazamiento supera `cut_median_px` (48); parametros por INI para aislar la causa:
+- `interp_modes` (bitmask decimal de screen_space a mezclar; defecto 28 = modos 2,3,4; 4 = solo 2, 8 = solo 3, 16 = solo 4, 0 = ninguno: debe verse igual que sin mezcla pero con el 2o fotograma duplicado)
+- `interp_far_px` (256), `interp_cut_px` (48), `interp_uv_check` (1; 0 = emparejado antiguo), `interp_t_percent` (50; 100 = intermedio identico a B, prueba de identidad)
+Log: `INTERP` ahora incluye `other mesh` (rechazados por malla distinta) y la mediana media de desplazamiento; al arrancar se loguea la configuracion.
+Pruebas diagnosticas sugeridas si persiste: `interp_modes=0` (si parpadea => no es la mezcla: es el 2o fotograma/render), `interp_t_percent=100` (si parpadea => replay/estado, no el calculo), luego modos de uno en uno.
+Comprobado: test unitario (14 casos) y sintaxis gcc de `pc_frame_rec.c`; MSVC/GL no.

@@ -57,11 +57,25 @@ static InitTex* init_tex;
 static unsigned int init_tex_n, init_tex_cap;
 static unsigned int frame_index;
 
+static PcInterpParams interp_params;
+static float interp_t_cfg = 0.5f;
+
 void pcFrameRecInit(void)
 {
     pc_frame_rec_mode = (pcIniGetInt("frame_replay", 0) != 0 ? 1 : 0) | (pcIniGetInt("frame_interp", 0) != 0 ? 2 : 0);
     if (pc_frame_rec_mode & 1)
         pcLog("frame_rec: frame_replay=1 (grabar y verificar la repeticion de fotogramas; solo diagnostico)");
+    if (pc_frame_rec_mode & 2) {
+        int pct;
+        pcInterpDefaults(&interp_params);
+        interp_params.far_px = (float)pcIniGetInt("interp_far_px", (int)interp_params.far_px);
+        interp_params.cut_median_px = (float)pcIniGetInt("interp_cut_px", (int)interp_params.cut_median_px);
+        interp_params.uv_check = pcIniGetInt("interp_uv_check", interp_params.uv_check) != 0;
+        interp_params.mode_mask = pcIniGetInt("interp_modes", interp_params.mode_mask);
+        pct = pcIniGetInt("interp_t_percent", 50);
+        interp_t_cfg = (float)(pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100.0f;
+        pcLog("frame_rec: interp far_px=%.0f cut_px=%.0f uv_check=%d modes=0x%x t=%.2f", (double)interp_params.far_px, (double)interp_params.cut_median_px, interp_params.uv_check, (unsigned)interp_params.mode_mask, (double)interp_t_cfg);
+    }
     if (pc_frame_rec_mode & 2)
         pcLog("frame_rec: frame_interp=1 (experimental: fotograma intermedio entre cada par de fotogramas del juego, 30 -> 60 fps)");
 }
@@ -292,7 +306,8 @@ static int* i_pair; static unsigned char* i_lerp; static int i_cur_n;
 static int interp_active, interp_draw_counter;
 static float interp_t;
 static PcNativeVertex* scratch; static int scratch_cap;
-static unsigned int n_considered, n_late, n_cuts, n_mids, n_draws3d, n_lerped, n_far;
+static unsigned int n_considered, n_late, n_cuts, n_mids, n_draws3d, n_lerped, n_far, n_uv;
+static float n_med_sum;
 
 static void run(const Cmd* c)
 {
@@ -442,7 +457,7 @@ int pcFrameRecPlanInterp(PcInterpStats* out)
     if (!grow_arrays(np, nc)) { if (out) out->cut = 1; return 1; }
     collect(P, meta_prev, prev_verts);
     collect(L, meta_cur, cur_verts);
-    cut = pcInterpPlan(meta_prev, np, meta_cur, nc, i_pair, i_lerp, &st);
+    cut = pcInterpPlan(meta_prev, np, meta_cur, nc, &interp_params, i_pair, i_lerp, &st);
     i_cur_n = nc;
     if (out) *out = st;
     return cut;
@@ -463,20 +478,21 @@ int pcFrameInterpPrepare(unsigned int vcount)
     if (!(pc_frame_rec_mode & 2)) return 0;
     n_considered++;
     if (n_considered % 150 == 0) {
-        pcLog("INTERP last 150 frames: %u intermediates, %u cuts, %u late (busy past the 1st VBLANK) | 3D draws %u, mixed %u, too far %u",
-              n_mids, n_cuts, n_late, n_draws3d, n_lerped, n_far);
-        n_mids = n_cuts = n_late = n_draws3d = n_lerped = n_far = 0;
+        pcLog("INTERP last 150 frames: %u intermediates, %u cuts, %u late (busy past the 1st VBLANK) | 3D draws %u, mixed %u, too far %u, other mesh %u, mean median %.1f px",
+              n_mids, n_cuts, n_late, n_draws3d, n_lerped, n_far, n_uv, (double)(n_med_sum / 150.0f));
+        n_mids = n_cuts = n_late = n_draws3d = n_lerped = n_far = n_uv = 0; n_med_sum = 0.0f;
     }
     if (vcount != 0) { n_late++; return 0; }
     pcRendererFlushTransparent();   /* completa el fotograma nuevo: equivale al de pcVideoPresent (nada dibuja entre medias) */
-    if (pcFrameRecPlanInterp(&st)) { n_cuts++; return 0; }
+    if (pcFrameRecPlanInterp(&st)) { n_cuts++; n_med_sum += st.median_px; return 0; }
+    n_med_sum += st.median_px;
     if (!pcRendererSelectTargetSet(1)) {
         pc_frame_rec_mode &= ~2;
         pcLog("frame_rec: could not create the second render target set; frame_interp disabled");
         return 0;
     }
-    pcRendererRenderInterp(0.5f);
-    n_mids++; n_draws3d += (unsigned int)st.draws_3d; n_lerped += (unsigned int)st.lerped; n_far += (unsigned int)st.rejected_far;
+    pcRendererRenderInterp(interp_t_cfg);
+    n_mids++; n_draws3d += (unsigned int)st.draws_3d; n_lerped += (unsigned int)st.lerped; n_far += (unsigned int)st.rejected_far; n_uv += (unsigned int)st.rejected_uv;
     return 1;
 }
 

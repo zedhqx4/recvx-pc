@@ -905,3 +905,5 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 
 ## 2026-12-03 - F3b resultado (log db65ffb2)
 - 5 533 intermedios, 97.5% de dibujos 3D mezclados, cortes solo en menus/video/cambios de camara, 3 tarde, sin coste en CPU (busy 5.7 ms, overruns 0.10%). Falta la valoracion visual del usuario. Detalle `coord/PLAN_FPS.md` s.14.
+
+- 0.9.243 (optimizacion-fps): arreglo del flickering de frame_interp: emparejado con identidad de malla (u,v), far_px 256, corte por mediana, INI interp_* para aislar (coord/PLAN_FPS.md s.15). Pendiente prueba del usuario.
