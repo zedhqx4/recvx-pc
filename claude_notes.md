@@ -880,3 +880,8 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 ## 2026-12-02 - Datos de monitor para el plan FPS
 - Usuario: monitor 60 Hz sin VRR. Objetivo practico 60 fps (1 intermedio). Latencia extra a 60 fps ~16.7 ms (no 33). Registrado en `coord/PLAN_FPS.md` s.5.
 - Usuario: ninguna escena lenta, solo la cadencia de 30 fps. F0 reducido a confirmar margen y medir coste de captura/replay (`coord/PLAN_FPS.md` s.5). Plan FPS listo; no se ha tocado codigo.
+
+## Rama optimizacion-zfight (0.9.237): z-fighting en objetos (sala 3130, modelo de la luz)
+- Hallazgo: `vsm/ps2_vu1.vsm` (0F68, 17A8) hace `FTOI4.xyzw` sobre XYZ: la GS recibe el Z de cada vertice en 1/16 de unidad (igual que el empaquetador del EE, `(int)(sz*16)` en pc_ps2gfx.c). El vertex shader del modo 3 (modelos por VU1) truncaba el Z a ENTERO (`floor`), el modo 4 a 1/16: piezas casi coplanares (separadas <1 unidad de Z16) se fundian o se invertian segun el vertice. Cambio: modo 3 trunca a 1/16 (`#define Z_FINE`, INI `z_fine=1` por defecto; `z_fine=0` = comportamiento anterior).
+- NO probado en juego (sin MSVC/GL aqui); solo sintaxis gcc. Prueba: sala 3130 con la luz, mover la camara; comparar con `z_fine=0`.
+- Pendiente si persiste: camino CPU de sprites (mode 2, `floorf(zc)` en ps2_dummy.c ~1252), aritmetica de truncado de la FPU del EE al calcular sz (hoy en GPU, redondeo al mas cercano), ruido de interpolacion del rasterizador (fragmento: floor(+0.01)).

@@ -146,7 +146,13 @@ static const char* vertex_shader =
     "  if(uScreenSpace==3){\n"
     "    float q=aQ; if(q>-1e-9&&q<1e-9)q=1e-9;\n"
     "    float sz=-uZbuf.x+q*-uZbuf.y;\n"
+    /* El microcodigo de la VU1 hace FTOI4.xyzw sobre XYZ (vsm/ps2_vu1.vsm 0F68): el Z de cada vertice llega a la GS en 1/16 de unidad
+     * (igual que en el modo 4), no entero. Con Z_FINE=0 se conserva el truncado a entero anterior (INI z_fine=0). */
+    "#ifdef Z_FINE\n"
+    "    float zc=trunc(clamp(sz,0.0,65534.0)*16.0)/16.0;\n"
+    "#else\n"
     "    float zc=floor(clamp(sz,0.0,65534.0));\n"
+    "#endif\n"
     "    float depth=clamp(1.0-zc/65535.0,0.0,1.0);\n"
     "    vec2 p=floor(aViewPosition.xy*16.0)/16.0-vec2(1728.0,1808.0);\n"
     "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
@@ -223,14 +229,25 @@ static const char* fragment_shader =
      * se peleaban (z-fighting); se reproduce la cuantizacion de la GS. */
     "  gl_FragDepth=1.0-floor((1.0-gl_FragCoord.z)*65535.0+0.01)/65535.0; }\n";
 
+static int z_fine = 1;   /* INI z_fine: Z de vertice de la VU1 en 1/16 (FTOI4) en vez de entero; ver vertex shader modo 3 */
+
 static GLuint compile_shader(GLenum type, const char* source)
 {
     GLuint shader = glCreateShader(type);
     GLint ok = 0;
     GLchar log[2048];
     GLsizei length = 0;
+    const char* parts[3];
+    static const char* version_line = "#version 330 core\n";
+    size_t vl = strlen(version_line);
 
     if (!shader) return 0;
+    if (strncmp(source, version_line, vl) == 0) {   /* #define tras la linea de version */
+        parts[0] = version_line;
+        parts[1] = z_fine ? "#define Z_FINE 1\n" : "";
+        parts[2] = source + vl;
+        glShaderSource(shader, 3, parts, NULL);
+    } else
     glShaderSource(shader, 1, &source, NULL);
     glCompileShader(shader);
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
@@ -365,6 +382,7 @@ int pcRendererInit(int width, int height)
     offset_x = (float)width * 0.5f;
     offset_y = (float)height * 0.5f;
 
+    z_fine = pcIniGetInt("z_fine", 1) != 0;
     program = create_program();
     if (!program) return 0;
 
