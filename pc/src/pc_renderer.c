@@ -227,9 +227,10 @@ static const char* fragment_shader =
     /* El Z-buffer de la GS es PSMZ16 (ZBUF_1 = PSMCT16S/Z16): el Z interpolado se guarda entero de 16 bits (sz = 0..65535). Dos
      * superficies casi coplanares dan el MISMO Z y gana la dibujada despues (ZTST=GEQUAL). Con la profundidad de 24 bits de GL
      * se peleaban (z-fighting); se reproduce la cuantizacion de la GS. */
-    "  gl_FragDepth=1.0-floor((1.0-gl_FragCoord.z)*65535.0+Z_BIAS)/65535.0; }\n";
+    "  gl_FragDepth=1.0-floor((1.0-gl_FragCoord.z)*Z_SCALE+Z_BIAS)/Z_SCALE; }\n";
 
 static int z_bias_pct = 1;   /* INI z_bias_pct: margen (centesimas de unidad Z16) sumado antes del floor del Z de fragmento; 1 = 0.01 (anterior), 50 = redondeo al mas cercano */
+static int z_frac_bits = 0;  /* INI z_frac_bits (0..4): bits fraccionarios del Z de fragmento; 0 = rejilla de 65535 niveles (Z16), 4 = 1/16 de unidad (el Z que manda el microcodigo, FTOI4) */
 static int z_fine = 1;   /* INI z_fine: Z de vertice de la VU1 en 1/16 (FTOI4) en vez de entero; ver vertex shader modo 3 */
 
 static GLuint compile_shader(GLenum type, const char* source)
@@ -239,14 +240,14 @@ static GLuint compile_shader(GLenum type, const char* source)
     GLchar log[2048];
     GLsizei length = 0;
     const char* parts[3];
-    char defs[96];
+    char defs[160];
     static const char* version_line = "#version 330 core\n";
     size_t vl = strlen(version_line);
 
     if (!shader) return 0;
     if (strncmp(source, version_line, vl) == 0) {   /* #define tras la linea de version */
         parts[0] = version_line;
-        snprintf(defs, sizeof(defs), "%s#define Z_BIAS %.4f\n", z_fine ? "#define Z_FINE 1\n" : "", (double)z_bias_pct / 100.0);
+        snprintf(defs, sizeof(defs), "%s#define Z_BIAS %.4f\n#define Z_SCALE %.1f\n", z_fine ? "#define Z_FINE 1\n" : "", (double)z_bias_pct / 100.0, 65535.0 * (double)(1 << z_frac_bits));
         parts[1] = defs;
         parts[2] = source + vl;
         glShaderSource(shader, 3, parts, NULL);
@@ -386,7 +387,11 @@ int pcRendererInit(int width, int height)
     offset_y = (float)height * 0.5f;
 
     z_fine = pcIniGetInt("z_fine", 1) != 0;
+    z_frac_bits = pcIniGetInt("z_frac_bits", 0);
+    if (z_frac_bits < 0) z_frac_bits = 0;
+    if (z_frac_bits > 4) z_frac_bits = 4;
     z_bias_pct = pcIniGetInt("z_bias_pct", 1);
+    pcLog("native renderer: z_fine=%d z_frac_bits=%d z_bias_pct=%d", z_fine, z_frac_bits, z_bias_pct);
     if (z_bias_pct < 0) z_bias_pct = 0;
     if (z_bias_pct > 100) z_bias_pct = 100;
     program = create_program();
