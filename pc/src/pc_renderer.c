@@ -230,6 +230,8 @@ static const char* fragment_shader =
     "  gl_FragDepth=1.0-floor((1.0-gl_FragCoord.z)*Z_SCALE+Z_BIAS)/Z_SCALE; }\n";
 
 static int z_bias_pct = 1;   /* INI z_bias_pct: margen (centesimas de unidad Z16) sumado antes del floor del Z de fragmento; 1 = 0.01 (anterior), 50 = redondeo al mas cercano */
+static float zlog_a = 1e30f, zlog_b = 1e30f;
+static int zlog_count;
 static int z_frac_bits = 0;  /* INI z_frac_bits (0..4): bits fraccionarios del Z de fragmento; 0 = rejilla de 65535 niveles (Z16), 4 = 1/16 de unidad (el Z que manda el microcodigo, FTOI4) */
 static int z_fine = 1;   /* INI z_fine: Z de vertice de la VU1 en 1/16 (FTOI4) en vez de entero; ver vertex shader modo 3 */
 
@@ -934,6 +936,13 @@ static void apply_state(const PcNativeDrawState* st)
         n.texture_perspective = st->texture_perspective != 0;
         n.alpha_pass = alpha_pass;
         n.zbuf[0] = st->zbuff_a; n.zbuf[1] = st->zbuff_b;
+        if ((st->screen_space == 3 || st->screen_space == 4) && (st->zbuff_a != zlog_a || st->zbuff_b != zlog_b) && zlog_count < 24) {
+            /* sz = -a - b*q con q = 1/w: a = -65536 n/(f-n), b = 65536 n f/(f-n)  =>  f = -b/a, n = a f/(a-65536). dz/dw = b/w^2 (unidades Z16 por unidad de distancia) */
+            float f = st->zbuff_a != 0.0f ? -st->zbuff_b / st->zbuff_a : 0.0f, nr = (st->zbuff_a - 65536.0f) != 0.0f ? st->zbuff_a * f / (st->zbuff_a - 65536.0f) : 0.0f;
+            zlog_a = st->zbuff_a; zlog_b = st->zbuff_b; zlog_count++;
+            pcLog("zbuf: a=%.3f b=%.3f => near=%.3f far=%.3f; Z16 por unidad de w: w=10 %.3f, w=100 %.4f, w=1000 %.5f", (double)zlog_a, (double)zlog_b, (double)nr, (double)f,
+                  (double)(zlog_b / 100.0f), (double)(zlog_b / 10000.0f), (double)(zlog_b / 1000000.0f));
+        }
         n.uv_clamp_on = st->uv_clamp != 0;
         n.ui_premul = st->linear_filter != 0 ? st->ui_premul_filter : 0;
         if (n.uv_clamp_on) memcpy(n.uv_clamp, st->uv_clamp_rect, sizeof(n.uv_clamp));
