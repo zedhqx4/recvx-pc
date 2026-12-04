@@ -22,6 +22,12 @@ int pcIniFileGetInt(const char* ini, const char* key, int def);
 /* Set (or with value NULL remove) "key=value" in recvx.ini, keeping every other line. */
 void pcIniSet(const char* key, const char* value);
 
+/* PC font-glyph UV correction, values in GS 1/16-texel units. */
+void pcFontUvFixGet(int* left, int* right, int* top, int* bottom);
+int pcFontUvDebugEnabled(void); /* fontUVfix=1 enables the live F10 tuner only */
+void pcFontUvFixAdjust(int edge, int delta);
+void pcFontUvFixReset(int edge); /* edge -1 resets all four values */
+
 /* Live UI UV crop tuner. Edge order: left=0, right=1, top=2, bottom=3; reset edge -1 clears all. */
 
 /* First file in dir whose name ends with ext (case-insensitive); full path in out. */
