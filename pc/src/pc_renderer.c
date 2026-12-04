@@ -139,12 +139,13 @@ static const char* vertex_shader =
     "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize;\n"
     /* La GS interpola color y niebla linealmente en pantalla (sin correccion de perspectiva); solo ST lleva Q */
     "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ;\n"
-    "void main(){\n"
+    "noperspective out float vQn;\n"   /* Q (=1/w) lineal en pantalla: el fragmento calcula el Z de la GS desde el con z_exact */
+    "void main(){ vQn=0.0;\n"
     /* uScreenSpace==3: vertices CRUDOS de la VU1. Mismas operaciones, en el mismo orden, que pcSubmitStrip3D en la CPU
      * (ruta CPU de los sprites): XYZ2 es punto fijo 12.4 (FTOI4 trunca a 1/16 de pixel), el Z de la GS es entero de 16 bits afin
      * en Q (FTOI0 trunca), color y niebla se saturan a 0..255 y se truncan (FTOI0), y S/Q se pasa a texels. */
     "  if(uScreenSpace==3){\n"
-    "    float q=aQ; if(q>-1e-9&&q<1e-9)q=1e-9;\n"
+    "    float q=aQ; if(q>-1e-9&&q<1e-9)q=1e-9; vQn=q;\n"
     "    float sz=-uZbuf.x+q*-uZbuf.y;\n"
     /* El microcodigo de la VU1 hace FTOI4.xyzw sobre XYZ (vsm/ps2_vu1.vsm 0F68): el Z de cada vertice llega a la GS en 1/16 de unidad
      * (igual que en el modo 4), no entero. Con Z_FINE=0 se conserva el truncado a entero anterior (INI z_fine=0). */
@@ -164,7 +165,7 @@ static const char* vertex_shader =
      * (FTOI4 trunca hacia cero), Z de la GS = (int)(sz*16)/16 con sz = -a - b*Q entre 0 y 65534, color y niebla FTOI0 saturados, S,T en
      * texels. A diferencia del 3, la posicion NO es homogenea (w=1): la GS interpola Z en pantalla y la division S/Q va en el fragmento. */
     "  if(uScreenSpace==4){\n"
-    "    float sz=clamp(-uZbuf.x+aQ*-uZbuf.y,0.0,65534.0);\n"
+    "    vQn=aQ; float sz=clamp(-uZbuf.x+aQ*-uZbuf.y,0.0,65534.0);\n"
     "    float gz=trunc(sz*16.0)/16.0;\n"
     "    float depth=clamp(1.0-gz/65535.0,0.0,1.0);\n"
     "    vec2 p=trunc(aViewPosition.xy*16.0)/16.0-vec2(1728.0,1808.0);\n"
@@ -191,7 +192,7 @@ static const char* vertex_shader =
 
 static const char* fragment_shader =
     "#version 330 core\n"
-    "noperspective in vec4 vColor; in vec2 vTexCoord; noperspective in float vFog; in float vQ;\n"
+    "noperspective in vec4 vColor; in vec2 vTexCoord; noperspective in float vFog; in float vQ; noperspective in float vQn; uniform vec2 uZbuf;\n"
     "uniform sampler2D uTexture; uniform int uTextured; uniform int uFogEnabled;\n"
     "uniform vec4 uUvClamp; uniform int uUvClampOn, uUiPremul;\n"
     "uniform vec3 uFogColor; uniform int uAlphaTest; uniform float uAlphaRef; uniform vec2 uTextureSize; uniform int uTextureFunction, uTextureAlpha, uTexturePerspective, uScreenSpace, uAlphaPass;\n"
@@ -227,12 +228,18 @@ static const char* fragment_shader =
     /* El Z-buffer de la GS es PSMZ16 (ZBUF_1 = PSMCT16S/Z16): el Z interpolado se guarda entero de 16 bits (sz = 0..65535). Dos
      * superficies casi coplanares dan el MISMO Z y gana la dibujada despues (ZTST=GEQUAL). Con la profundidad de 24 bits de GL
      * se peleaban (z-fighting); se reproduce la cuantizacion de la GS. */
+    /* z_exact: el Z de la GS se calcula en el fragmento desde Q interpolado (error ~1e-5 unidades Z16 con Z lejano) en vez de salir de
+     * gl_FragCoord.z (1 - sz/65535 pierde ~0.004 unidades Z16 por la mantisa de 24 bits, mas que la separacion de piezas casi coplanares). */
+    "#ifdef Z_EXACT\n"
+    "  if(uScreenSpace>=3){ float sz=clamp(-uZbuf.x+vQn*-uZbuf.y,0.0,65534.0); gl_FragDepth=1.0-floor(sz*Z_FRAC+Z_BIAS)/Z_SCALE; } else\n"
+    "#endif\n"
     "  gl_FragDepth=1.0-floor((1.0-gl_FragCoord.z)*Z_SCALE+Z_BIAS)/Z_SCALE; }\n";
 
 static int z_bias_pct = 1;   /* INI z_bias_pct: margen (centesimas de unidad Z16) sumado antes del floor del Z de fragmento; 1 = 0.01 (anterior), 50 = redondeo al mas cercano */
 static float zlog_a = 1e30f, zlog_b = 1e30f;
 static int zlog_count;
 static int z_frac_bits = 0;  /* INI z_frac_bits (0..4): bits fraccionarios del Z de fragmento; 0 = rejilla de 65535 niveles (Z16), 4 = 1/16 de unidad (el Z que manda el microcodigo, FTOI4) */
+static int z_exact = 0;   /* INI z_exact=1: Z de fragmento calculado desde Q (modos 3 y 4) */
 static int z_fine = 1;   /* INI z_fine: Z de vertice de la VU1 en 1/16 (FTOI4) en vez de entero; ver vertex shader modo 3 */
 
 static GLuint compile_shader(GLenum type, const char* source)
@@ -242,14 +249,15 @@ static GLuint compile_shader(GLenum type, const char* source)
     GLchar log[2048];
     GLsizei length = 0;
     const char* parts[3];
-    char defs[160];
+    char defs[240];
     static const char* version_line = "#version 330 core\n";
     size_t vl = strlen(version_line);
 
     if (!shader) return 0;
     if (strncmp(source, version_line, vl) == 0) {   /* #define tras la linea de version */
         parts[0] = version_line;
-        snprintf(defs, sizeof(defs), "%s#define Z_BIAS %.4f\n#define Z_SCALE %.1f\n", z_fine ? "#define Z_FINE 1\n" : "", (double)z_bias_pct / 100.0, 65535.0 * (double)(1 << z_frac_bits));
+        snprintf(defs, sizeof(defs), "%s%s#define Z_BIAS %.4f\n#define Z_SCALE %.1f\n#define Z_FRAC %.1f\n", z_fine ? "#define Z_FINE 1\n" : "", z_exact ? "#define Z_EXACT 1\n" : "",
+                 (double)z_bias_pct / 100.0, 65535.0 * (double)(1 << z_frac_bits), (double)(1 << z_frac_bits));
         parts[1] = defs;
         parts[2] = source + vl;
         glShaderSource(shader, 3, parts, NULL);
@@ -393,7 +401,8 @@ int pcRendererInit(int width, int height)
     if (z_frac_bits < 0) z_frac_bits = 0;
     if (z_frac_bits > 4) z_frac_bits = 4;
     z_bias_pct = pcIniGetInt("z_bias_pct", 1);
-    pcLog("native renderer: z_fine=%d z_frac_bits=%d z_bias_pct=%d", z_fine, z_frac_bits, z_bias_pct);
+    z_exact = pcIniGetInt("z_exact", 0) != 0;
+    pcLog("native renderer: z_fine=%d z_frac_bits=%d z_bias_pct=%d z_exact=%d", z_fine, z_frac_bits, z_bias_pct, z_exact);
     if (z_bias_pct < 0) z_bias_pct = 0;
     if (z_bias_pct > 100) z_bias_pct = 100;
     program = create_program();
