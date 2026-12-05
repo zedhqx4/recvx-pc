@@ -58,3 +58,8 @@ sin tocar, en la rama `zfight-experimentos` (commit a1743100) por si hace falta 
 - Implementacion minima por uniformes (`uZFloat`, `uZQuant`), sin #define: buffer GL_DEPTH_COMPONENT32F, GL_GEQUAL, borrado a 0, `gl_FragDepth = zs` (cercano mayor). Con z_float=0 z_quant=1 la salida es identica a la 0.9.243.
 - Pruebas: (a) `model_precise=1 z_float=1 z_quant=1` (solo buffer float; no debe cambiar nada visible), (b) `model_precise=1 z_float=1 z_quant=0` (sin cuantizar): mirar la lampara de 3130 (z-fight) y los puntos blancos en bordes; (c) las mismas sin model_precise para ver que aporta cada una.
 
+## Observacion del usuario (2026-12-05): la cuantizacion es la causa de los puntos blancos, no el float
+- Con `model_precise=1 z_float=0 z_quant=0` (buffer de 24 bits normal, Z sin cuantizar a Z16) tampoco aparecen los puntos blancos de los bordes. Entonces `z_float` no hace falta para eso; lo que los producia era la cuantizacion Z16 (empates -> gana el dibujado despues).
+- Opcion mas simple a considerar como defecto: `model_precise=1 z_quant=0` (sin buffer float ni GEQUAL). `z_float` aporta precision extra de lejos (~1e-5 vs ~0.004 unidades Z16 a w=1000); queda opt-in por si aparece z-fight lejano.
+- Nota: el log 3fbbfe5a adjunto corresponde a la corrida con `z_float=1 z_quant=0` (sin errores, 33 ms/frame = 30 fps); la corrida con z_float=0 es observacion del usuario, sin log.
+
