@@ -33,3 +33,11 @@ sin tocar, en la rama `zfight-experimentos` (commit a1743100) por si hace falta 
   (por eso se ve sutil alli) y no en Dreamcast (vertices float). Sigue siendo una explicacion respaldada por los numeros, NO demostrada: la prueba es la opcion de abajo.
 - Opcion opt-in `model_precise=1` (0.9.237, defecto 0): en los modos 3 y 4 no se redondea XY (1/16) ni se trunca el Z de vertice. Sin ruido de plano, la pieza mas cercana (+0.04 Z16
   a w=60) gana siempre con la cuantizacion normal del fragmento (monotona). Efecto secundario esperado: posicion sub-pixel mas suave que la PS2 (como DC). No toca el resto.
+
+## 0.9.237 con model_precise=1: texturas perdidas en algunos angulos de la sala 3130 (usuario, logs 610bddc9 y 6758bf5e)
+- Superficies planas grises (sin textura) desde ciertos angulos de camara; el log no muestra errores de shader y los draws llevan textured=1 con texturas cargadas.
+- En un contexto GL por software (Mesa llvmpipe, `moderngl` + EGL) los shaders reales, con y sin MODEL_PRECISE, texturizan bien un quad en modos 3 y 4: el fallo NO se reproduce
+  aqui. Sospecha sin confirmar: una variante de shader con `#define` inyectado se compila mal en el driver NVIDIA del usuario (algo parecido ocurrio con el varying `vQn` en la
+  rama de experimentos).
+- 0.9.238: `model_precise` pasa a UNIFORM (`uModelPrecise`, fijado una vez tras crear el programa); el texto del shader es identico con 0 y con 1 y se elimina la inyeccion de #define.
+  Si con esto siguen faltando texturas, la causa esta en el comportamiento (no en la variante del shader) y hay que separar XY y Z para aislarla.
