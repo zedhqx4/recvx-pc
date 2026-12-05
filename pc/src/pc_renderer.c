@@ -229,15 +229,35 @@ static const char* fragment_shader =
      * se peleaban (z-fighting); se reproduce la cuantizacion de la GS. */
     /* z_exact: el Z de la GS se calcula en el fragmento desde Q lineal en pantalla (modo 3: gl_FragCoord.w = 1/w_clip = Q; modo 4: w=1 y vQ ya es lineal; sin varying nuevo: con vQn las texturas desaparecian) (error ~1e-5 unidades Z16 con Z lejano) en vez de salir de
      * gl_FragCoord.z (1 - sz/65535 pierde ~0.004 unidades Z16 por la mantisa de 24 bits, mas que la separacion de piezas casi coplanares). */
+    /* z_float: profundidad INVERTIDA (cercano = 1, lejano = 0) en un buffer de 32 bits float (glDepthFunc GEQUAL, borrado a 0). Los valores
+     * lejanos quedan cerca de 0, donde el float tiene la mayor precision: a w=1000 (sz ~ 137) el error es ~1e-5 unidades Z16 en vez de ~0.004.
+     * Con z_quant=0 no se cuantiza (como la PVR de Dreamcast con 1/w float): la pieza mas cercana gana siempre en vez de empatar por orden. */
+    "#ifdef Z_FLOAT\n"
+    "#ifdef Z_EXACT\n"
+    "  if(uScreenSpace>=3){ float qs=(uScreenSpace==3)?gl_FragCoord.w:vQ; float sz=clamp(-uZbuf.x+qs*-uZbuf.y,0.0,65534.0);\n"
+    "#ifdef Z_QUANT\n"
+    "    gl_FragDepth=floor(sz*Z_FRAC+Z_BIAS)/Z_SCALE; } else\n"
+    "#else\n"
+    "    gl_FragDepth=sz/65535.0; } else\n"
+    "#endif\n"
+    "#endif\n"
+    "#ifdef Z_QUANT\n"
+    "  gl_FragDepth=floor((1.0-gl_FragCoord.z)*Z_SCALE+Z_BIAS)/Z_SCALE; }\n"
+    "#else\n"
+    "  gl_FragDepth=1.0-gl_FragCoord.z; }\n"
+    "#endif\n"
+    "#else\n"
     "#ifdef Z_EXACT\n"
     "  if(uScreenSpace>=3){ float qs=(uScreenSpace==3)?gl_FragCoord.w:vQ; float sz=clamp(-uZbuf.x+qs*-uZbuf.y,0.0,65534.0); gl_FragDepth=1.0-floor(sz*Z_FRAC+Z_BIAS)/Z_SCALE; } else\n"
     "#endif\n"
-    "  gl_FragDepth=1.0-floor((1.0-gl_FragCoord.z)*Z_SCALE+Z_BIAS)/Z_SCALE; }\n";
+    "  gl_FragDepth=1.0-floor((1.0-gl_FragCoord.z)*Z_SCALE+Z_BIAS)/Z_SCALE; }\n"
+    "#endif\n";
 
 static int z_bias_pct = 1;   /* INI z_bias_pct: margen (centesimas de unidad Z16) sumado antes del floor del Z de fragmento; 1 = 0.01 (anterior), 50 = redondeo al mas cercano */
 static float zlog_a = 1e30f, zlog_b = 1e30f;
 static int zlog_count;
 static int z_frac_bits = 0;  /* INI z_frac_bits (0..4): bits fraccionarios del Z de fragmento; 0 = rejilla de 65535 niveles (Z16), 4 = 1/16 de unidad (el Z que manda el microcodigo, FTOI4) */
+static int z_float = 0, z_quant = 1;   /* INI z_float=1: buffer de profundidad float32 invertido; z_quant=0: sin cuantizar el Z */
 static int z_exact = 0;   /* INI z_exact=1: Z de fragmento calculado desde Q (modos 3 y 4) */
 static int z_fine = 1;   /* INI z_fine: Z de vertice de la VU1 en 1/16 (FTOI4) en vez de entero; ver vertex shader modo 3 */
 
@@ -248,14 +268,14 @@ static GLuint compile_shader(GLenum type, const char* source)
     GLchar log[2048];
     GLsizei length = 0;
     const char* parts[3];
-    char defs[240];
+    char defs[320];
     static const char* version_line = "#version 330 core\n";
     size_t vl = strlen(version_line);
 
     if (!shader) return 0;
     if (strncmp(source, version_line, vl) == 0) {   /* #define tras la linea de version */
         parts[0] = version_line;
-        snprintf(defs, sizeof(defs), "%s%s#define Z_BIAS %.4f\n#define Z_SCALE %.1f\n#define Z_FRAC %.1f\n", z_fine ? "#define Z_FINE 1\n" : "", z_exact ? "#define Z_EXACT 1\n" : "",
+        snprintf(defs, sizeof(defs), "%s%s%s%s#define Z_BIAS %.4f\n#define Z_SCALE %.1f\n#define Z_FRAC %.1f\n", z_fine ? "#define Z_FINE 1\n" : "", z_exact ? "#define Z_EXACT 1\n" : "", z_float ? "#define Z_FLOAT 1\n" : "", z_quant ? "#define Z_QUANT 1\n" : "",
                  (double)z_bias_pct / 100.0, 65535.0 * (double)(1 << z_frac_bits), (double)(1 << z_frac_bits));
         parts[1] = defs;
         parts[2] = source + vl;
@@ -343,7 +363,8 @@ static int create_targets(int width, int height)
 
     glGenTextures(1, &depth_target);
     glBindTexture(GL_TEXTURE_2D, depth_target);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
+    if (z_float) glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, width, height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+    else glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 
@@ -401,7 +422,9 @@ int pcRendererInit(int width, int height)
     if (z_frac_bits > 4) z_frac_bits = 4;
     z_bias_pct = pcIniGetInt("z_bias_pct", 1);
     z_exact = pcIniGetInt("z_exact", 0) != 0;
-    pcLog("native renderer: z_fine=%d z_frac_bits=%d z_bias_pct=%d z_exact=%d", z_fine, z_frac_bits, z_bias_pct, z_exact);
+    z_float = pcIniGetInt("z_float", 0) != 0;
+    z_quant = pcIniGetInt("z_quant", 1) != 0;
+    pcLog("native renderer: z_fine=%d z_frac_bits=%d z_bias_pct=%d z_exact=%d z_float=%d z_quant=%d", z_fine, z_frac_bits, z_bias_pct, z_exact, z_float, z_quant);
     if (z_bias_pct < 0) z_bias_pct = 0;
     if (z_bias_pct > 100) z_bias_pct = 100;
     program = create_program();
@@ -626,14 +649,14 @@ void pcRendererBeginFrame(void)
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
     glViewport(0, 0, render_width, render_height);
     glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
+    glDepthFunc(z_float ? GL_GEQUAL : GL_LEQUAL);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glDisable(GL_SCISSOR_TEST);   /* glClear respeta el scissor: un recorte de un draw anterior dejaria restos del frame previo */
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     if (debug_magenta) glClearColor(1.0f, 0.0f, 1.0f, 1.0f); /* RECVX_CLEAR_DEBUG=1: magenta = blit works, nothing drawn */
     else glClearColor(clear_color[0], clear_color[1], clear_color[2], clear_color[3]);
-    glClearDepth(1.0);
+    glClearDepth(z_float ? 0.0 : 1.0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     gl_shadow_invalidate();
     gpu_timer_begin();
@@ -742,7 +765,7 @@ void pcRendererClear(float r, float g, float b, float a, int clear_depth)
     glClearColor(r, g, b, a);
     if (clear_depth) {
         glDepthMask(GL_TRUE);   /* glClear respeta la mascara de escritura de profundidad */
-        glClearDepth(1.0);
+        glClearDepth(z_float ? 0.0 : 1.0);
         mask |= GL_DEPTH_BUFFER_BIT;
     }
     glClear(mask);
