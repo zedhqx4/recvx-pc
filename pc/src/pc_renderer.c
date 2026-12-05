@@ -192,8 +192,11 @@ static const char* vertex_shader =
 static const char* fragment_shader =
     "#version 330 core\n"
     "noperspective in vec4 vColor; in vec2 vTexCoord; noperspective in float vFog; in float vQ; uniform vec2 uZbuf; uniform float uZOrder;\n"
-    /* z_order_eps: desempate por orden de dibujo (la GS deja ganar al ultimo en empates de Z): +eps unidades Z16 por triangulo dibujado en el fotograma */
-    "#ifdef Z_ORDER_EPS\n#define ZORD ((uZOrder+float(gl_PrimitiveID))*Z_ORDER_EPS)\n#else\n#define ZORD 0.0\n#endif\n"
+    /* Desempate por orden de dibujo (la GS deja ganar al ultimo en empates de Z) en unidades de MUNDO (distancia de camara w): el pixel se
+     * acerca a la camara ZW = uZOrder*Z_EPS_G + min(PrimitiveID, Z_LAYER_CAP)*Z_EPS_L, con uZOrder = triangulos ya dibujados en el fotograma
+     * (global, para capa-contra-pared) y PrimitiveID = triangulos dentro de la llamada GL (un lote de la misma textura: capas consecutivas).
+     * q' = 1/(w - ZW) ~ q + ZW*q*q: el mismo desplazamiento de mundo pesa mucho cerca (escena) y casi nada lejos. */
+    "#ifdef Z_ORDER\n#define ZW (uZOrder*Z_EPS_G+min(float(gl_PrimitiveID),Z_LAYER_CAP)*Z_EPS_L)\n#else\n#define ZW 0.0\n#endif\n"
     "uniform sampler2D uTexture; uniform int uTextured; uniform int uFogEnabled;\n"
     "uniform vec4 uUvClamp; uniform int uUvClampOn, uUiPremul;\n"
     "uniform vec3 uFogColor; uniform int uAlphaTest; uniform float uAlphaRef; uniform vec2 uTextureSize; uniform int uTextureFunction, uTextureAlpha, uTexturePerspective, uScreenSpace, uAlphaPass;\n"
@@ -236,7 +239,7 @@ static const char* fragment_shader =
      * Con z_quant=0 no se cuantiza (como la PVR de Dreamcast con 1/w float): la pieza mas cercana gana siempre en vez de empatar por orden. */
     "#ifdef Z_FLOAT\n"
     "#ifdef Z_EXACT\n"
-    "  if(uScreenSpace>=3){ float qs=(uScreenSpace==3)?gl_FragCoord.w:vQ; float sz=clamp(-uZbuf.x+qs*-uZbuf.y+ZORD,0.0,65534.0);\n"
+    "  if(uScreenSpace>=3){ float qs=(uScreenSpace==3)?gl_FragCoord.w:vQ; qs+=ZW*qs*qs; float sz=clamp(-uZbuf.x+qs*-uZbuf.y,0.0,65534.0);\n"
     "#ifdef Z_QUANT\n"
     "    gl_FragDepth=floor(sz*Z_FRAC+Z_BIAS)/Z_SCALE; } else\n"
     "#else\n"
@@ -250,7 +253,7 @@ static const char* fragment_shader =
     "#endif\n"
     "#else\n"
     "#ifdef Z_EXACT\n"
-    "  if(uScreenSpace>=3){ float qs=(uScreenSpace==3)?gl_FragCoord.w:vQ; float sz=clamp(-uZbuf.x+qs*-uZbuf.y+ZORD,0.0,65534.0); gl_FragDepth=1.0-floor(sz*Z_FRAC+Z_BIAS)/Z_SCALE; } else\n"
+    "  if(uScreenSpace>=3){ float qs=(uScreenSpace==3)?gl_FragCoord.w:vQ; qs+=ZW*qs*qs; float sz=clamp(-uZbuf.x+qs*-uZbuf.y,0.0,65534.0); gl_FragDepth=1.0-floor(sz*Z_FRAC+Z_BIAS)/Z_SCALE; } else\n"
     "#endif\n"
     "  gl_FragDepth=1.0-floor((1.0-gl_FragCoord.z)*Z_SCALE+Z_BIAS)/Z_SCALE; }\n"
     "#endif\n";
@@ -260,7 +263,7 @@ static float zlog_a = 1e30f, zlog_b = 1e30f;
 static int zlog_count;
 static int z_frac_bits = 0;  /* INI z_frac_bits (0..4): bits fraccionarios del Z de fragmento; 0 = rejilla de 65535 niveles (Z16), 4 = 1/16 de unidad (el Z que manda el microcodigo, FTOI4) */
 static int z_float = 0, z_quant = 1;   /* INI z_float=1: buffer de profundidad float32 invertido; z_quant=0: sin cuantizar el Z */
-static int z_order_eps = 0;   /* INI z_order_eps (unidades de 1e-7 Z16 por triangulo); 0 = apagado */
+static int z_order_eps = 0, z_layer_eps = 0, z_layer_cap = 12;   /* INI z_order_eps (1e-7 unidades de mundo por triangulo del fotograma), z_layer_eps (1e-6 por triangulo dentro de la llamada GL), z_layer_cap (triangulos); 0 = apagado */
 static float zorder_base;
 static GLint u_zorder = -1;
 static int z_exact = 0;   /* INI z_exact=1: Z de fragmento calculado desde Q (modos 3 y 4) */
@@ -273,12 +276,14 @@ static GLuint compile_shader(GLenum type, const char* source)
     GLchar log[2048];
     GLsizei length = 0;
     const char* parts[3];
-    char defs[400], zeps_def[64];
+    char defs[480], zeps_def[160];
     static const char* version_line = "#version 330 core\n";
     size_t vl = strlen(version_line);
 
     if (!shader) return 0;
-    if (z_order_eps > 0) snprintf(zeps_def, sizeof(zeps_def), "#define Z_ORDER_EPS %.8f\n", (double)z_order_eps * 1.0e-7); else zeps_def[0] = 0;
+    if (z_order_eps > 0 || z_layer_eps > 0)
+        snprintf(zeps_def, sizeof(zeps_def), "#define Z_ORDER 1\n#define Z_EPS_G %.9f\n#define Z_EPS_L %.9f\n#define Z_LAYER_CAP %.1f\n", (double)z_order_eps * 1.0e-7, (double)z_layer_eps * 1.0e-6, (double)z_layer_cap);
+    else zeps_def[0] = 0;
     if (strncmp(source, version_line, vl) == 0) {   /* #define tras la linea de version */
         parts[0] = version_line;
         snprintf(defs, sizeof(defs), "%s%s%s%s%s#define Z_BIAS %.4f\n#define Z_SCALE %.1f\n#define Z_FRAC %.1f\n", z_fine ? "#define Z_FINE 1\n" : "", z_exact ? "#define Z_EXACT 1\n" : "", z_float ? "#define Z_FLOAT 1\n" : "", zeps_def, z_quant ? "#define Z_QUANT 1\n" : "",
@@ -432,7 +437,11 @@ int pcRendererInit(int width, int height)
     z_quant = pcIniGetInt("z_quant", 1) != 0;
     z_order_eps = pcIniGetInt("z_order_eps", 0);
     if (z_order_eps < 0) z_order_eps = 0;
-    pcLog("native renderer: z_fine=%d z_frac_bits=%d z_bias_pct=%d z_exact=%d z_float=%d z_quant=%d z_order_eps=%d zdump=%d", z_fine, z_frac_bits, z_bias_pct, z_exact, z_float, z_quant, z_order_eps, pcIniGetInt("zdump", 0) != 0);
+    z_layer_eps = pcIniGetInt("z_layer_eps", 0);
+    if (z_layer_eps < 0) z_layer_eps = 0;
+    z_layer_cap = pcIniGetInt("z_layer_cap", 12);
+    if (z_layer_cap < 1) z_layer_cap = 1;
+    pcLog("native renderer: z_fine=%d z_frac_bits=%d z_bias_pct=%d z_exact=%d z_float=%d z_quant=%d z_order_eps=%d z_layer_eps=%d z_layer_cap=%d zdump=%d", z_fine, z_frac_bits, z_bias_pct, z_exact, z_float, z_quant, z_order_eps, z_layer_eps, z_layer_cap, pcIniGetInt("zdump", 0) != 0);
     if (z_bias_pct < 0) z_bias_pct = 0;
     if (z_bias_pct > 100) z_bias_pct = 100;
     program = create_program();
@@ -1038,7 +1047,7 @@ static PcNativeDrawState batch_state;
 static void emit_draw_impl(const NativeGpuVertex* upload, int count, const PcNativeDrawState* state, GLenum topology)
 {
     apply_state(state);
-    if (z_order_eps > 0) {   /* base de orden de esta llamada; gl_PrimitiveID cuenta los triangulos dentro de ella */
+    if (z_order_eps > 0 || z_layer_eps > 0) {   /* base de orden de esta llamada; gl_PrimitiveID cuenta los triangulos dentro de ella */
         glUniform1f(u_zorder, zorder_base);
         if (topology == GL_TRIANGLES) zorder_base += (float)(count / 3);
         else if (topology == GL_TRIANGLE_STRIP && count > 2) zorder_base += (float)(count - 2);
