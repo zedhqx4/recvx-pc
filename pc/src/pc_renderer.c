@@ -1189,9 +1189,10 @@ void pcRendererDrawPoints(const PcNativeVertex* v, int n, const PcNativeDrawStat
     draw(v, n, s, GL_POINTS);
 }
 
-/* line_quads: cada segmento (2 vertices, en unidades de juego 640x480) pasa a 2 triangulos de 1 unidad de ancho. Los extremos se
- * alargan 0.5 en la direccion de la linea: una linea de pixel a pixel (las del juego van a +0.5, centro de pixel) cubre sus
- * pixeles de extremo a extremo, como la GS. Cada esquina conserva el color/Z del vertice de su extremo. */
+/* line_quads: cada segmento (2 vertices, en unidades de juego 640x480) pasa a 2 triangulos de 1 unidad de ancho, con los extremos EXACTOS
+ * en los vertices (sin alargar: las lineas del octagono, el marco y la cruz del zoom terminan justo en otra linea y alargarlas
+ * sobresalia ~0.5 y dejaba puntos). Las lineas del juego van a +0.5 (centro de pixel), asi que las horizontales/verticales
+ * cubren exactamente su fila/columna de pixeles. Cada esquina conserva el color/Z del vertice de su extremo. */
 #define LINE_QUAD_SEGMENTS 256
 void pcRendererDrawLines(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
@@ -1209,10 +1210,10 @@ void pcRendererDrawLines(const PcNativeVertex* v, int n, const PcNativeDrawState
         if (len < 1e-4f) { ux = 1.0f; uy = 0.0f; } else { ux = dx / len; uy = dy / len; }
         px = -uy * 0.5f; py = ux * 0.5f;
         c0 = *a; c1 = *a; c2 = *b; c3 = *b;
-        c0.x = a->x - ux * 0.5f - px; c0.y = a->y - uy * 0.5f - py;
-        c1.x = a->x - ux * 0.5f + px; c1.y = a->y - uy * 0.5f + py;
-        c2.x = b->x + ux * 0.5f - px; c2.y = b->y + uy * 0.5f - py;
-        c3.x = b->x + ux * 0.5f + px; c3.y = b->y + uy * 0.5f + py;
+        c0.x = a->x - px; c0.y = a->y - py;
+        c1.x = a->x + px; c1.y = a->y + py;
+        c2.x = b->x - px; c2.y = b->y - py;
+        c3.x = b->x + px; c3.y = b->y + py;
         quad[o++] = c0; quad[o++] = c1; quad[o++] = c2;
         quad[o++] = c2; quad[o++] = c1; quad[o++] = c3;
     }
