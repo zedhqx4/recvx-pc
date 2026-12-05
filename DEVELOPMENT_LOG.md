@@ -237,6 +237,7 @@ These notes are included to keep reverted tests and related-but-different caches
 | `model_precise=0|1` | Opt-in (default 0). In 3D model draws (shader modes 3/4) keeps vertex XY and Z unsnapped instead of the GS 1/16-pixel XY snap and vertex Z truncation; removes z-fighting between near-coplanar layers (room 3130 lamp). Root cause in `coord/PLAN_ZFIGHT.md` |
 | `line_quads=0|1` | Opt-in (default 0). 2D lines (map grid, frames, scales) drawn as a 1-game-pixel-wide quad with exact endpoints instead of `GL_LINES`, so their thickness scales with the render resolution like on Dreamcast (GL_LINES is always 1 backbuffer pixel and looks faint at high `render` scale). API-independent: triangles only |
 | `gs_int_mod=0|1`, `gs_int_fog=0|1` | Default 0 since 0.9.243 (floating point as before 0.9.131: `Ct*Cv*1.9921875`, `mix(FOGCOL, Cs, F)`). 1 = GS integer arithmetic (MODULATE `(Ct*Cv)>>7`, fog `(F*Cs+(255-F)*FOGCOL)>>8`). Runtime uniforms |
+| `z_float=0|1`, `z_quant=1|0` | Experimental, opt-in (branch `optimizacion-zfloat`). `z_float=1`: float32 reversed depth buffer (GEQUAL, clear 0). `z_quant=1` (default) keeps the GS Z16 quantisation, `0` leaves Z unquantised (Dreamcast-like; removes the white edge dots). Runtime uniforms. Intended to be combined with `model_precise=1` |
 | `ui_uv_inset=0` | Disables the GS renderer half-texel inset for A/B testing |
 | `render=WxH` | Selects the internal backing resolution, preserving 640×480 game coordinates |
 | `scale=N` | Selects presentation scale, 1–8 |

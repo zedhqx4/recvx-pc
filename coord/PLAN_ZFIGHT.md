@@ -52,4 +52,8 @@ sin tocar, en la rama `zfight-experimentos` (commit a1743100) por si hace falta 
 ## Combinacion elegida por el usuario (2026-12-05)
 - `model_precise=1` + `z_float=1` + `z_quant=0` (probada con 0.9.244): la combinacion "ganadora" segun el usuario (z-fight de la lampara resuelto por model_precise; z_float sin cuantizar quita ademas los puntos blancos de los bordes sin devolver el z-fight, que antes salia por el ruido de vertices).
 - Los tres siguen en 0 / 0 / 1 (z_quant) por defecto = comportamiento 0.9.243. Decision de ponerlos por defecto: del usuario.
+## 0.9.244 (rama optimizacion-zfloat): z_float de nuevo, sobre model_precise (2026-12-05)
+- Motivo: `z_float` (con `z_quant=0`) quitaba los puntos blancos de los bordes pero exponia el ruido de vertices (z-fight peor). Con `model_precise=1` ese ruido ya no existe en los modelos 3D, asi que se reintenta SIN el resto de experimentos (z_exact, z_frac_bits, bias, orden).
+- Implementacion minima por uniformes (`uZFloat`, `uZQuant`), sin #define: buffer GL_DEPTH_COMPONENT32F, GL_GEQUAL, borrado a 0, `gl_FragDepth = zs` (cercano mayor). Con z_float=0 z_quant=1 la salida es identica a la 0.9.243.
+- Pruebas: (a) `model_precise=1 z_float=1 z_quant=1` (solo buffer float; no debe cambiar nada visible), (b) `model_precise=1 z_float=1 z_quant=0` (sin cuantizar): mirar la lampara de 3130 (z-fight) y los puntos blancos en bordes; (c) las mismas sin model_precise para ver que aporta cada una.
 
