@@ -500,7 +500,11 @@ void Ps2AddPrim2D(unsigned long prim, void* dp, unsigned int num)
         int ui_table_hit = 0;
         int ui_edge_mask = 0;   /* bordes UV sin acotar (fila E de la tabla): la pieza vecina continua el arte */
         float texture_width = 1.0f, texture_height = 1.0f;
-        float use_last_pri = ((const float*)dp)[(size_t)(count > 0 ? count - 1 : 0) * 12u + 10u];
+        /* njDrawLine2D pasa n+1 entradas: la ultima nunca se escribe (pila sin inicializar, en el mapa XY=0 y pri=0), y daba una clave de OT
+         * basura que mandaba la rejilla del mapa DESPUES del oscurecido del zoom (la repintaba sin atenuar). En lineas la clave sale
+         * del ultimo vertice real (count - 2). */
+        const int key_vertex = (((topology == 1u) || (topology == 2u)) && (count >= 2)) ? (count - 2) : (count > 0 ? count - 1 : 0);
+        float use_last_pri = ((const float*)dp)[(size_t)key_vertex * 12u + 10u];
 
         pcPrimDiag("Ps2AddPrim(2D)", prim, dp, num);
         if (count < 1 || count > 16384)
