@@ -228,6 +228,12 @@ static const char* fragment_shader =
  * redondeada a 1/16 px, y con ~6 Z16 de pendiente por pixel el plano de cada triangulo se inclina +-0.1-0.2 Z16 distinto => capas
  * coplanares se cruzan. Ver coord/PLAN_ZFIGHT.md. */
 static int model_precise;
+/* INI line_quads=1 (opt-in): las lineas 2D (grid del mapa, marcos, calibradores) se dibujan como un rectangulo de 1 pixel de juego de ancho
+ * (640x480) en vez de GL_LINES. GL_LINES mide siempre 1 pixel del buffer: a escala de render N la linea queda N veces mas fina y
+ * se ve tenue (el grid del mapa). La Dreamcast no tiene primitiva de linea (PowerVR dibuja triangulos/quads), asi que su linea
+ * escala con la resolucion; el rectangulo reproduce eso y es identico en cualquier GPU/API (el ancho de linea >1 no esta
+ * garantizado en OpenGL core, no existe en D3D/Metal y en Vulkan es opcional). */
+static int line_quads;
 
 static GLuint compile_shader(GLenum type, const char* source)
 {
@@ -373,6 +379,8 @@ int pcRendererInit(int width, int height)
 
     model_precise = pcIniGetInt("model_precise", 0) != 0;
     pcLog("native renderer: model_precise=%d", model_precise);
+    line_quads = pcIniGetInt("line_quads", 0) != 0;
+    pcLog("native renderer: line_quads=%d", line_quads);
     program = create_program();
     if (program) { glUseProgram(program); glUniform1i(glGetUniformLocation(program, "uModelPrecise"), model_precise); }
     if (!program) return 0;
@@ -1181,9 +1189,34 @@ void pcRendererDrawPoints(const PcNativeVertex* v, int n, const PcNativeDrawStat
     draw(v, n, s, GL_POINTS);
 }
 
+/* line_quads: cada segmento (2 vertices, en unidades de juego 640x480) pasa a 2 triangulos de 1 unidad de ancho. Los extremos se
+ * alargan 0.5 en la direccion de la linea: una linea de pixel a pixel (las del juego van a +0.5, centro de pixel) cubre sus
+ * pixeles de extremo a extremo, como la GS. Cada esquina conserva el color/Z del vertice de su extremo. */
+#define LINE_QUAD_SEGMENTS 256
 void pcRendererDrawLines(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
-    draw(v, n, s, GL_LINES);
+    static PcNativeVertex quad[LINE_QUAD_SEGMENTS * 6];
+    int segments = n / 2, k, o = 0;
+    if (!line_quads || s == NULL || s->screen_space != 1 || segments < 1 || segments > LINE_QUAD_SEGMENTS) {
+        draw(v, n, s, GL_LINES);
+        return;
+    }
+    for (k = 0; k < segments; k++) {
+        const PcNativeVertex* a = &v[2 * k];
+        const PcNativeVertex* b = &v[2 * k + 1];
+        float dx = b->x - a->x, dy = b->y - a->y, len = sqrtf(dx * dx + dy * dy), ux, uy, px, py;
+        PcNativeVertex c0, c1, c2, c3;   /* a-, a+, b-, b+ (- / + = lados de la normal) */
+        if (len < 1e-4f) { ux = 1.0f; uy = 0.0f; } else { ux = dx / len; uy = dy / len; }
+        px = -uy * 0.5f; py = ux * 0.5f;
+        c0 = *a; c1 = *a; c2 = *b; c3 = *b;
+        c0.x = a->x - ux * 0.5f - px; c0.y = a->y - uy * 0.5f - py;
+        c1.x = a->x - ux * 0.5f + px; c1.y = a->y - uy * 0.5f + py;
+        c2.x = b->x + ux * 0.5f - px; c2.y = b->y + uy * 0.5f - py;
+        c3.x = b->x + ux * 0.5f + px; c3.y = b->y + uy * 0.5f + py;
+        quad[o++] = c0; quad[o++] = c1; quad[o++] = c2;
+        quad[o++] = c2; quad[o++] = c1; quad[o++] = c3;
+    }
+    draw(quad, o, s, GL_TRIANGLES);
 }
 
 void pcRendererDrawLineStrip(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
