@@ -136,7 +136,7 @@ static const char* vertex_shader =
     "layout(location=3) in float aFog;\n"
     "layout(location=4) in float aQ;\n"
     "uniform vec2 uTarget; uniform float uProjection; uniform vec2 uAspect; uniform vec2 uOffset;\n"
-    "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize;\n"
+    "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize; uniform int uModelPrecise;\n"
     /* La GS interpola color y niebla linealmente en pantalla (sin correccion de perspectiva); solo ST lleva Q */
     "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ;\n"
     "void main(){\n"
@@ -146,9 +146,9 @@ static const char* vertex_shader =
     "  if(uScreenSpace==3){\n"
     "    float q=aQ; if(q>-1e-9&&q<1e-9)q=1e-9;\n"
     "    float sz=-uZbuf.x+q*-uZbuf.y;\n"
-    "    float zc=floor(clamp(sz,0.0,65534.0));\n"
+    "    float zc=(uModelPrecise!=0)?clamp(sz,0.0,65534.0):floor(clamp(sz,0.0,65534.0));\n"
     "    float depth=clamp(1.0-zc/65535.0,0.0,1.0);\n"
-    "    vec2 p=floor(aViewPosition.xy*16.0)/16.0-vec2(1728.0,1808.0);\n"
+    "    vec2 p=((uModelPrecise!=0)?aViewPosition.xy:floor(aViewPosition.xy*16.0)/16.0)-vec2(1728.0,1808.0);\n"
     "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
     "    vColor=vec4(c.rgb/255.0,min(c.a/128.0,1.0));\n"
     "    vTexCoord=aTexCoord/q*uTextureSize; vFog=floor(clamp(aFog,0.0,255.0))/255.0; vQ=q;\n"
@@ -159,9 +159,9 @@ static const char* vertex_shader =
      * texels. A diferencia del 3, la posicion NO es homogenea (w=1): la GS interpola Z en pantalla y la division S/Q va en el fragmento. */
     "  if(uScreenSpace==4){\n"
     "    float sz=clamp(-uZbuf.x+aQ*-uZbuf.y,0.0,65534.0);\n"
-    "    float gz=trunc(sz*16.0)/16.0;\n"
+    "    float gz=(uModelPrecise!=0)?sz:trunc(sz*16.0)/16.0;\n"
     "    float depth=clamp(1.0-gz/65535.0,0.0,1.0);\n"
-    "    vec2 p=trunc(aViewPosition.xy*16.0)/16.0-vec2(1728.0,1808.0);\n"
+    "    vec2 p=((uModelPrecise!=0)?aViewPosition.xy:trunc(aViewPosition.xy*16.0)/16.0)-vec2(1728.0,1808.0);\n"
     "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
     "    vColor=vec4(clamp(c.rgb/255.0,0.0,1.0),clamp(c.a/128.0,0.0,1.0));\n"
     "    vTexCoord=aTexCoord*uTextureSize; vFog=floor(clamp(aFog,0.0,255.0))/255.0; vQ=aQ;\n"
@@ -222,6 +222,12 @@ static const char* fragment_shader =
      * superficies casi coplanares dan el MISMO Z y gana la dibujada despues (ZTST=GEQUAL). Con la profundidad de 24 bits de GL
      * se peleaban (z-fighting); se reproduce la cuantizacion de la GS. */
     "  gl_FragDepth=1.0-floor((1.0-gl_FragCoord.z)*65535.0+0.01)/65535.0; }\n";
+
+/* INI model_precise=1 (opt-in): modelos 3D (modos 3 y 4) con XY y Z de vertice SIN redondeo de la GS (12.4 / entero). Causa raiz medida del
+ * z-fighting de piezas coplanares (lampara sala 3130): el Z se calcula en la posicion exacta pero el vertice se coloca en la posicion
+ * redondeada a 1/16 px, y con ~6 Z16 de pendiente por pixel el plano de cada triangulo se inclina +-0.1-0.2 Z16 distinto => capas
+ * coplanares se cruzan. Ver coord/PLAN_ZFIGHT.md. */
+static int model_precise;
 
 static GLuint compile_shader(GLenum type, const char* source)
 {
@@ -365,7 +371,10 @@ int pcRendererInit(int width, int height)
     offset_x = (float)width * 0.5f;
     offset_y = (float)height * 0.5f;
 
+    model_precise = pcIniGetInt("model_precise", 0) != 0;
+    pcLog("native renderer: model_precise=%d", model_precise);
     program = create_program();
+    if (program) { glUseProgram(program); glUniform1i(glGetUniformLocation(program, "uModelPrecise"), model_precise); }
     if (!program) return 0;
 
     u_target = glGetUniformLocation(program, "uTarget");

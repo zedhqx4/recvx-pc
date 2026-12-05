@@ -1,0 +1,43 @@
+# Z-fighting en objetos (sala 3130, lampara) - estado y hallazgos
+
+Rama `optimizacion-zfight` (creada desde `optimizacion`). Las 0.9.237-0.9.247 (experimentos con parametros INI) se REVIRTIERON a peticion del
+usuario: "no dejaria NADA por defecto ... parece empeorar mas cosas de las que corrige". El codigo de los experimentos queda archivado,
+sin tocar, en la rama `zfight-experimentos` (commit a1743100) por si hace falta consultarlo. Esta rama vuelve al estado de `optimizacion`.
+
+## Hechos medidos
+- El defecto tambien aparece, sutil, en emulador PS2 (usuario) => es del original en PS2; NO aparece en Dreamcast.
+- Constantes: near=2, far=20000 (log `zbuf:`); sz = 6.554 + 131085*q; a w~60 hay ~36 unidades Z16 por unidad de distancia.
+- Volcado de draws (fotograma estatico de 1179 draws, camara cerca, sz 2000-7000): grupos de quads superpuestos casi coplanares, p. ej.
+  4 quads (tex 328, caja 521-557 x 138-148, probable lampara) con diferencia de Z de la GS entre -0.17 y +0.14 Z16 y CAMBIO DE SIGNO en el
+  solape (los planos se cruzan). Otros pares 0.02-0.2 Z16 (tex 31, 307, 333, 334). Pares con diferencia 0.000 = geometria duplicada con el mismo Z.
+- Ese ruido (~0.003 unidades de mundo a w=60, ~5e-5 relativo) es ~500 veces el error de coma flotante de la cadena: NO es aritmetica, o son los
+  datos del modelo (posiciones comprimidas/redondeadas) o un error de transformacion nuestro. SIN RESOLVER.
+- Con `z_float` + sin cuantizar (24 bit -> float32 invertido) se corrige un artefacto de puntitos blancos en bordes (usuario), pero el z-fighting se
+  nota mas (sale el cruce real de los planos). La rejilla Z16 de la GS lo esconde con empates (gana el ultimo dibujado).
+- Aplicar un desempate global por orden de dibujo exige afinar parametros a ciegas y puede romper otras escenas: DESCARTADO.
+
+## Pendiente (decision del usuario: camino 2, y el 1 para entender la raiz)
+1. Raiz: con el OBJ de la lampara (posiciones tal cual exporta Noesis, sin escalar) ajustar la proyeccion (DLT 3D->pantalla con x,y,q del volcado) y ver si el
+   ruido de q esta en los datos o lo anade nuestra cadena.
+2. Arreglo explicito por objeto: tabla en el perfil del juego (`pcGameProfile*`) que fije el orden/offset de capas de un modelo/textura concretos
+   (p. ej. lampara sala 3130, tex 328). Determinista; cada entrada verificable con captura; no afecta al resto.
+3. Revisar TODAS las salas buscando mas casos (no se ha hecho).
+
+## Raiz (OBJ de la sala 3130 + volcado, 2026-12-04)
+- La lampara es `rdmobj07` del OBJ (tex njtex057): una cara grande y piezas pequenas (rejilla) TODAS en el plano x=80.0011, pegadas a la pared en x=80.0
+  (separacion 0.0011; ademas hay una cara inclinada de 80.001 a 80.3). Los datos son coplanares exactos.
+- En el volcado (log 50076481, f=6900, draws #508-#513, tex 328): los 4 vertices de la cara grande (deberia ser plana) tienen residuos de +-0.018 Z16 contra su
+  propio plano, y las piezas pequenas +-0.1-0.2 Z16 contra el plano de la grande. Pendiente de sz ~5.8 Z16 por pixel de pantalla en esa zona.
+- Explicacion: la GS redondea XY del vertice a 1/16 de pixel (12.4) pero el Z se calculo en la posicion EXACTA. Error de posicion hasta 0.06 px x 5.8 Z16/px = hasta
+  ~0.36 Z16 (medio ~0.1): cada triangulo recibe un plano inclinado distinto y capas coplanares se cruzan. El mismo mecanismo existe en la PS2 real y en el emulador
+  (por eso se ve sutil alli) y no en Dreamcast (vertices float). Sigue siendo una explicacion respaldada por los numeros, NO demostrada: la prueba es la opcion de abajo.
+- Opcion opt-in `model_precise=1` (0.9.237, defecto 0): en los modos 3 y 4 no se redondea XY (1/16) ni se trunca el Z de vertice. Sin ruido de plano, la pieza mas cercana (+0.04 Z16
+  a w=60) gana siempre con la cuantizacion normal del fragmento (monotona). Efecto secundario esperado: posicion sub-pixel mas suave que la PS2 (como DC). No toca el resto.
+
+## 0.9.237 con model_precise=1: texturas perdidas en algunos angulos de la sala 3130 (usuario, logs 610bddc9 y 6758bf5e)
+- Superficies planas grises (sin textura) desde ciertos angulos de camara; el log no muestra errores de shader y los draws llevan textured=1 con texturas cargadas.
+- En un contexto GL por software (Mesa llvmpipe, `moderngl` + EGL) los shaders reales, con y sin MODEL_PRECISE, texturizan bien un quad en modos 3 y 4: el fallo NO se reproduce
+  aqui. Sospecha sin confirmar: una variante de shader con `#define` inyectado se compila mal en el driver NVIDIA del usuario (algo parecido ocurrio con el varying `vQn` en la
+  rama de experimentos).
+- 0.9.238: `model_precise` pasa a UNIFORM (`uModelPrecise`, fijado una vez tras crear el programa); el texto del shader es identico con 0 y con 1 y se elimina la inyeccion de #define.
+  Si con esto siguen faltando texturas, la causa esta en el comportamiento (no en la variante del shader) y hay que separar XY y Z para aislarla.
