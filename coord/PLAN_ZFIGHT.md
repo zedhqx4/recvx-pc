@@ -47,11 +47,12 @@ sin tocar, en la rama `zfight-experimentos` (commit a1743100) por si hace falta 
 - Mergeada en `optimizacion` (cc5792df); `milestone/0.9.238` en el mismo commit. `model_precise` sigue en defecto 0 (opt-in); el usuario revisa mas cuartos antes de decidir el defecto.
 - Si aparece otra pieza con z-fight y `model_precise=1` no basta: camino 2 (tabla explicita por objeto via `pcGameProfile*`).
 - Log ae56aad2 (version anterior, `model_precise=1`): sin errores de shader ni de GL.
-- `z_float`/`z_quant` NO existen en esta rama (viven solo en `zfight-experimentos`), asi que los puntos blancos en bordes (visibles de nuevo) son el comportamiento base con Z16.
+- (Al escribir esto) `z_float`/`z_quant` no existian en esta rama; desde 0.9.244 existen como opt-in. Entonces, los puntos blancos en bordes (visibles de nuevo) son el comportamiento base con Z16.
 
 ## Combinacion elegida por el usuario (2026-12-05)
 - `model_precise=1` + `z_float=1` + `z_quant=0` (probada con 0.9.244): la combinacion "ganadora" segun el usuario (z-fight de la lampara resuelto por model_precise; z_float sin cuantizar quita ademas los puntos blancos de los bordes sin devolver el z-fight, que antes salia por el ruido de vertices).
 - Los tres siguen en 0 / 0 / 1 (z_quant) por defecto = comportamiento 0.9.243. Decision de ponerlos por defecto: del usuario.
+
 ## 0.9.244 (rama optimizacion-zfloat): z_float de nuevo, sobre model_precise (2026-12-05)
 - Motivo: `z_float` (con `z_quant=0`) quitaba los puntos blancos de los bordes pero exponia el ruido de vertices (z-fight peor). Con `model_precise=1` ese ruido ya no existe en los modelos 3D, asi que se reintenta SIN el resto de experimentos (z_exact, z_frac_bits, bias, orden).
 - Implementacion minima por uniformes (`uZFloat`, `uZQuant`), sin #define: buffer GL_DEPTH_COMPONENT32F, GL_GEQUAL, borrado a 0, `gl_FragDepth = zs` (cercano mayor). Con z_float=0 z_quant=1 la salida es identica a la 0.9.243.
