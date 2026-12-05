@@ -188,7 +188,7 @@ static const char* fragment_shader =
     "noperspective in vec4 vColor; in vec2 vTexCoord; noperspective in float vFog; in float vQ;\n"
     "uniform sampler2D uTexture; uniform int uTextured; uniform int uFogEnabled;\n"
     "uniform vec4 uUvClamp; uniform int uUvClampOn, uUiPremul;\n"
-    "uniform vec3 uFogColor; uniform int uAlphaTest; uniform float uAlphaRef; uniform vec2 uTextureSize; uniform int uTextureFunction, uTextureAlpha, uTexturePerspective, uScreenSpace, uAlphaPass;\n"
+    "uniform vec3 uFogColor; uniform int uAlphaTest; uniform float uAlphaRef; uniform vec2 uTextureSize; uniform int uTextureFunction, uTextureAlpha, uTexturePerspective, uScreenSpace, uAlphaPass, uGsIntMod, uGsIntFog;\n"
     "out vec4 oColor;\n"
     "void main(){ vec4 c=vColor; if(uTextured!=0){ vec2 uv=vTexCoord; if(uScreenSpace!=0 && uTexturePerspective!=0)uv/=max(vQ,0.000001); if(uUvClampOn!=0)uv=clamp(uv,uUvClamp.xy,uUvClamp.zw); vec4 t;\n"
     /* Filtro bilineal premultiplicado (piezas 2D con ui_premul): GL mezcla RGB y alfa por separado, asi que junto a un texel alfa 0 con RGB negro
@@ -204,7 +204,7 @@ static const char* fragment_shader =
     "      if(uUiPremul==2) t.a=texelFetch(uTexture,clamp(ivec2(floor(uv)),ivec2(0),ts),0).a; }\n"
     "    else t=texture(uTexture,uv/uTextureSize);\n"
     /* MODULATE de la GS en enteros: Cs = min((Ct*Cv) >> 7, 255), con Ct y Cv de 8 bits */
-    "    if(uTextureFunction==0){ c.rgb=min(floor(floor(t.rgb*255.0+0.001)*floor(c.rgb*255.0+0.001)/128.0),vec3(255.0))/255.0; if(uTextureAlpha!=0)c.a=t.a*c.a; }\n"
+    "    if(uTextureFunction==0){ c.rgb=(uGsIntMod!=0)?min(floor(floor(t.rgb*255.0+0.001)*floor(c.rgb*255.0+0.001)/128.0),vec3(255.0))/255.0:t.rgb*c.rgb*1.9921875; if(uTextureAlpha!=0)c.a=t.a*c.a; }\n"
     "    else if(uTextureFunction==1){ c.rgb=t.rgb; if(uTextureAlpha!=0)c.a=t.a; }\n"
     "    else if(uTextureFunction==2){ c.rgb=clamp(t.rgb*c.rgb*1.9921875+vec3(c.a*0.5019608),0.0,1.0); if(uTextureAlpha!=0)c.a=clamp(t.a+c.a,0.0,1.0); }\n"
     "    else if(uTextureFunction==3){ c.rgb=clamp(t.rgb*c.rgb*1.9921875+vec3(c.a*0.5019608),0.0,1.0); if(uTextureAlpha!=0)c.a=t.a; }\n"
@@ -215,8 +215,9 @@ static const char* fragment_shader =
     /* Niebla de la GS en enteros: C = (F*Cs + (255-F)*FOGCOL) >> 8 con Cs, F y FOGCOL de 8 bits (Cs ya saturado). Es 255/256 de la
      * mezcla "real" con truncado: F=0 da floor(255*FOGCOL/256) = FOGCOL-1 (la GS pinta (17,17,27) con FOGCOL (18,18,28)) y hasta con
      * F=255 resta 1. En escenas oscuras ese escalon se ve como brillo/negros distintos y como siluetas de lo totalmente nublado. */
-    "  if(uFogEnabled!=0){ vec3 cs=clamp(floor(c.rgb*255.0+0.001),0.0,255.0); float F=floor(clamp(vFog,0.0,1.0)*255.0+0.001); vec3 fc=floor(uFogColor*255.0+0.001);\n"
-    "    c.rgb=floor((F*cs+(255.0-F)*fc)/256.0)/255.0; }\n"
+    "  if(uFogEnabled!=0){ if(uGsIntFog!=0){ vec3 cs=clamp(floor(c.rgb*255.0+0.001),0.0,255.0); float F=floor(clamp(vFog,0.0,1.0)*255.0+0.001); vec3 fc=floor(uFogColor*255.0+0.001);\n"
+    "      c.rgb=floor((F*cs+(255.0-F)*fc)/256.0)/255.0; }\n"
+    "    else c.rgb=mix(uFogColor,clamp(c.rgb,0.0,1.0),clamp(vFog,0.0,1.0)); }\n"
     "  oColor=c;\n"
     /* El Z-buffer de la GS es PSMZ16 (ZBUF_1 = PSMCT16S/Z16): el Z interpolado se guarda entero de 16 bits (sz = 0..65535). Dos
      * superficies casi coplanares dan el MISMO Z y gana la dibujada despues (ZTST=GEQUAL). Con la profundidad de 24 bits de GL
@@ -234,6 +235,9 @@ static int model_precise;
  * escala con la resolucion; el rectangulo reproduce eso y es identico en cualquier GPU/API (el ancho de linea >1 no esta
  * garantizado en OpenGL core, no existe en D3D/Metal y en Vulkan es opcional). */
 static int line_quads;
+/* INI gs_int_mod / gs_int_fog (defecto 1 = aritmetica entera de la GS, como hasta ahora; 0 = coma flotante, como antes de la 0.9.131):
+ * MODULATE (Ct*Cv >> 7) y niebla ((F*Cs + (255-F)*FOGCOL) >> 8). Uniformes de ejecucion, no #define (ver model_precise). */
+static int gs_int_mod = 1, gs_int_fog = 1;
 
 static GLuint compile_shader(GLenum type, const char* source)
 {
@@ -382,7 +386,15 @@ int pcRendererInit(int width, int height)
     line_quads = pcIniGetInt("line_quads", 0) != 0;
     pcLog("native renderer: line_quads=%d", line_quads);
     program = create_program();
-    if (program) { glUseProgram(program); glUniform1i(glGetUniformLocation(program, "uModelPrecise"), model_precise); }
+    gs_int_mod = pcIniGetInt("gs_int_mod", 1) != 0;
+    gs_int_fog = pcIniGetInt("gs_int_fog", 1) != 0;
+    pcLog("native renderer: gs_int_mod=%d gs_int_fog=%d", gs_int_mod, gs_int_fog);
+    if (program) {
+        glUseProgram(program);
+        glUniform1i(glGetUniformLocation(program, "uModelPrecise"), model_precise);
+        glUniform1i(glGetUniformLocation(program, "uGsIntMod"), gs_int_mod);
+        glUniform1i(glGetUniformLocation(program, "uGsIntFog"), gs_int_fog);
+    }
     if (!program) return 0;
 
     u_target = glGetUniformLocation(program, "uTarget");
