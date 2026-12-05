@@ -432,7 +432,7 @@ int pcRendererInit(int width, int height)
     z_quant = pcIniGetInt("z_quant", 1) != 0;
     z_order_eps = pcIniGetInt("z_order_eps", 0);
     if (z_order_eps < 0) z_order_eps = 0;
-    pcLog("native renderer: z_fine=%d z_frac_bits=%d z_bias_pct=%d z_exact=%d z_float=%d z_quant=%d z_order_eps=%d", z_fine, z_frac_bits, z_bias_pct, z_exact, z_float, z_quant, z_order_eps);
+    pcLog("native renderer: z_fine=%d z_frac_bits=%d z_bias_pct=%d z_exact=%d z_float=%d z_quant=%d z_order_eps=%d zdump=%d", z_fine, z_frac_bits, z_bias_pct, z_exact, z_float, z_quant, z_order_eps, pcIniGetInt("zdump", 0) != 0);
     if (z_bias_pct < 0) z_bias_pct = 0;
     if (z_bias_pct > 100) z_bias_pct = 100;
     program = create_program();
