@@ -41,3 +41,10 @@ sin tocar, en la rama `zfight-experimentos` (commit a1743100) por si hace falta 
   rama de experimentos).
 - 0.9.238: `model_precise` pasa a UNIFORM (`uModelPrecise`, fijado una vez tras crear el programa); el texto del shader es identico con 0 y con 1 y se elimina la inyeccion de #define.
   Si con esto siguen faltando texturas, la causa esta en el comportamiento (no en la variante del shader) y hay que separar XY y Z para aislarla.
+
+## Resultado (2026-12-05)
+- 0.9.238 con `model_precise=1` validada por el usuario: desaparece el z-fight de la lampara (room 3130), que era la unica pieza conocida con el problema; texturas correctas.
+- Mergeada en `optimizacion` (cc5792df); `milestone/0.9.238` en el mismo commit. `model_precise` sigue en defecto 0 (opt-in); el usuario revisa mas cuartos antes de decidir el defecto.
+- Si aparece otra pieza con z-fight y `model_precise=1` no basta: camino 2 (tabla explicita por objeto via `pcGameProfile*`).
+- Log ae56aad2 (version anterior, `model_precise=1`): sin errores de shader ni de GL.
+- `z_float`/`z_quant` NO existen en esta rama (viven solo en `zfight-experimentos`), asi que los puntos blancos en bordes (visibles de nuevo) son el comportamiento base con Z16.

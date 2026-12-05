@@ -48,3 +48,5 @@ Cada paso: commit propio, version sube 1, notas en claude_notes.md, push, milest
 - 0.9.220: ui_uv_gs_sample (causa raiz: GS evalua UV en el pixel entero; UV del juego = texel+0.5). Probar ui_uv_gs_sample=1 (+ ui_uv_clamp=1 opcional) a 1x y escala alta, INI sin crop.
 - 0.9.221: log de los ajustes UI UV. Prueba 5x con gs_sample=1: 1x bien sin crop; quedan costuras finas en bordes de teselas (cada 24px): probar ui_uv_clamp=1 a la vez.
 - 0.9.222: fix C2371 de 0.9.221 (extern pcLog). Usar 0.9.222.
+- 0.9.238 (2026-12-05): `model_precise` (opt-in) corrige el z-fight de objetos; validada en la lampara de 3130. Merge a `optimizacion` (cc5792df) y `milestone/0.9.238`. Ramas: `optimizacion-fps` (pausada, 0.9.243), `zfight-experimentos` (archivo).
+- Pendientes tras el milestone (en este orden, sin tocar codigo aun): (1) niebla con monitor en rango limitado (PC vs DC/PS2: algo visible en PC que DC no muestra; PS2 con operaciones saturadas se parece a PC), (2) lineas del grid del mapa menos brillantes en PC que en DC/PS2, (3) puntos blancos en bordes (menor, no urgente; z_float los quita pero empeora el z-fight).

@@ -880,3 +880,8 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 ## 2026-12-02 - Datos de monitor para el plan FPS
 - Usuario: monitor 60 Hz sin VRR. Objetivo practico 60 fps (1 intermedio). Latencia extra a 60 fps ~16.7 ms (no 33). Registrado en `coord/PLAN_FPS.md` s.5.
 - Usuario: ninguna escena lenta, solo la cadencia de 30 fps. F0 reducido a confirmar margen y medir coste de captura/replay (`coord/PLAN_FPS.md` s.5). Plan FPS listo; no se ha tocado codigo.
+
+## 2026-12-05 - Merge zfight y milestone 0.9.238
+- Usuario valido 0.9.238 (`model_precise=1`). `optimizacion-zfight` incluia un commit del usuario (e2311388, offsets de texel de glifos a 0; tambien toco la rama `#else` no-PC de ps2_NaDraw2D.c). Merge --no-ff a `optimizacion` = cc5792df; `milestone/0.9.238` en cc5792df. Diff neto del merge: 4 archivos (PLAN_ZFIGHT, version.h, pc_renderer.c, ps2_NaDraw2D.c); los experimentos de la rama quedan solo en el historial.
+- Pendientes nuevos del usuario (capturas PC/DC/PS2): niebla en rango limitado, brillo del grid del mapa PRISON 1F, puntos blancos en bordes. Ver coord/PROGRESS.md. Sin cambios de codigo todavia.
+
