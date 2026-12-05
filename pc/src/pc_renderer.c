@@ -1113,6 +1113,32 @@ static void batch_add(const NativeGpuVertex* v, int count, const PcNativeDrawSta
     batch_count += count;
 }
 
+/* INI zdump=1: cada 600 fotogramas (en 300 mod 600) vuelca los draws 3D de modos 3/4 con su caja en pantalla y el Z de la GS (sz = -a - b*Q)
+ * de sus vertices; los draws pequenos (caja < 8000 px2, <= 12 vertices) con cada vertice. Sirve para medir la separacion real de piezas
+ * casi coplanares (p. ej. la lampara de la sala 3130) y su orden de dibujo. */
+static int zdump_enabled = -1;
+static void zdump_draw(const PcNativeVertex* v, int count, const PcNativeDrawState* st, GLenum topology, unsigned seq)
+{
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f, smin = 1e30f, smax = -1e30f;
+    float sz[16];
+    int k;
+    if (st->screen_space != 3 && st->screen_space != 4) return;
+    for (k = 0; k < count; k++) {
+        float q = v[k].q, px = truncf(v[k].x * 16.0f) / 16.0f - 1728.0f, py = truncf(v[k].y * 16.0f) / 16.0f - 1808.0f, z;
+        if (q > -1e-9f && q < 1e-9f) q = 1e-9f;
+        z = -st->zbuff_a + q * -st->zbuff_b;
+        z = z < 0.0f ? 0.0f : z > 65534.0f ? 65534.0f : z;
+        x0 = fminf(x0, px); x1 = fmaxf(x1, px); y0 = fminf(y0, py); y1 = fmaxf(y1, py);
+        smin = fminf(smin, z); smax = fmaxf(smax, z);
+        if (k < 16) sz[k] = z;
+    }
+    pcLog("ZDUMP f=%llu #%u ss=%d topo=0x%x n=%d tex=%u blend=%d dw=%d bbox=(%.1f,%.1f)-(%.1f,%.1f) sz=[%.4f..%.4f]", (unsigned long long)frame_number, seq,
+          st->screen_space, (unsigned)topology, count, st->texture, st->blend, st->depth_write, (double)x0, (double)y0, (double)x1, (double)y1, (double)smin, (double)smax);
+    if (count <= 12 && (x1 - x0) * (y1 - y0) < 8000.0f)
+        for (k = 0; k < count && k < 16; k++)
+            pcLog("   ZV%d x=%.3f y=%.3f q=%.9g sz=%.5f", k, (double)(truncf(v[k].x * 16.0f) / 16.0f - 1728.0f), (double)(truncf(v[k].y * 16.0f) / 16.0f - 1808.0f), (double)v[k].q, (double)sz[k]);
+}
+
 static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNativeDrawState* state, GLenum topology)
 {
     NativeGpuVertex* upload;
@@ -1122,6 +1148,8 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
     typedef char pc_vertex_layout_check[(sizeof(PcNativeVertex) == sizeof(NativeGpuVertex)) ? 1 : -1];
     upload = (NativeGpuVertex*)vertices;
     stat_immediate++; stat_vertices += (unsigned)count; if (state && state->screen_space) stat_screen_space++;
+    if (zdump_enabled < 0) zdump_enabled = pcIniGetInt("zdump", 0) != 0;
+    if (zdump_enabled && state && frame_number % 600 == 300 && stat_immediate <= 6000) zdump_draw(vertices, count, state, topology, stat_immediate);
     if (((frame_number % 120 == 119 && stat_immediate <= 150) || (burst_remaining > 0 && burst_index < 2 && stat_immediate <= 2500)) && state) {
         const PcNativeVertex* last = &vertices[count - 1];
         pcLog("native draw #%u: topo=0x%x n=%d tex=%u(%gx%g) fn=%d ta=%d textured=%d blend=%d screen=%d depth=%d/%d scissor=%d v0=(%.1f,%.1f,%.3f) vN=(%.1f,%.1f) uv0=(%.1f,%.1f) uvN=(%.1f,%.1f) rgba=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f",
