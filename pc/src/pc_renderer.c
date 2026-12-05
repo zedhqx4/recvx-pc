@@ -235,9 +235,9 @@ static int model_precise;
  * escala con la resolucion; el rectangulo reproduce eso y es identico en cualquier GPU/API (el ancho de linea >1 no esta
  * garantizado en OpenGL core, no existe en D3D/Metal y en Vulkan es opcional). */
 static int line_quads;
-/* INI gs_int_mod / gs_int_fog (defecto 1 = aritmetica entera de la GS, como hasta ahora; 0 = coma flotante, como antes de la 0.9.131):
+/* INI gs_int_mod / gs_int_fog (defecto 0 desde la 0.9.243 = coma flotante, como antes de la 0.9.131; 1 = aritmetica entera de la GS):
  * MODULATE (Ct*Cv >> 7) y niebla ((F*Cs + (255-F)*FOGCOL) >> 8). Uniformes de ejecucion, no #define (ver model_precise). */
-static int gs_int_mod = 1, gs_int_fog = 1;
+static int gs_int_mod = 0, gs_int_fog = 0;
 
 static GLuint compile_shader(GLenum type, const char* source)
 {
@@ -386,8 +386,8 @@ int pcRendererInit(int width, int height)
     line_quads = pcIniGetInt("line_quads", 0) != 0;
     pcLog("native renderer: line_quads=%d", line_quads);
     program = create_program();
-    gs_int_mod = pcIniGetInt("gs_int_mod", 1) != 0;
-    gs_int_fog = pcIniGetInt("gs_int_fog", 1) != 0;
+    gs_int_mod = pcIniGetInt("gs_int_mod", 0) != 0;
+    gs_int_fog = pcIniGetInt("gs_int_fog", 0) != 0;
     pcLog("native renderer: gs_int_mod=%d gs_int_fog=%d", gs_int_mod, gs_int_fog);
     if (program) {
         glUseProgram(program);
