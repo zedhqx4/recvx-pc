@@ -2940,6 +2940,18 @@ int DisplayOptionPlateLevel0(int PortId, int Flag)
     }
     
     
+    /* PC: show the selected key configuration preset on the main options menu. */
+    if (ap->OptIndex == 1)
+    {
+        AdvEasyDrawTexture(0, 0xDFFFFFFF, &Qtex[10], 0.05f, 1);
+        AdvEasyDrawTexture(0, 0xDFFFFFFF, &Qtex[11], 0.05f, 1);
+    }
+    else
+    {
+        AdvEasyDrawTexture(0, 0xDFCFCFCF, &Qtex[10], 0.05f, 1);
+        AdvEasyDrawTexture(0, 0xDFCFCFCF, &Qtex[11], 0.05f, 1);
+    }
+    
     if (OptionDef[4].Item == 0) 
     {
         if (ap->OptIndex == 4) 
