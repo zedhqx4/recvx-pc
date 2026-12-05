@@ -188,7 +188,7 @@ static const char* fragment_shader =
     "noperspective in vec4 vColor; in vec2 vTexCoord; noperspective in float vFog; in float vQ;\n"
     "uniform sampler2D uTexture; uniform int uTextured; uniform int uFogEnabled;\n"
     "uniform vec4 uUvClamp; uniform int uUvClampOn, uUiPremul;\n"
-    "uniform vec3 uFogColor; uniform int uAlphaTest; uniform float uAlphaRef; uniform vec2 uTextureSize; uniform int uTextureFunction, uTextureAlpha, uTexturePerspective, uScreenSpace, uAlphaPass, uGsIntMod, uGsIntFog;\n"
+    "uniform vec3 uFogColor; uniform int uAlphaTest; uniform float uAlphaRef; uniform vec2 uTextureSize; uniform int uTextureFunction, uTextureAlpha, uTexturePerspective, uScreenSpace, uAlphaPass, uGsIntMod, uGsIntFog, uZFloat, uZQuant;\n"
     "out vec4 oColor;\n"
     "void main(){ vec4 c=vColor; if(uTextured!=0){ vec2 uv=vTexCoord; if(uScreenSpace!=0 && uTexturePerspective!=0)uv/=max(vQ,0.000001); if(uUvClampOn!=0)uv=clamp(uv,uUvClamp.xy,uUvClamp.zw); vec4 t;\n"
     /* Filtro bilineal premultiplicado (piezas 2D con ui_premul): GL mezcla RGB y alfa por separado, asi que junto a un texel alfa 0 con RGB negro
@@ -222,7 +222,7 @@ static const char* fragment_shader =
     /* El Z-buffer de la GS es PSMZ16 (ZBUF_1 = PSMCT16S/Z16): el Z interpolado se guarda entero de 16 bits (sz = 0..65535). Dos
      * superficies casi coplanares dan el MISMO Z y gana la dibujada despues (ZTST=GEQUAL). Con la profundidad de 24 bits de GL
      * se peleaban (z-fighting); se reproduce la cuantizacion de la GS. */
-    "  gl_FragDepth=1.0-floor((1.0-gl_FragCoord.z)*65535.0+0.01)/65535.0; }\n";
+    "  float zs=1.0-gl_FragCoord.z; if(uZQuant!=0)zs=floor(zs*65535.0+0.01)/65535.0; gl_FragDepth=(uZFloat!=0)?zs:1.0-zs; }\n";
 
 /* INI model_precise=1 (opt-in): modelos 3D (modos 3 y 4) con XY y Z de vertice SIN redondeo de la GS (12.4 / entero). Causa raiz medida del
  * z-fighting de piezas coplanares (lampara sala 3130): el Z se calcula en la posicion exacta pero el vertice se coloca en la posicion
@@ -238,6 +238,12 @@ static int line_quads;
 /* INI gs_int_mod / gs_int_fog (defecto 0 desde la 0.9.243 = coma flotante, como antes de la 0.9.131; 1 = aritmetica entera de la GS):
  * MODULATE (Ct*Cv >> 7) y niebla ((F*Cs + (255-F)*FOGCOL) >> 8). Uniformes de ejecucion, no #define (ver model_precise). */
 static int gs_int_mod = 0, gs_int_fog = 0;
+/* INI z_float=1 (opt-in): buffer de profundidad float32 INVERTIDO (cercano = mayor, GL_GEQUAL, borrado a 0). Los lejanos quedan cerca de 0, donde
+ * el float tiene mas precision. INI z_quant (defecto 1): 1 = se mantiene la cuantizacion Z16 de la GS (empates -> gana el dibujado despues);
+ * 0 = Z sin cuantizar (como la PVR de Dreamcast). Todo por uniformes de ejecucion (los #define de shader hicieron desaparecer las texturas).
+ * Historial: probado antes de model_precise: z_quant=0 quitaba los puntos blancos de los bordes pero exponia el ruido de vertices (z-fight);
+ * ver rama zfight-experimentos y coord/PLAN_ZFIGHT.md. */
+static int z_float = 0, z_quant = 1;
 
 static GLuint compile_shader(GLenum type, const char* source)
 {
@@ -329,7 +335,8 @@ static int create_targets(int width, int height)
 
     glGenTextures(1, &depth_target);
     glBindTexture(GL_TEXTURE_2D, depth_target);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
+    if (z_float) glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, width, height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+    else glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 
@@ -386,6 +393,9 @@ int pcRendererInit(int width, int height)
     line_quads = pcIniGetInt("line_quads", 0) != 0;
     pcLog("native renderer: line_quads=%d", line_quads);
     program = create_program();
+    z_float = pcIniGetInt("z_float", 0) != 0;
+    z_quant = pcIniGetInt("z_quant", 1) != 0;
+    pcLog("native renderer: z_float=%d z_quant=%d", z_float, z_quant);
     gs_int_mod = pcIniGetInt("gs_int_mod", 0) != 0;
     gs_int_fog = pcIniGetInt("gs_int_fog", 0) != 0;
     pcLog("native renderer: gs_int_mod=%d gs_int_fog=%d", gs_int_mod, gs_int_fog);
@@ -394,6 +404,8 @@ int pcRendererInit(int width, int height)
         glUniform1i(glGetUniformLocation(program, "uModelPrecise"), model_precise);
         glUniform1i(glGetUniformLocation(program, "uGsIntMod"), gs_int_mod);
         glUniform1i(glGetUniformLocation(program, "uGsIntFog"), gs_int_fog);
+        glUniform1i(glGetUniformLocation(program, "uZFloat"), z_float);
+        glUniform1i(glGetUniformLocation(program, "uZQuant"), z_quant);
     }
     if (!program) return 0;
 
@@ -616,14 +628,14 @@ void pcRendererBeginFrame(void)
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
     glViewport(0, 0, render_width, render_height);
     glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
+    glDepthFunc(z_float ? GL_GEQUAL : GL_LEQUAL);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glDisable(GL_SCISSOR_TEST);   /* glClear respeta el scissor: un recorte de un draw anterior dejaria restos del frame previo */
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     if (debug_magenta) glClearColor(1.0f, 0.0f, 1.0f, 1.0f); /* RECVX_CLEAR_DEBUG=1: magenta = blit works, nothing drawn */
     else glClearColor(clear_color[0], clear_color[1], clear_color[2], clear_color[3]);
-    glClearDepth(1.0);
+    glClearDepth(z_float ? 0.0 : 1.0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     gl_shadow_invalidate();
     gpu_timer_begin();
@@ -732,7 +744,7 @@ void pcRendererClear(float r, float g, float b, float a, int clear_depth)
     glClearColor(r, g, b, a);
     if (clear_depth) {
         glDepthMask(GL_TRUE);   /* glClear respeta la mascara de escritura de profundidad */
-        glClearDepth(1.0);
+        glClearDepth(z_float ? 0.0 : 1.0);
         mask |= GL_DEPTH_BUFFER_BIT;
     }
     glClear(mask);
