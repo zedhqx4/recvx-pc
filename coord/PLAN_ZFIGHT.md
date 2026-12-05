@@ -22,3 +22,14 @@ sin tocar, en la rama `zfight-experimentos` (commit a1743100) por si hace falta 
 2. Arreglo explicito por objeto: tabla en el perfil del juego (`pcGameProfile*`) que fije el orden/offset de capas de un modelo/textura concretos
    (p. ej. lampara sala 3130, tex 328). Determinista; cada entrada verificable con captura; no afecta al resto.
 3. Revisar TODAS las salas buscando mas casos (no se ha hecho).
+
+## Raiz (OBJ de la sala 3130 + volcado, 2026-12-04)
+- La lampara es `rdmobj07` del OBJ (tex njtex057): una cara grande y piezas pequenas (rejilla) TODAS en el plano x=80.0011, pegadas a la pared en x=80.0
+  (separacion 0.0011; ademas hay una cara inclinada de 80.001 a 80.3). Los datos son coplanares exactos.
+- En el volcado (log 50076481, f=6900, draws #508-#513, tex 328): los 4 vertices de la cara grande (deberia ser plana) tienen residuos de +-0.018 Z16 contra su
+  propio plano, y las piezas pequenas +-0.1-0.2 Z16 contra el plano de la grande. Pendiente de sz ~5.8 Z16 por pixel de pantalla en esa zona.
+- Explicacion: la GS redondea XY del vertice a 1/16 de pixel (12.4) pero el Z se calculo en la posicion EXACTA. Error de posicion hasta 0.06 px x 5.8 Z16/px = hasta
+  ~0.36 Z16 (medio ~0.1): cada triangulo recibe un plano inclinado distinto y capas coplanares se cruzan. El mismo mecanismo existe en la PS2 real y en el emulador
+  (por eso se ve sutil alli) y no en Dreamcast (vertices float). Sigue siendo una explicacion respaldada por los numeros, NO demostrada: la prueba es la opcion de abajo.
+- Opcion opt-in `model_precise=1` (0.9.237, defecto 0): en los modos 3 y 4 no se redondea XY (1/16) ni se trunca el Z de vertice. Sin ruido de plano, la pieza mas cercana (+0.04 Z16
+  a w=60) gana siempre con la cuantizacion normal del fragmento (monotona). Efecto secundario esperado: posicion sub-pixel mas suave que la PS2 (como DC). No toca el resto.

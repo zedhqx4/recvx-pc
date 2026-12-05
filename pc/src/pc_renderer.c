@@ -146,9 +146,9 @@ static const char* vertex_shader =
     "  if(uScreenSpace==3){\n"
     "    float q=aQ; if(q>-1e-9&&q<1e-9)q=1e-9;\n"
     "    float sz=-uZbuf.x+q*-uZbuf.y;\n"
-    "    float zc=floor(clamp(sz,0.0,65534.0));\n"
+    "#ifdef MODEL_PRECISE\n    float zc=clamp(sz,0.0,65534.0);\n#else\n    float zc=floor(clamp(sz,0.0,65534.0));\n#endif\n"
     "    float depth=clamp(1.0-zc/65535.0,0.0,1.0);\n"
-    "    vec2 p=floor(aViewPosition.xy*16.0)/16.0-vec2(1728.0,1808.0);\n"
+    "#ifdef MODEL_PRECISE\n    vec2 p=aViewPosition.xy-vec2(1728.0,1808.0);\n#else\n    vec2 p=floor(aViewPosition.xy*16.0)/16.0-vec2(1728.0,1808.0);\n#endif\n"
     "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
     "    vColor=vec4(c.rgb/255.0,min(c.a/128.0,1.0));\n"
     "    vTexCoord=aTexCoord/q*uTextureSize; vFog=floor(clamp(aFog,0.0,255.0))/255.0; vQ=q;\n"
@@ -159,9 +159,9 @@ static const char* vertex_shader =
      * texels. A diferencia del 3, la posicion NO es homogenea (w=1): la GS interpola Z en pantalla y la division S/Q va en el fragmento. */
     "  if(uScreenSpace==4){\n"
     "    float sz=clamp(-uZbuf.x+aQ*-uZbuf.y,0.0,65534.0);\n"
-    "    float gz=trunc(sz*16.0)/16.0;\n"
+    "#ifdef MODEL_PRECISE\n    float gz=sz;\n#else\n    float gz=trunc(sz*16.0)/16.0;\n#endif\n"
     "    float depth=clamp(1.0-gz/65535.0,0.0,1.0);\n"
-    "    vec2 p=trunc(aViewPosition.xy*16.0)/16.0-vec2(1728.0,1808.0);\n"
+    "#ifdef MODEL_PRECISE\n    vec2 p=aViewPosition.xy-vec2(1728.0,1808.0);\n#else\n    vec2 p=trunc(aViewPosition.xy*16.0)/16.0-vec2(1728.0,1808.0);\n#endif\n"
     "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
     "    vColor=vec4(clamp(c.rgb/255.0,0.0,1.0),clamp(c.a/128.0,0.0,1.0));\n"
     "    vTexCoord=aTexCoord*uTextureSize; vFog=floor(clamp(aFog,0.0,255.0))/255.0; vQ=aQ;\n"
@@ -223,14 +223,29 @@ static const char* fragment_shader =
      * se peleaban (z-fighting); se reproduce la cuantizacion de la GS. */
     "  gl_FragDepth=1.0-floor((1.0-gl_FragCoord.z)*65535.0+0.01)/65535.0; }\n";
 
+/* INI model_precise=1 (opt-in): modelos 3D (modos 3 y 4) con XY y Z de vertice SIN redondeo de la GS (12.4 / entero). Causa raiz medida del
+ * z-fighting de piezas coplanares (lampara sala 3130): el Z se calcula en la posicion exacta pero el vertice se coloca en la posicion
+ * redondeada a 1/16 px, y con ~6 Z16 de pendiente por pixel el plano de cada triangulo se inclina +-0.1-0.2 Z16 distinto => capas
+ * coplanares se cruzan. Ver coord/PLAN_ZFIGHT.md. */
+static int model_precise;
+
 static GLuint compile_shader(GLenum type, const char* source)
 {
     GLuint shader = glCreateShader(type);
     GLint ok = 0;
     GLchar log[2048];
     GLsizei length = 0;
+    const char* parts[3];
+    static const char* version_line = "#version 330 core\n";
+    size_t vl = strlen(version_line);
 
     if (!shader) return 0;
+    if (strncmp(source, version_line, vl) == 0) {
+        parts[0] = version_line;
+        parts[1] = model_precise ? "#define MODEL_PRECISE 1\n" : "";
+        parts[2] = source + vl;
+        glShaderSource(shader, 3, parts, NULL);
+    } else
     glShaderSource(shader, 1, &source, NULL);
     glCompileShader(shader);
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
@@ -365,6 +380,8 @@ int pcRendererInit(int width, int height)
     offset_x = (float)width * 0.5f;
     offset_y = (float)height * 0.5f;
 
+    model_precise = pcIniGetInt("model_precise", 0) != 0;
+    pcLog("native renderer: model_precise=%d", model_precise);
     program = create_program();
     if (!program) return 0;
 
