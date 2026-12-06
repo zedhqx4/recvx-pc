@@ -928,8 +928,8 @@ int pcVideoPumpEvents(void)
         }
 
         /* F8: save the next 8 rendered frames as recvx_burst_K.bmp (half size) to catch one-frame artifacts */
-        /* F9 (solo con perf_log=1): marca el frame actual en perf_frames.csv (columna mark) cuando notes un tiron */
-        if (perf.on && (ev.type == SDL_EVENT_KEY_DOWN) && !ev.key.repeat && (ev.key.scancode == SDL_SCANCODE_F9))
+        /* F7 (solo con perf_log=1; F9 es "volver al titulo"): marca el frame actual en perf_frames.csv (columna mark) cuando notes un tiron */
+        if (perf.on && (ev.type == SDL_EVENT_KEY_DOWN) && !ev.key.repeat && (ev.key.scancode == SDL_SCANCODE_F7))
         {
             perf.mark = 1;
         }

@@ -17,7 +17,7 @@ vb = collections.Counter(int(r["vblanks"]) for r in rows if "vblanks" in r)
 if vb: print("vblanks de juego por frame presentado:", dict(sorted(vb.items())))
 marks=[(i,r) for i,r in enumerate(rows) if r.get("mark")=="1"]
 for i,r in marks:
-    print(f"\nMARCA F9 en frame {r['frame']}: intervalos alrededor:", [rows[j]["interval_ms"] for j in range(max(0,i-6),min(len(rows),i+3))], " vblanks:", [rows[j]["vblanks"] for j in range(max(0,i-6),min(len(rows),i+3))])
+    print(f"\nMARCA F7 en frame {r['frame']}: intervalos alrededor:", [rows[j]["interval_ms"] for j in range(max(0,i-6),min(len(rows),i+3))], " vblanks:", [rows[j]["vblanks"] for j in range(max(0,i-6),min(len(rows),i+3))])
 print("\npeores 15 frames:")
 print("frame  interval  fuera_present  present  swap  tex_up  tex_kb  render")
 for r in sorted(rows, key=lambda r: -float(r["interval_ms"]))[:15]:
