@@ -68,3 +68,6 @@ Usuario: la niebla en DC/GC es aditiva; se resta la interseccion con el mundo y 
 
 ## 0.9.249 - shadow_mode 1/2: cobertura binaria de la mascara
 Captura del usuario con shadow_mode=2: forma rara (no era interseccion). Causa probable: usaba alfa y RGB acumulados de la mascara (Cs+Cd / Cd-Cs) como peso/color. Ahora funcion de textura 5 (la 4 ya la usa otro codigo): ignora RGB de la mascara y usa su alfa solo como cobertura binaria (>0.004).
+
+## 0.9.251 - shadow_mode=2: d = strength/100 (antes 0.35*)
+Usuario: la interseccion llega a 0 (negro) y a eso se le suma la niebla; (albedo+niebla)-sombra tambien le quita a la niebla. Con d=1: Cd*(1-d)+d*(1-F)*FOGCOL = (1-F)*FOGCOL, o sea solo queda la niebla. Aproximacion: F de un vertice, no por pixel.

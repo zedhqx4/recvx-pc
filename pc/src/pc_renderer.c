@@ -1472,7 +1472,7 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
     if (!ready || !(x1 > x0) || !(y1 > y0)) return;
     if (shade > 255) shade = 255;
     {
-        /* modo 2 (niebla aditiva): oscurece el color SIN niebla y deja la niebla encima: Cd*(1-d) + d*(1-F)*FOGCOL, d = 0.35*strength/100 */
+        /* modo 2 (niebla aditiva): oscurece el color SIN niebla y deja la niebla encima: Cd*(1-d) + d*(1-F)*FOGCOL, d = strength/100 */
         const float fn = (float)shade * 16.0f / 3.0f / 255.0f;
         shadow_fog_n = fn > 1.0f ? 1.0f : fn;
         if (shadow_mode != 2) shade = (shade * shadow_strength + 50) / 100;
@@ -1488,7 +1488,7 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
             if (shadow_mode == 2) {
                 const float k = global_fog_enabled ? (1.0f - shadow_fog_n) : 0.0f;
                 v[i].r = global_fog_color[0] * k; v[i].g = global_fog_color[1] * k; v[i].b = global_fog_color[2] * k;
-                v[i].a = 0.35f * (float)shadow_strength / 100.0f;
+                v[i].a = (float)shadow_strength / 100.0f;   /* 100 = interseccion negra: el albedo llega a 0 y solo queda la niebla */
             } else {
                 v[i].r = v[i].g = v[i].b = shadow_mode ? 1.0f : (float)shade / 255.0f;
                 v[i].a = shadow_mode ? (float)shade / 255.0f : 1.0f;
