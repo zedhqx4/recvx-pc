@@ -208,6 +208,8 @@ static const char* fragment_shader =
     "    else if(uTextureFunction==1){ c.rgb=t.rgb; if(uTextureAlpha!=0)c.a=t.a; }\n"
     "    else if(uTextureFunction==2){ c.rgb=clamp(t.rgb*c.rgb*1.9921875+vec3(c.a*0.5019608),0.0,1.0); if(uTextureAlpha!=0)c.a=clamp(t.a+c.a,0.0,1.0); }\n"
     "    else if(uTextureFunction==3){ c.rgb=clamp(t.rgb*c.rgb*1.9921875+vec3(c.a*0.5019608),0.0,1.0); if(uTextureAlpha!=0)c.a=t.a; }\n"
+    /* funcion 4 (sombras proporcional/niebla): ignora el color de la mascara y usa su alfa solo como cobertura binaria */
+    "    else if(uTextureFunction==4){ c.a=(t.a>0.004)?c.a:0.0; }\n"
     "    else { c=t; } }\n"
     "  if(uAlphaTest!=0 && c.a<uAlphaRef)discard;\n"
     "  if(uAlphaPass==1 && c.a<0.99609375)discard;\n"   /* alfa entero >= 128 (con medio escalon de margen) */
@@ -1499,7 +1501,7 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
         st.texture = mask_target;
         st.texture_width = (float)output_width;
         st.texture_height = (float)output_height;
-        st.texture_function = 0;
+        st.texture_function = shadow_mode ? 4 : 0;
         st.texture_alpha = 1;
         st.textured = 1;
         st.blend = 1;

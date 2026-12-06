@@ -65,3 +65,6 @@ Cada paso: commit propio, version sube 1, notas en claude_notes.md, push, milest
 
 ## 0.9.248 - shadow_mode=2 (niebla aditiva)
 Usuario: la niebla en DC/GC es aditiva; se resta la interseccion con el mundo y despues se suma la niebla. shadow_mode=2 lo emula: Cd*(1-d) + d*(1-F)*FOGCOL (d=0.35*shadow_strength/100; F del ultimo vertice del volumen). Supone que la mascara tiene RGB~0.5 (Cs=rgb del vertice). Pendiente de prueba del usuario.
+
+## 0.9.249 - shadow_mode 1/2: cobertura binaria de la mascara
+Captura del usuario con shadow_mode=2: forma rara (no era interseccion). Causa probable: usaba alfa y RGB acumulados de la mascara (Cs+Cd / Cd-Cs) como peso/color. Ahora funcion de textura 4: ignora RGB de la mascara y usa su alfa solo como cobertura binaria (>0.004).
