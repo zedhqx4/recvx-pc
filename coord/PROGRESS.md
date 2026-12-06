@@ -80,3 +80,6 @@ Usuario: mejoro bastante, pero con shadow_mode=2 la sombra es menos oscura que e
 
 ## 0.9.255 (rama log-limpieza, desde optimizacion 0.9.253) - log_debug
 El usuario pidio apagar/mandar a debug los logs periodicos. INI log_debug=0 (defecto) silencia: "native draw #"/fog (cada 120 frames), "last frame draws", "ALPHA registers", "texture alpha (load/update)" (y se evita recorrer los pixeles de cada textura), "OT: mitad translucida OMITIDA", "tiras 3D nativas", "Ps2AddPrim", "state tk/adv". Se mantienen: linea de frame cada 5 s, discos/salas/audio, F8 en rafaga y perf_log. Comprobado con perf_frames.csv que estos logs NO causaban picos (frames %120 no son mas lentos). Pendiente de compilar en CI.
+
+## 0.9.256 (rama log-limpieza) - log=0 por defecto
+El usuario no quiere escribir NINGUN log (ni cada 5 s) si el INI no lo activa. Nueva clave log=0|1 (defecto 0): pcLog no hace nada (ni abre recvx.log, ni formatea) salvo lineas FATAL; pcOsStartupLog (recvx-startup.log, con FlushFileBuffers en cada linea) tambien se omite. log_debug solo cuenta si log=1. perf_log sigue siendo independiente (escribe su CSV). Aviso: para diagnosticar un problema hay que poner log=1.
