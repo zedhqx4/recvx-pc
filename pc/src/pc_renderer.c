@@ -1488,7 +1488,7 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
             if (shadow_mode == 2) {
                 const float k = global_fog_enabled ? (1.0f - shadow_fog_n) : 0.0f;
                 v[i].r = global_fog_color[0] * k; v[i].g = global_fog_color[1] * k; v[i].b = global_fog_color[2] * k;
-                v[i].a = (float)shadow_strength / 100.0f;   /* 100 = interseccion negra: el albedo llega a 0 y solo queda la niebla */
+                v[i].a = (shadow_strength > 100 ? 100 : (float)shadow_strength) / 100.0f;   /* 100 = interseccion negra: el albedo llega a 0 y solo queda la niebla */
             } else {
                 v[i].r = v[i].g = v[i].b = shadow_mode ? 1.0f : (float)shade / 255.0f;
                 v[i].a = shadow_mode ? (float)shade / 255.0f : 1.0f;
@@ -1518,6 +1518,14 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
         active_target = TARGET_SCREEN;
         draw_immediate(v, 6, &st, GL_TRIANGLES);
         batch_flush();
+        if (shadow_mode == 2 && shadow_strength > 100) {
+            /* strength 101..200: segunda pasada, oscurece lo que quedo (albedo 0 + niebla) hacia negro: Cd*(1-e), e = (strength-100)/100 */
+            static const PcBlendEquation shadow_mul2 = { PC_BLEND_ZERO, PC_BLEND_CD, PC_BLEND_AS, PC_BLEND_CD, 0 };
+            for (i = 0; i < 6; i++) v[i].a = (float)(shadow_strength - 100) / 100.0f;
+            blend_decode(&shadow_mul2, &gs_blend);
+            draw_immediate(v, 6, &st, GL_TRIANGLES);
+            batch_flush();
+        }
         gs_blend = saved_blend;
         active_target = saved_target;
     }

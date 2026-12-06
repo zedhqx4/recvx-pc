@@ -74,3 +74,6 @@ Usuario: la interseccion llega a 0 (negro) y a eso se le suma la niebla; (albedo
 
 ## 0.9.252 - sombra modos 1/2: la cobertura esta en el RGB de la mascara, no en el alfa
 Captura del usuario (modo 2): troncocono negro sobre la alfombra, no la interseccion. El alfa de la mascara cubre toda la silueta del volumen; lo que distingue la interseccion (frente-menos-atras tras prueba de Z) es el RGB. El modo 0 ya lo respetaba (Cd - Cs con Cs ~ mascara.rgb*shade). Funcion de textura 5 ahora: cobertura = max(rgb)*1.992 clamp 0..1.
+
+## 0.9.253 - shadow_strength hasta 200 en modo 2
+Usuario: mejoro bastante, pero con shadow_mode=2 la sombra es menos oscura que en DC; pide strength hasta 200. El alfa del vertice se satura en 1, asi que 0..100 = d de la mezcla con niebla; 101..200 = segunda pasada Cd*(1-e), e=(strength-100)/100 (a 200: negro).
