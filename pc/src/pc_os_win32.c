@@ -115,9 +115,19 @@ double pcOsTime(void)
     return (double)now.QuadPart / (double)freq.QuadPart;
 }
 
+static double perf_slept_ms, perf_worst_over_ms;
+
+void pcOsPerfSleepTake(double* slept_ms, double* worst_overshoot_ms)
+{
+    *slept_ms = perf_slept_ms;
+    *worst_overshoot_ms = perf_worst_over_ms;
+    perf_slept_ms = perf_worst_over_ms = 0.0;
+}
+
 void pcOsSleep(double seconds)
 {
-    double end = pcOsTime() + seconds;
+    double t_begin = pcOsTime();
+    double end = t_begin + seconds;
 
     /* coarse sleep, then spin for the last millisecond for accurate frame pacing */
     if (seconds > 0.002)
@@ -128,6 +138,14 @@ void pcOsSleep(double seconds)
     while (pcOsTime() < end)
     {
         YieldProcessor();
+    }
+
+    if (seconds > 0.0)
+    {
+        double over = (pcOsTime() - end) * 1000.0;
+
+        perf_slept_ms += (pcOsTime() - t_begin) * 1000.0;
+        if (over > perf_worst_over_ms) perf_worst_over_ms = over;
     }
 }
 
@@ -222,7 +240,26 @@ static void print_stack(HANDLE thread, CONTEXT* ctx, const char* why)
         }
         else
         {
-            stack_line("  0x%08llx", frame.AddrPC.Offset);
+            HMODULE hm = NULL;
+            char mod[260] = "?";
+
+            if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   (LPCSTR)(uintptr_t)frame.AddrPC.Offset, &hm) && hm != NULL)
+            {
+                char full[260];
+                const char* base;
+
+                if (GetModuleFileNameA(hm, full, (DWORD)sizeof(full)) > 0)
+                {
+                    base = strrchr(full, '\\');
+                    snprintf(mod, sizeof(mod), "%s", base ? base + 1 : full);
+                }
+                stack_line("  0x%08llx  %s+0x%llx", frame.AddrPC.Offset, mod, frame.AddrPC.Offset - (DWORD64)(uintptr_t)hm);
+            }
+            else
+            {
+                stack_line("  0x%08llx", frame.AddrPC.Offset);
+            }
         }
     }
 
@@ -442,10 +479,119 @@ void pcOsInstallDiagnostics(void)
     CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
 }
 
+/* ------------------------------------------------------------------------------------------- */
+/* perf_log: stall sampler, thread cycles, memory */
+
+#include <psapi.h>
+#pragma comment(lib, "psapi.lib")
+
+void pcPlatformExeDir(char* out, int size);
+static volatile LONG perf_watch_started;
+
+/* While the main thread has not presented for 90 ms (a frame is 33 ms), samples its stack every ~40 ms into
+ * perf_events.txt: names the function where a hitch or freeze is stuck, in the same run. */
+static DWORD WINAPI perf_watchdog(LPVOID param)
+{
+    LONG last = -1;
+    double t_change = pcOsTime();
+    int samples = 0;
+
+    (void)param;
+
+    for (;;)
+    {
+        double stalled_ms;
+
+        Sleep(10);
+
+        if (heartbeat != last)
+        {
+            last = heartbeat;
+            t_change = pcOsTime();
+            samples = 0;
+            continue;
+        }
+
+        stalled_ms = (pcOsTime() - t_change) * 1000.0;
+
+        if ((stalled_ms >= 90.0 + (double)samples * 40.0) && (samples < 120))
+        {
+            CONTEXT ctx;
+            char path[1100];
+            FILE* f;
+            char why[96];
+
+            samples++;
+            stack_len = 0;
+            stack_text[0] = 0;
+            stack_collect = 1;
+            SuspendThread(main_thread);
+            memset(&ctx, 0, sizeof(ctx));
+            ctx.ContextFlags = CONTEXT_FULL;
+
+            snprintf(why, sizeof(why), "STALL sample %d: main thread has not presented for %.0f ms", samples, stalled_ms);
+
+            if (GetThreadContext(main_thread, &ctx))
+            {
+                print_stack(main_thread, &ctx, why);
+            }
+
+            ResumeThread(main_thread);
+            stack_collect = 0;
+
+            pcPlatformExeDir(path, (int)sizeof(path) - 32);
+            strcat(path, "/perf_events.txt");
+
+            if ((f = fopen(path, "a")) != NULL)
+            {
+                fprintf(f, "%s\n", stack_text);
+                fclose(f);
+            }
+        }
+    }
+}
+
+void pcOsPerfWatch(void)
+{
+    if (InterlockedExchange(&perf_watch_started, 1) == 0)
+    {
+        watchdog_reported = 1;   /* the 2 s watchdog would collide with this one on the shared stack buffer */
+        CloseHandle(CreateThread(NULL, 0, perf_watchdog, NULL, 0, NULL));
+    }
+}
+
+unsigned long long pcOsThreadCycles(void)
+{
+    ULONG64 cycles = 0;
+
+    if (!QueryThreadCycleTime(GetCurrentThread(), &cycles))
+    {
+        return 0;
+    }
+
+    return (unsigned long long)cycles;
+}
+
+void pcOsProcMem(unsigned* page_faults, unsigned* working_set_kb)
+{
+    PROCESS_MEMORY_COUNTERS pmc;
+
+    *page_faults = 0;
+    *working_set_kb = 0;
+    memset(&pmc, 0, sizeof(pmc));
+    pmc.cb = sizeof(pmc);
+
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)))
+    {
+        *page_faults = (unsigned)pmc.PageFaultCount;
+        *working_set_kb = (unsigned)(pmc.WorkingSetSize / 1024);
+    }
+}
+
 void pcOsHeartbeat(void)
 {
     InterlockedIncrement(&heartbeat);
-    watchdog_reported = 0;
+    if (!perf_watch_started) watchdog_reported = 0;
 }
 
 /* debug: log the current call stack */

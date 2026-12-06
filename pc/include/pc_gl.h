@@ -31,6 +31,11 @@
 #define GL_QUERY_RESULT 0x8866
 #define GL_QUERY_RESULT_AVAILABLE 0x8867
 #endif
+#ifndef GL_VENDOR
+#define GL_VENDOR 0x1F00
+#define GL_RENDERER 0x1F01
+#define GL_VERSION 0x1F02
+#endif
 #ifndef GL_DEPTH_COMPONENT32F
 #define GL_DEPTH_COMPONENT32F 0x8CAC
 #endif
@@ -130,6 +135,7 @@ typedef ptrdiff_t GLintptr;
     X(void, glPixelStorei, (GLenum p, GLint v)) \
     X(GLenum, glGetError, (void)) \
     X(void, glGetIntegerv, (GLenum pname, GLint* data)) \
+    X(const GLubyte*, glGetString, (GLenum name)) \
     X(void, glGenQueries, (GLsizei n, GLuint* ids)) \
     X(void, glDeleteQueries, (GLsizei n, const GLuint* ids)) \
     X(void, glBeginQuery, (GLenum target, GLuint id)) \
@@ -204,6 +210,7 @@ PC_GL_FUNCS(PC_GL_DECLARE)
 #define glPixelStorei pc_glPixelStorei
 #define glGetError pc_glGetError
 #define glGetIntegerv pc_glGetIntegerv
+#define glGetString pc_glGetString
 #define glGenQueries pc_glGenQueries
 #define glDeleteQueries pc_glDeleteQueries
 #define glBeginQuery pc_glBeginQuery

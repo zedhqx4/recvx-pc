@@ -19,6 +19,12 @@ marks=[(i,r) for i,r in enumerate(rows) if r.get("mark")=="1"]
 for i,r in marks:
     print(f"\nMARCA F7 en frame {r['frame']}: intervalos alrededor:", [rows[j]["interval_ms"] for j in range(max(0,i-6),min(len(rows),i+3))], " vblanks:", [rows[j]["vblanks"] for j in range(max(0,i-6),min(len(rows),i+3))])
 print("\npeores 15 frames:")
-print("frame  interval  fuera_present  present  swap  tex_up  tex_kb  render   [pump misc flush rpresent]")
+print("frame  interval  fuera_present  present  swap  tex_up  tex_kb  render   [pump misc flush rpresent]  [cpu_mcyc sleep over work faults ws_mb dry]")
 for r in sorted(rows, key=lambda r: -float(r["interval_ms"]))[:15]:
-    print(f'{r["frame"]:>6} {float(r["interval_ms"]):8.1f} {float(r["outside_present_ms"]):13.1f} {float(r["present_ms"]):8.1f} {float(r["swap_ms"]):5.1f} {r["tex_uploads"]:>7} {r["tex_kb"]:>7}  {r["render_w"]}x{r["render_h"]}   [{r.get("pump_ms","-")} {r.get("misc_ms","-")} {r.get("flush_ms","-")} {r.get("rpresent_ms","-")}]')
+    print(f'{r["frame"]:>6} {float(r["interval_ms"]):8.1f} {float(r["outside_present_ms"]):13.1f} {float(r["present_ms"]):8.1f} {float(r["swap_ms"]):5.1f} {r["tex_uploads"]:>7} {r["tex_kb"]:>7}  {r["render_w"]}x{r["render_h"]}   [{r.get("pump_ms","-")} {r.get("misc_ms","-")} {r.get("flush_ms","-")} {r.get("rpresent_ms","-")}]  [{r.get("cpu_mcyc","-")} {r.get("sleep_ms","-")} {r.get("sleep_over_ms","-")} {r.get("work_ms","-")} {r.get("faults","-")} {r.get("ws_mb","-")} {r.get("audio_dry","-")}]')
+
+print("""
+Como leerlo: en un frame lento, cpu_mcyc ~ 0 = el hilo principal estaba BLOQUEADO (espera de driver/disco/lock); cpu_mcyc alto
+(1 ms = unos 3500-4000 Mcyc en un FX-8350) = estaba TRABAJANDO. sleep_over = cuanto se paso el temporizador de pcOsSleep.
+work_ms = tiempo de juego sin la espera de ritmo. Pilas de los congelamientos, lecturas de disco, texturas, eventos de ventana,
+audio y marcas F7: perf_events.txt. GPU/driver/INI: perf_env.txt.""")

@@ -15,12 +15,14 @@
 #include "pc_renderer.h"
 #include "pc_bindings.h"
 #include "pc_audio.h"
+#include "../res/version.h"
 #include "pc_kernel.h"
 
 static unsigned int frames;   /* frames presented */
 static struct { double last, sum, worst, swap, present; int n; } frame_time;
 /* perf_log=1: un CSV con una fila por frame (perf_frames.csv junto al exe). Sin cambios de comportamiento. */
-static struct { int on; FILE* f; double t0, present_ms, swap_ms; int mark; unsigned last_vblank; double pump_ms, misc_ms, flush_ms, rpresent_ms; } perf;
+static struct { int on; FILE* f; double t0, present_ms, swap_ms; int mark; unsigned last_vblank; double pump_ms, misc_ms, flush_ms, rpresent_ms;
+              unsigned long long cyc_last; double init_t; FILE* ev; SDL_Mutex* ev_lock; int env_done; long dry_last; } perf;
 static int pcRenderScale = 3;
 static float pcRenderScaleX = 3.0f;
 static float pcRenderScaleY = 3.0f;
@@ -566,7 +568,18 @@ static void video_settings(void)
     video_cfg.maximized = pcIniGetInt("window_max", 0) != 0;
     video_cfg.vsync = pcIniGetInt("vsync", 1) != 0;
     perf.on = pcIniGetInt("perf_log", 0) != 0;
-    if (perf.on) pcLog("perf_log=1: perf_frames.csv (una fila por frame)");
+    if (perf.on)
+    {
+        char path[1100];
+
+        pcLog("perf_log=1: perf_frames.csv (una fila por frame), perf_events.txt (eventos y pilas de congelamientos), perf_env.txt");
+        perf.init_t = pcOsTime();
+        perf.ev_lock = SDL_CreateMutex();
+        pcPlatformExeDir(path, (int)sizeof(path) - 32);
+        strcat(path, "/perf_events.txt");
+        perf.ev = fopen(path, "w");
+        pcOsPerfWatch();
+    }
     video_cfg.pause_unfocused = pcIniGetInt("pause_unfocused", 1) != 0;
     pcOsStartupLog("video_settings: after integer settings");
 
@@ -905,6 +918,18 @@ int pcVideoPumpEvents(void)
             return 0;
         }
 
+        if (perf.on && (pc_window_event(ev.type) != PC_WINDOW_EVENT_NONE))
+        {
+            static const char* names[] = { "none", "moved", "size_changed", "maximized", "restored", "focus_gained", "focus_lost", "exposed" };
+
+            pcPerfEvent("window", -1.0, names[pc_window_event(ev.type)]);
+        }
+
+        if (perf.on && ((ev.type == SDL_EVENT_GAMEPAD_ADDED) || (ev.type == SDL_EVENT_GAMEPAD_REMOVED)))
+        {
+            pcPerfEvent("gamepad", -1.0, ev.type == SDL_EVENT_GAMEPAD_ADDED ? "added" : "removed");
+        }
+
         if (pc_window_event(ev.type) != PC_WINDOW_EVENT_NONE)
         {
             if ((pc_window_event(ev.type) == PC_WINDOW_EVENT_MOVED) || (pc_window_event(ev.type) == PC_WINDOW_EVENT_SIZE_CHANGED) ||
@@ -932,6 +957,7 @@ int pcVideoPumpEvents(void)
         if (perf.on && (ev.type == SDL_EVENT_KEY_DOWN) && !ev.key.repeat && (ev.key.scancode == SDL_SCANCODE_F7))
         {
             perf.mark = 1;
+            pcPerfEvent("MARK_F7", -1.0, "el usuario noto un tiron");
         }
 
         if ((ev.type == SDL_EVENT_KEY_DOWN) && !ev.key.repeat && (ev.key.scancode == SDL_SCANCODE_F8))
@@ -983,6 +1009,64 @@ int pcVideoPumpEvents(void)
 /* CLAUDE-NOTE[N1]: este es el origen de los "60 fps": el bucle presenta y hace BeginFrame (clear) cada frame aunque no se
  * haya dibujado nada. Un frame vacio es indistinguible de un frame con contenido; falta un contador de draws por frame y
  * un glReadPixels de comprobacion antes de pcRendererPresent(). */
+int pcPerfOn(void)
+{
+    return perf.on;
+}
+
+/* perf_log: una linea de evento (hilo seguro). ms < 0 = evento instantaneo. */
+void pcPerfEvent(const char* what, double ms, const char* detail)
+{
+    if (!perf.on || perf.ev == NULL)
+    {
+        return;
+    }
+
+    if (perf.ev_lock) SDL_LockMutex(perf.ev_lock);
+    fprintf(perf.ev, "[%9.1f ms] frame %u  %-14s %8.2f ms  %s\n", (pcOsTime() - perf.init_t) * 1000.0, frames, what, ms < 0.0 ? 0.0 : ms,
+            detail ? detail : "");
+    if (perf.ev_lock) SDL_UnlockMutex(perf.ev_lock);
+}
+
+/* perf_env.txt: una vez, en el primer frame (ya hay contexto GL) */
+static void perf_write_env(void)
+{
+    char path[1100];
+    char info[1024];
+    FILE* f;
+    FILE* ini;
+
+    perf.env_done = 1;
+    pcPlatformExeDir(path, (int)sizeof(path) - 32);
+    strcat(path, "/perf_env.txt");
+
+    if ((f = fopen(path, "w")) == NULL)
+    {
+        return;
+    }
+
+    pcRendererPerfInfo(info, (int)sizeof(info));
+    fprintf(f, "version %s\nplatform %s  cpus %d  ram %d MB\n%s\n", RECVX_VERSION_STR, SDL_GetPlatform(), SDL_GetNumLogicalCPUs(),
+            SDL_GetSystemRAM(), info);
+
+    pcPlatformExeDir(path, (int)sizeof(path) - 32);
+    strcat(path, "/recvx.ini");
+
+    if ((ini = fopen(path, "r")) != NULL)
+    {
+        char line[512];
+
+        fprintf(f, "\n--- recvx.ini ---\n");
+        while (fgets(line, sizeof(line), ini) != NULL)
+        {
+            fputs(line, f);
+        }
+        fclose(ini);
+    }
+
+    fclose(f);
+}
+
 void pcVideoPresent(void)
 {
     static double last_report;
@@ -1047,14 +1131,30 @@ void pcVideoPresent(void)
                     pcPlatformExeDir(path, sizeof(path) - 32);
                     strcat(path, "/perf_frames.csv");
                     perf.f = fopen(path, "w");
-                    if (perf.f) fprintf(perf.f, "frame,t_ms,interval_ms,outside_present_ms,present_ms,swap_ms,tex_uploads,tex_kb,render_w,render_h,vblanks,mark,pump_ms,misc_ms,flush_ms,rpresent_ms\n");
-                    perf.t0 = now;
+                    if (perf.f) fprintf(perf.f, "frame,t_ms,interval_ms,outside_present_ms,present_ms,swap_ms,tex_uploads,tex_kb,render_w,render_h,vblanks,mark,pump_ms,misc_ms,flush_ms,rpresent_ms,cpu_mcyc,sleep_ms,sleep_over_ms,work_ms,faults,ws_mb,audio_dry,slow\n");
+                    perf.t0 = perf.init_t;
                 }
                 unsigned vb = pcKernelVblankCount();
+                unsigned long long cyc_now = pcOsThreadCycles(), cyc_delta;
+                double slept, over;
+                unsigned faults, ws_kb;
+                long dry_now = 0;
+                int vv;
+                extern long pcAudioStarved(int v);
+
+                for (vv = 0; vv < 16; vv++) dry_now += pcAudioStarved(vv);
+                cyc_delta = cyc_now - perf.cyc_last;
+                perf.cyc_last = cyc_now;
+                pcOsPerfSleepTake(&slept, &over);
+                pcOsProcMem(&faults, &ws_kb);
+                if (!perf.env_done) perf_write_env();
                 pcRendererPerfTake(&up, &kb, &rw, &rh);
                 if (perf.f)
-                    fprintf(perf.f, "%u,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%u,%d,%d,%u,%d,%.2f,%.2f,%.2f,%.2f\n", frames, (now - perf.t0) * 1000.0, d * 1000.0,
-                            outside < 0.0 ? 0.0 : outside, perf.present_ms, perf.swap_ms, up, kb, rw, rh, vb - perf.last_vblank, perf.mark, perf.pump_ms, perf.misc_ms, perf.flush_ms, perf.rpresent_ms);
+                    fprintf(perf.f, "%u,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%u,%d,%d,%u,%d,%.2f,%.2f,%.2f,%.2f,%llu,%.2f,%.2f,%.2f,%u,%u,%ld,%d\n", frames, (now - perf.t0) * 1000.0, d * 1000.0,
+                            outside < 0.0 ? 0.0 : outside, perf.present_ms, perf.swap_ms, up, kb, rw, rh, vb - perf.last_vblank, perf.mark, perf.pump_ms, perf.misc_ms, perf.flush_ms, perf.rpresent_ms,
+                            cyc_delta / 1000000ull, slept, over, (outside < 0.0 ? 0.0 : outside) - slept, faults, ws_kb / 1024u, dry_now - perf.dry_last,
+                            d * 1000.0 > 45.0);
+                perf.dry_last = dry_now;
                 perf.last_vblank = vb;
                 perf.mark = 0;
             }

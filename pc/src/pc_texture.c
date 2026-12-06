@@ -577,6 +577,14 @@ int pcNativeTextureLoad(NJS_TEXMEMLIST* addr)
 {
     int result;
     double t0;
+    if (pcPerfOn() && !pcGameProfileEnabled()) {
+        extern double pcOsTime(void);
+        t0 = pcOsTime();
+        result = native_texture_load_impl(addr);
+        t0 = (pcOsTime() - t0) * 1000.0;
+        if (t0 > 2.0) pcPerfEvent("texture_load", t0, "");
+        return result;
+    }
     if (!pcGameProfileEnabled()) return native_texture_load_impl(addr);
     t0 = pcGameProfileNowMs();
     result = native_texture_load_impl(addr);

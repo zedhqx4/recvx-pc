@@ -348,7 +348,29 @@ static DataFile* data_find(const char* path)
 
 /* ---- ISO image ---- */
 
+static int read_sectors_raw(u_int lsn, u_int count, void* buf);
+
+/* perf_log: lecturas de disco lentas (> 2 ms) a perf_events.txt */
 static int read_sectors(u_int lsn, u_int count, void* buf)
+{
+    int ok;
+    double t0;
+    extern double pcOsTime(void);
+
+    if (!pcPerfOn()) return read_sectors_raw(lsn, count, buf);
+    t0 = pcOsTime();
+    ok = read_sectors_raw(lsn, count, buf);
+    t0 = (pcOsTime() - t0) * 1000.0;
+    if (t0 > 2.0)
+    {
+        char d[64];
+        snprintf(d, sizeof(d), "lsn %u count %u ok %d", lsn, count, ok);
+        pcPerfEvent("cd_read", t0, d);
+    }
+    return ok;
+}
+
+static int read_sectors_raw(u_int lsn, u_int count, void* buf)
 {
     if (data_count > 0)
     {

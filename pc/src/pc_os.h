@@ -15,5 +15,10 @@ void pcOsSetWindowIcon(void* hwnd);
 int  pcOsLaunch(const char* exe_path);    /* start another program (no waiting); 0 on failure */  /* the exe's icon (pc/res/recvx.ico) on a window */          /* a console window for stdout (RECVX_CONSOLE=1) */
 void pcOsInstallDiagnostics(void);   /* crash handler + hang watchdog (stack traces to the log) */
 void pcOsHeartbeat(void);            /* call once per presented frame */
+/* perf_log: instrumentation (see pc_platform.c) */
+void pcOsPerfWatch(void);                                   /* starts the fast stall sampler: stack of the main thread while a frame takes > 90 ms */
+unsigned long long pcOsThreadCycles(void);                  /* CPU cycles used so far by the calling thread (0 if unknown) */
+void pcOsProcMem(unsigned* page_faults, unsigned* working_set_kb);
+void pcOsPerfSleepTake(double* slept_ms, double* worst_overshoot_ms);   /* time in pcOsSleep and worst overshoot since the last call */
 
 void* pcOsAllocScratchpad(void);    /* 16 KB at 0x70000000, or NULL */

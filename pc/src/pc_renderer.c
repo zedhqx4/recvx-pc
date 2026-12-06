@@ -1556,6 +1556,13 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
 }
 
 /* perf_log: texturas subidas (cantidad y KB de RGBA) desde la ultima llamada, y resolucion interna de render actual */
+void pcRendererPerfInfo(char* out, int size)
+{
+    snprintf(out, (size_t)size, "GL vendor: %s\nGL renderer: %s\nGL version: %s\nrender %dx%d  output %dx%d",
+             (const char*)glGetString(GL_VENDOR), (const char*)glGetString(GL_RENDERER), (const char*)glGetString(GL_VERSION),
+             render_width, render_height, output_width, output_height);
+}
+
 void pcRendererPerfTake(unsigned* uploads, unsigned* kb, int* rw, int* rh)
 {
     *uploads = perf_tex_uploads; *kb = perf_tex_kb; *rw = render_width; *rh = render_height;
