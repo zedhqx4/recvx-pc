@@ -63,3 +63,6 @@ sin tocar, en la rama `zfight-experimentos` (commit a1743100) por si hace falta 
 - Opcion mas simple a considerar como defecto: `model_precise=1 z_quant=0` (sin buffer float ni GEQUAL). `z_float` aporta precision extra de lejos (~1e-5 vs ~0.004 unidades Z16 a w=1000); queda opt-in por si aparece z-fight lejano.
 - Nota: el log 3fbbfe5a adjunto corresponde a la corrida con `z_float=1 z_quant=0` (sin errores, 33 ms/frame = 30 fps); la corrida con z_float=0 es observacion del usuario, sin log.
 
+## Decals y cuantizacion (usuario, log 13c1f847, 2026-12-05)
+- Con `z_quant=1` (Z16) un decal mal colocado en el modelo, unos centesimos DETRAS de la pared, se ve (empata en Z16 y gana el dibujado despues: es el "arreglo" de decals). Con `z_quant=0` queda oculto, que es el comportamiento "real" del modelo/juego (en DC tampoco se veria). No se ha visto ningun otro caso; se deja como esta (decision del usuario). Tenerlo presente si se pone `z_quant=0` por defecto: es el unico efecto conocido.
+
