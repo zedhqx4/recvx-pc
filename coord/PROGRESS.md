@@ -77,3 +77,6 @@ Captura del usuario (modo 2): troncocono negro sobre la alfombra, no la intersec
 
 ## 0.9.253 - shadow_strength hasta 200 en modo 2
 Usuario: mejoro bastante, pero con shadow_mode=2 la sombra es menos oscura que en DC; pide strength hasta 200. El alfa del vertice se satura en 1, asi que 0..100 = d de la mezcla con niebla; 101..200 = segunda pasada Cd*(1-e), e=(strength-100)/100 (a 200: negro).
+
+## 0.9.254 (rama shadow-debug) - shadow_debug
+Usuario pidio ver la mascara en una rama aparte. shadow_debug=1 pinta el RGB de la mascara (opaco) en el rectangulo de la sombra, =2 el alfa en gris. No va a optimizacion.

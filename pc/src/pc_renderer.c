@@ -209,7 +209,8 @@ static const char* fragment_shader =
     "    else if(uTextureFunction==2){ c.rgb=clamp(t.rgb*c.rgb*1.9921875+vec3(c.a*0.5019608),0.0,1.0); if(uTextureAlpha!=0)c.a=clamp(t.a+c.a,0.0,1.0); }\n"
     "    else if(uTextureFunction==3){ c.rgb=clamp(t.rgb*c.rgb*1.9921875+vec3(c.a*0.5019608),0.0,1.0); if(uTextureAlpha!=0)c.a=t.a; }\n"
     /* funcion 5 (sombras proporcional/niebla): la cobertura de la sombra esta en el RGB de la mascara (Cs+Cd menos Cd-Cs, igual que el modo 0 donde Cd-Cs*rgb); el alfa solo marca texel escrito */
-    "    else if(uTextureFunction==5){ float cov=clamp(max(t.r,max(t.g,t.b))*1.9921875,0.0,1.0); c.a=(t.a>0.004)?c.a*cov:0.0; }\n"
+    "    else if(uTextureFunction==6){ c=vec4(vec3(t.a),1.0); }\n"
+"    else if(uTextureFunction==5){ float cov=clamp(max(t.r,max(t.g,t.b))*1.9921875,0.0,1.0); c.a=(t.a>0.004)?c.a*cov:0.0; }\n"
     "    else { c=t; } }\n"
     "  if(uAlphaTest!=0 && c.a<uAlphaRef)discard;\n"
     "  if(uAlphaPass==1 && c.a<0.99609375)discard;\n"   /* alfa entero >= 128 (con medio escalon de margen) */
@@ -246,6 +247,7 @@ static int shadow_strength = 100;
 /* INI shadow_mode (defecto 0 = PS2: resta un valor absoluto Cd - shade). 1 = proporcional: Cd * (1 - shade/255), o sea la sombra es un porcentaje del
  * color de la superficie (no un valor fijo, que en superficies oscuras se come todo). Es la forma "ALPHA_2 = (0 - Cd)*As + Cd" con As = shade/255. */
 static int shadow_mode = 0;
+static int shadow_debug = 0;   /* INI shadow_debug: 1 = pinta el RGB de la mascara de sombras en su rectangulo, 2 = pinta su alfa (en vez de aplicar la sombra) */
 /* INI z_float=1 (opt-in): buffer de profundidad float32 INVERTIDO (cercano = mayor, GL_GEQUAL, borrado a 0). Los lejanos quedan cerca de 0, donde
  * el float tiene mas precision. INI z_quant (defecto 1): 1 = se mantiene la cuantizacion Z16 de la GS (empates -> gana el dibujado despues);
  * 0 = Z sin cuantizar (como la PVR de Dreamcast). Todo por uniformes de ejecucion (los #define de shader hicieron desaparecer las texturas).
@@ -408,6 +410,7 @@ int pcRendererInit(int width, int height)
     shadow_strength = pcIniGetInt("shadow_strength", 100);
     if (shadow_strength < 0) shadow_strength = 0;
     if (shadow_strength > 200) shadow_strength = 200;
+    shadow_debug = pcIniGetInt("shadow_debug", 0);
     pcLog("native renderer: shadow_mode=%d shadow_strength=%d", shadow_mode, shadow_strength);
     gs_int_mod = pcIniGetInt("gs_int_mod", 0) != 0;
     gs_int_fog = pcIniGetInt("gs_int_fog", 0) != 0;
@@ -1514,6 +1517,11 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
             static const PcBlendEquation shadow_mul = { PC_BLEND_ZERO, PC_BLEND_CD, PC_BLEND_AS, PC_BLEND_CD, 0 };      /* (0 - Cd) * As + Cd */
             static const PcBlendEquation shadow_fogadd = { PC_BLEND_CS, PC_BLEND_CD, PC_BLEND_AS, PC_BLEND_CD, 0 };    /* (Cs - Cd) * As + Cd */
             blend_decode(shadow_mode == 2 ? &shadow_fogadd : shadow_mode ? &shadow_mul : &shadow_fill, &gs_blend);
+        }
+        if (shadow_debug) {                              /* ver la mascara tal cual, opaca, sin sombra */
+            st.texture_function = shadow_debug == 2 ? 6 : 1;
+            st.texture_alpha = 0; st.blend = 0; st.immediate = 1; st.alpha_test = 0;
+            for (i = 0; i < 6; i++) { v[i].r = v[i].g = v[i].b = 1.0f; v[i].a = 1.0f; }
         }
         active_target = TARGET_SCREEN;
         draw_immediate(v, 6, &st, GL_TRIANGLES);
