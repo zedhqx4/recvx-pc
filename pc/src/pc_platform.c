@@ -18,6 +18,8 @@
 
 static unsigned int frames;   /* frames presented */
 static struct { double last, sum, worst, swap, present; int n; } frame_time;
+/* perf_log=1: un CSV con una fila por frame (perf_frames.csv junto al exe). Sin cambios de comportamiento. */
+static struct { int on; FILE* f; double t0, present_ms, swap_ms; } perf;
 static int pcRenderScale = 3;
 static float pcRenderScaleX = 3.0f;
 static float pcRenderScaleY = 3.0f;
@@ -562,6 +564,8 @@ static void video_settings(void)
     pcOsStartupLog("video_settings: before integer settings");
     video_cfg.maximized = pcIniGetInt("window_max", 0) != 0;
     video_cfg.vsync = pcIniGetInt("vsync", 1) != 0;
+    perf.on = pcIniGetInt("perf_log", 0) != 0;
+    if (perf.on) pcLog("perf_log=1: perf_frames.csv (una fila por frame)");
     video_cfg.pause_unfocused = pcIniGetInt("pause_unfocused", 1) != 0;
     pcOsStartupLog("video_settings: after integer settings");
 
@@ -996,6 +1000,7 @@ void pcVideoPresent(void)
         pcRendererPresent();
 
     frame_time.present += pcOsTime() - present_start;
+    perf.present_ms = (pcOsTime() - present_start) * 1000.0;
 
     {
         double t0 = pcOsTime();
@@ -1003,6 +1008,7 @@ void pcVideoPresent(void)
         SDL_GL_SwapWindow(window);
         pcRendererBeginFrame();
         frame_time.swap += pcOsTime() - t0;
+        perf.swap_ms = (pcOsTime() - t0) * 1000.0;
     }
 
     /* frame times for the periodic log line */
@@ -1012,6 +1018,28 @@ void pcVideoPresent(void)
         if (frame_time.last > 0)
         {
             double d = now - frame_time.last;
+
+            if (perf.on)
+            {
+                static int checked;
+                unsigned up, kb; int rw, rh;
+                double outside = d * 1000.0 - perf.present_ms - perf.swap_ms;
+
+                if (!checked)
+                {
+                    char path[1024];
+                    checked = 1;
+                    pcPlatformExeDir(path, sizeof(path) - 32);
+                    strcat(path, "/perf_frames.csv");
+                    perf.f = fopen(path, "w");
+                    if (perf.f) fprintf(perf.f, "frame,t_ms,interval_ms,outside_present_ms,present_ms,swap_ms,tex_uploads,tex_kb,render_w,render_h\n");
+                    perf.t0 = now;
+                }
+                pcRendererPerfTake(&up, &kb, &rw, &rh);
+                if (perf.f)
+                    fprintf(perf.f, "%u,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%u,%d,%d\n", frames, (now - perf.t0) * 1000.0, d * 1000.0,
+                            outside < 0.0 ? 0.0 : outside, perf.present_ms, perf.swap_ms, up, kb, rw, rh);
+            }
 
             frame_time.sum += d;
             frame_time.n++;
@@ -1041,6 +1069,7 @@ void pcVideoPresent(void)
             pcLog("frame %u: %.1f ms per frame (worst %.1f ms), %.1f ms waiting for the GPU; pcVideoPresent %.1f ms, outside present %.1f ms",
                   frames, avg_frame, frame_time.worst * 1000, avg_swap, avg_present, outside_present);
         }
+        if (perf.f) fflush(perf.f);
         frame_time.sum = frame_time.swap = frame_time.present = frame_time.worst = 0;
         frame_time.n = 0;
         {

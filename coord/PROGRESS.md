@@ -77,3 +77,6 @@ Captura del usuario (modo 2): troncocono negro sobre la alfombra, no la intersec
 
 ## 0.9.253 - shadow_strength hasta 200 en modo 2
 Usuario: mejoro bastante, pero con shadow_mode=2 la sombra es menos oscura que en DC; pide strength hasta 200. El alfa del vertice se satura en 1, asi que 0..100 = d de la mezcla con niebla; 101..200 = segunda pasada Cd*(1-e), e=(strength-100)/100 (a 200: negro).
+
+## 0.9.254 (rama perf-profile, desde optimizacion 0.9.253) - perf_log
+Objetivo del usuario: frames estables de 33.3 ms (30 fps en 60 Hz, vsync=1, scale automatico), sin atragantamientos puntuales. Primera entrega solo MIDE: INI perf_log=1 escribe perf_frames.csv (una fila por frame: intervalo, CPU fuera de present, present, swap, texturas subidas y KB, resolucion de render) y tools/perf_summary.py da % de frames en 33.3+-1 ms, histograma en vsyncs y los 15 peores. Plan de medicion: misma escena con la config actual y con scale=1 fijo para separar GPU de CPU. Sin compilar (Windows CI).

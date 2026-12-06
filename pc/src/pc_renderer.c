@@ -246,6 +246,8 @@ static int shadow_strength = 100;
 /* INI shadow_mode (defecto 0 = PS2: resta un valor absoluto Cd - shade). 1 = proporcional: Cd * (1 - shade/255), o sea la sombra es un porcentaje del
  * color de la superficie (no un valor fijo, que en superficies oscuras se come todo). Es la forma "ALPHA_2 = (0 - Cd)*As + Cd" con As = shade/255. */
 static int shadow_mode = 0;
+/* perf_log: contadores por frame (se leen y ponen a 0 con pcRendererPerfTake) */
+static unsigned perf_tex_uploads, perf_tex_kb, perf_draw_calls;
 /* INI z_float=1 (opt-in): buffer de profundidad float32 INVERTIDO (cercano = mayor, GL_GEQUAL, borrado a 0). Los lejanos quedan cerca de 0, donde
  * el float tiene mas precision. INI z_quant (defecto 1): 1 = se mantiene la cuantizacion Z16 de la GS (empates -> gana el dibujado despues);
  * 0 = Z sin cuantizar (como la PVR de Dreamcast). Todo por uniformes de ejecucion (los #define de shader hicieron desaparecer las texturas).
@@ -1553,6 +1555,13 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
     gl_shadow_invalidate();
 }
 
+/* perf_log: texturas subidas (cantidad y KB de RGBA) desde la ultima llamada, y resolucion interna de render actual */
+void pcRendererPerfTake(unsigned* uploads, unsigned* kb, int* rw, int* rh)
+{
+    *uploads = perf_tex_uploads; *kb = perf_tex_kb; *rw = render_width; *rh = render_height;
+    perf_tex_uploads = perf_tex_kb = 0; (void)perf_draw_calls;
+}
+
 void pcRendererShadowCompose(float x0, float y0, float x1, float y1, int shade)
 {
     batch_flush();
@@ -1627,6 +1636,7 @@ unsigned int pcRendererLoadTextureRGBA(const unsigned char* rgba, int width, int
     glGenTextures(1, &texture);
     glBindTexture(GL_TEXTURE_2D, texture);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    perf_tex_uploads++; perf_tex_kb += (unsigned)(width * height / 256);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear ? GL_LINEAR : GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
@@ -1992,10 +2002,12 @@ int pcRendererUpdateTextureRGBA(unsigned int texture, const unsigned char* rgba,
     for (i = 0; i < native_texture_count; i++) {
         if (native_textures[i].id == (GLuint)texture) {
             if (native_textures[i].width != width || native_textures[i].height != height) {
+                perf_tex_uploads++; perf_tex_kb += (unsigned)(width * height / 256);
                 glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
                 native_textures[i].width = width;
                 native_textures[i].height = height;
             } else {
+                perf_tex_uploads++; perf_tex_kb += (unsigned)(width * height / 256);
                 glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
             }
             native_textures[i].translucent = rgba_has_partial_alpha(rgba, width, height);
