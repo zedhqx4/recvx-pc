@@ -86,3 +86,6 @@ Log con 0.9.254 (modo 0, dos sombras): la mascara vale EXACTAMENTE 32 por pixel 
 
 ## Sombra: medicion DC vs PC (modo 0), 8 escenas (usuario)
 Luminancia dentro/fuera del disco (cajas a mano, solo las 2 escenas de suelo uniforme son fiables): suelo piedra: DC 43.7->29.1 (ratio 0.67, baja 14.6) vs PC 41.1->39.7 (0.96, baja 1.5); suelo claro: DC 62.3->35.9 (0.58, baja 26.3) vs PC 60.5->54.8 (0.91, baja 5.7). La sombra de DC baja MAS en el suelo mas claro (26 vs 15), asi que no es una resta fija: apoya oscurecimiento proporcional al albedo (~33-42%, con niebla de por medio). PC modo 0 (PS2) es 5-10 veces mas debil que DC en todas las escenas (visual y medido). Conclusion: shadow_mode=2 con shadow_strength ~35-40. El codigo de DC/GC no esta en los decomp (effect.c del GC solo comentarios; DC solo simbolos, p.ej. njSetCheapShadowMode).
+
+## Sombra: shadow_mode=2 shadow_strength=50 coincide con DC (medido, usuario)
+Mismas 2 escenas de suelo liso (cajas a mano): piedra: modo 2/50 ratio 0.66 (DC 0.67), baja 15.3 (DC 14.6); baldosa clara: ratio 0.59 (DC 0.58), baja 23.6 (DC 26.3). Con 40: 0.75 y 0.65. La escala de strength en modo 2 es lineal 1:1 (100 = albedo a 0, 50 = quita la mitad del albedo sin niebla). Valor recomendado para igualar a DC: shadow_mode=2, shadow_strength=50. Defaults sin cambiar (decide el usuario).
