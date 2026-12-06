@@ -71,3 +71,6 @@ Captura del usuario con shadow_mode=2: forma rara (no era interseccion). Causa p
 
 ## 0.9.251 - shadow_mode=2: d = strength/100 (antes 0.35*)
 Usuario: la interseccion llega a 0 (negro) y a eso se le suma la niebla; (albedo+niebla)-sombra tambien le quita a la niebla. Con d=1: Cd*(1-d)+d*(1-F)*FOGCOL = (1-F)*FOGCOL, o sea solo queda la niebla. Aproximacion: F de un vertice, no por pixel.
+
+## 0.9.252 - sombra modos 1/2: la cobertura esta en el RGB de la mascara, no en el alfa
+Captura del usuario (modo 2): troncocono negro sobre la alfombra, no la interseccion. El alfa de la mascara cubre toda la silueta del volumen; lo que distingue la interseccion (frente-menos-atras tras prueba de Z) es el RGB. El modo 0 ya lo respetaba (Cd - Cs con Cs ~ mascara.rgb*shade). Funcion de textura 5 ahora: cobertura = max(rgb)*1.992 clamp 0..1.

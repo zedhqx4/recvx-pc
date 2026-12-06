@@ -208,8 +208,8 @@ static const char* fragment_shader =
     "    else if(uTextureFunction==1){ c.rgb=t.rgb; if(uTextureAlpha!=0)c.a=t.a; }\n"
     "    else if(uTextureFunction==2){ c.rgb=clamp(t.rgb*c.rgb*1.9921875+vec3(c.a*0.5019608),0.0,1.0); if(uTextureAlpha!=0)c.a=clamp(t.a+c.a,0.0,1.0); }\n"
     "    else if(uTextureFunction==3){ c.rgb=clamp(t.rgb*c.rgb*1.9921875+vec3(c.a*0.5019608),0.0,1.0); if(uTextureAlpha!=0)c.a=t.a; }\n"
-    /* funcion 5 (sombras proporcional/niebla): ignora el color de la mascara y usa su alfa solo como cobertura binaria */
-    "    else if(uTextureFunction==5){ c.a=(t.a>0.004)?c.a:0.0; }\n"
+    /* funcion 5 (sombras proporcional/niebla): la cobertura de la sombra esta en el RGB de la mascara (Cs+Cd menos Cd-Cs, igual que el modo 0 donde Cd-Cs*rgb); el alfa solo marca texel escrito */
+    "    else if(uTextureFunction==5){ float cov=clamp(max(t.r,max(t.g,t.b))*1.9921875,0.0,1.0); c.a=(t.a>0.004)?c.a*cov:0.0; }\n"
     "    else { c=t; } }\n"
     "  if(uAlphaTest!=0 && c.a<uAlphaRef)discard;\n"
     "  if(uAlphaPass==1 && c.a<0.99609375)discard;\n"   /* alfa entero >= 128 (con medio escalon de margen) */
