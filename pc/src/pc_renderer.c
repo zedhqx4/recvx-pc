@@ -238,6 +238,9 @@ static int line_quads;
 /* INI gs_int_mod / gs_int_fog (defecto 0 desde la 0.9.243 = coma flotante, como antes de la 0.9.131; 1 = aritmetica entera de la GS):
  * MODULATE (Ct*Cv >> 7) y niebla ((F*Cs + (255-F)*FOGCOL) >> 8). Uniformes de ejecucion, no #define (ver model_precise). */
 static int gs_int_mod = 0, gs_int_fog = 0;
+/* INI shadow_strength (porcentaje, defecto 100 = PS2): escala el valor que resta la sombra de volumen (`Ps2_shadow_fog*3/16`, ya proporcional a
+ * la niebla del vertice). DC y GC la muestran ~la mitad de oscura y de borde suave; 50 se acerca en intensidad. Solo prueba/comparacion. */
+static int shadow_strength = 100;
 /* INI z_float=1 (opt-in): buffer de profundidad float32 INVERTIDO (cercano = mayor, GL_GEQUAL, borrado a 0). Los lejanos quedan cerca de 0, donde
  * el float tiene mas precision. INI z_quant (defecto 1): 1 = se mantiene la cuantizacion Z16 de la GS (empates -> gana el dibujado despues);
  * 0 = Z sin cuantizar (como la PVR de Dreamcast). Todo por uniformes de ejecucion (los #define de shader hicieron desaparecer las texturas).
@@ -396,6 +399,10 @@ int pcRendererInit(int width, int height)
     z_float = pcIniGetInt("z_float", 0) != 0;
     z_quant = pcIniGetInt("z_quant", 1) != 0;
     pcLog("native renderer: z_float=%d z_quant=%d", z_float, z_quant);
+    shadow_strength = pcIniGetInt("shadow_strength", 100);
+    if (shadow_strength < 0) shadow_strength = 0;
+    if (shadow_strength > 200) shadow_strength = 200;
+    pcLog("native renderer: shadow_strength=%d", shadow_strength);
     gs_int_mod = pcIniGetInt("gs_int_mod", 0) != 0;
     gs_int_fog = pcIniGetInt("gs_int_fog", 0) != 0;
     pcLog("native renderer: gs_int_mod=%d gs_int_fog=%d", gs_int_mod, gs_int_fog);
@@ -1454,6 +1461,7 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
     static const unsigned char corner[6] = { 0, 1, 2, 0, 2, 3 };
     if (!ready || !(x1 > x0) || !(y1 > y0)) return;
     if (shade > 255) shade = 255;
+    shade = (shade * shadow_strength + 50) / 100;
 
     if (shade > 0) {
         memset(v, 0, sizeof(v));
