@@ -405,7 +405,7 @@ int pcRendererInit(int width, int height)
     z_quant = pcIniGetInt("z_quant", 1) != 0;
     pcLog("native renderer: z_float=%d z_quant=%d", z_float, z_quant);
     shadow_mode = pcIniGetInt("shadow_mode", 2);   /* defecto 2 (estilo DC/GC) desde 0.9.256; 0 = PS2 original */
-    shadow_strength = pcIniGetInt("shadow_strength", shadow_mode == 2 ? 50 : 100);   /* 50 iguala a DC (medido); en modos 0/1 el defecto sigue siendo 100 = PS2 */
+    shadow_strength = pcIniGetInt("shadow_strength", shadow_mode == 2 ? 50 : shadow_mode == 3 ? 40 : 100);   /* 50 iguala a DC (medido); en modos 0/1 el defecto sigue siendo 100 = PS2 */
     if (shadow_strength < 0) shadow_strength = 0;
     if (shadow_strength > 200) shadow_strength = 200;
     pcLog("native renderer: shadow_mode=%d shadow_strength=%d", shadow_mode, shadow_strength);
@@ -1507,7 +1507,7 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
         /* modo 2 (niebla aditiva): oscurece el color SIN niebla y deja la niebla encima: Cd*(1-d) + d*(1-F)*FOGCOL, d = strength/100 */
         const float fn = (float)shade * 16.0f / 3.0f / 255.0f;
         shadow_fog_n = fn > 1.0f ? 1.0f : fn;
-        if (shadow_mode != 2) shade = (shade * shadow_strength + 50) / 100;
+        if (shadow_mode != 2 && shadow_mode != 3) shade = (shade * shadow_strength + 50) / 100;
         else shade = shade > 0 ? 255 : 0;
     }
 
@@ -1521,6 +1521,11 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
                 const float k = global_fog_enabled ? (1.0f - shadow_fog_n) : 0.0f;
                 v[i].r = global_fog_color[0] * k; v[i].g = global_fog_color[1] * k; v[i].b = global_fog_color[2] * k;
                 v[i].a = (shadow_strength > 100 ? 100 : (float)shadow_strength) / 100.0f;   /* 100 = interseccion negra: el albedo llega a 0 y solo queda la niebla */
+            } else if (shadow_mode == 3) {
+                /* modo 3: multiplicacion pura Cd*(1 - d*F*cov); sin sumar niebla (no puede aclarar). F = 1 sin niebla, -> 0 con niebla total */
+                const float d = (shadow_strength > 100 ? 100 : (float)shadow_strength) / 100.0f;
+                v[i].r = v[i].g = v[i].b = 1.0f;
+                v[i].a = d * (global_fog_enabled ? shadow_fog_n : 1.0f);
             } else {
                 v[i].r = v[i].g = v[i].b = shadow_mode ? 1.0f : (float)shade / 255.0f;
                 v[i].a = shadow_mode ? (float)shade / 255.0f : 1.0f;
