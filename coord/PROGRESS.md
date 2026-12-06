@@ -89,3 +89,6 @@ Luminancia dentro/fuera del disco (cajas a mano, solo las 2 escenas de suelo uni
 
 ## Sombra: shadow_mode=2 shadow_strength=50 coincide con DC (medido, usuario)
 Mismas 2 escenas de suelo liso (cajas a mano): piedra: modo 2/50 ratio 0.66 (DC 0.67), baja 15.3 (DC 14.6); baldosa clara: ratio 0.59 (DC 0.58), baja 23.6 (DC 26.3). Con 40: 0.75 y 0.65. La escala de strength en modo 2 es lineal 1:1 (100 = albedo a 0, 50 = quita la mitad del albedo sin niebla). Valor recomendado para igualar a DC: shadow_mode=2, shadow_strength=50. Defaults sin cambiar (decide el usuario).
+
+## 0.9.256 (optimizacion) - sombra por defecto: shadow_mode=2, shadow_strength=50
+Decision del usuario: valor por defecto estilo DC/GC (modo 2, strength 50 = iguala a DC en las escenas medidas). Modo 0 (PS2 original) sigue disponible con shadow_mode=0 (strength por defecto 100 en modos 0/1). Idea del usuario (sin verificar): en los juegos prerenderizados (PSX, y PC/otros ports, Dino Crisis) la sombra seria sustractiva en PSX y multiplicativa en los ports; no se sabe por que en PS2 no se uso multiplicativa tambien. Milestone pendiente de que el usuario valide el build con este defecto.

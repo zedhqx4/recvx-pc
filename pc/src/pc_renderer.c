@@ -242,10 +242,10 @@ static int line_quads;
 static int gs_int_mod = 0, gs_int_fog = 0;
 /* INI shadow_strength (porcentaje, defecto 100 = PS2): escala el valor que resta la sombra de volumen (`Ps2_shadow_fog*3/16`, ya proporcional a
  * la niebla del vertice). DC y GC la muestran ~la mitad de oscura y de borde suave; 50 se acerca en intensidad. Solo prueba/comparacion. */
-static int shadow_strength = 100;
+static int shadow_strength = 50;
 /* INI shadow_mode (defecto 0 = PS2: resta un valor absoluto Cd - shade). 1 = proporcional: Cd * (1 - shade/255), o sea la sombra es un porcentaje del
  * color de la superficie (no un valor fijo, que en superficies oscuras se come todo). Es la forma "ALPHA_2 = (0 - Cd)*As + Cd" con As = shade/255. */
-static int shadow_mode = 0;
+static int shadow_mode = 2;
 /* INI z_float=1 (opt-in): buffer de profundidad float32 INVERTIDO (cercano = mayor, GL_GEQUAL, borrado a 0). Los lejanos quedan cerca de 0, donde
  * el float tiene mas precision. INI z_quant (defecto 1): 1 = se mantiene la cuantizacion Z16 de la GS (empates -> gana el dibujado despues);
  * 0 = Z sin cuantizar (como la PVR de Dreamcast). Todo por uniformes de ejecucion (los #define de shader hicieron desaparecer las texturas).
@@ -404,8 +404,8 @@ int pcRendererInit(int width, int height)
     z_float = pcIniGetInt("z_float", 0) != 0;
     z_quant = pcIniGetInt("z_quant", 1) != 0;
     pcLog("native renderer: z_float=%d z_quant=%d", z_float, z_quant);
-    shadow_mode = pcIniGetInt("shadow_mode", 0);
-    shadow_strength = pcIniGetInt("shadow_strength", 100);
+    shadow_mode = pcIniGetInt("shadow_mode", 2);   /* defecto 2 (estilo DC/GC) desde 0.9.256; 0 = PS2 original */
+    shadow_strength = pcIniGetInt("shadow_strength", shadow_mode == 2 ? 50 : 100);   /* 50 iguala a DC (medido); en modos 0/1 el defecto sigue siendo 100 = PS2 */
     if (shadow_strength < 0) shadow_strength = 0;
     if (shadow_strength > 200) shadow_strength = 200;
     pcLog("native renderer: shadow_mode=%d shadow_strength=%d", shadow_mode, shadow_strength);
