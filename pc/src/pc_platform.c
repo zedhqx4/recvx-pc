@@ -15,11 +15,12 @@
 #include "pc_renderer.h"
 #include "pc_bindings.h"
 #include "pc_audio.h"
+#include "pc_kernel.h"
 
 static unsigned int frames;   /* frames presented */
 static struct { double last, sum, worst, swap, present; int n; } frame_time;
 /* perf_log=1: un CSV con una fila por frame (perf_frames.csv junto al exe). Sin cambios de comportamiento. */
-static struct { int on; FILE* f; double t0, present_ms, swap_ms; } perf;
+static struct { int on; FILE* f; double t0, present_ms, swap_ms; int mark; unsigned last_vblank; } perf;
 static int pcRenderScale = 3;
 static float pcRenderScaleX = 3.0f;
 static float pcRenderScaleY = 3.0f;
@@ -927,6 +928,12 @@ int pcVideoPumpEvents(void)
         }
 
         /* F8: save the next 8 rendered frames as recvx_burst_K.bmp (half size) to catch one-frame artifacts */
+        /* F9 (solo con perf_log=1): marca el frame actual en perf_frames.csv (columna mark) cuando notes un tiron */
+        if (perf.on && (ev.type == SDL_EVENT_KEY_DOWN) && !ev.key.repeat && (ev.key.scancode == SDL_SCANCODE_F9))
+        {
+            perf.mark = 1;
+        }
+
         if ((ev.type == SDL_EVENT_KEY_DOWN) && !ev.key.repeat && (ev.key.scancode == SDL_SCANCODE_F8))
         {
             pcRendererCaptureBurst(8);
@@ -1032,13 +1039,16 @@ void pcVideoPresent(void)
                     pcPlatformExeDir(path, sizeof(path) - 32);
                     strcat(path, "/perf_frames.csv");
                     perf.f = fopen(path, "w");
-                    if (perf.f) fprintf(perf.f, "frame,t_ms,interval_ms,outside_present_ms,present_ms,swap_ms,tex_uploads,tex_kb,render_w,render_h\n");
+                    if (perf.f) fprintf(perf.f, "frame,t_ms,interval_ms,outside_present_ms,present_ms,swap_ms,tex_uploads,tex_kb,render_w,render_h,vblanks,mark\n");
                     perf.t0 = now;
                 }
+                unsigned vb = pcKernelVblankCount();
                 pcRendererPerfTake(&up, &kb, &rw, &rh);
                 if (perf.f)
-                    fprintf(perf.f, "%u,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%u,%d,%d\n", frames, (now - perf.t0) * 1000.0, d * 1000.0,
-                            outside < 0.0 ? 0.0 : outside, perf.present_ms, perf.swap_ms, up, kb, rw, rh);
+                    fprintf(perf.f, "%u,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%u,%d,%d,%u,%d\n", frames, (now - perf.t0) * 1000.0, d * 1000.0,
+                            outside < 0.0 ? 0.0 : outside, perf.present_ms, perf.swap_ms, up, kb, rw, rh, vb - perf.last_vblank, perf.mark);
+                perf.last_vblank = vb;
+                perf.mark = 0;
             }
 
             frame_time.sum += d;

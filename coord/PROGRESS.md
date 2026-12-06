@@ -80,3 +80,6 @@ Usuario: mejoro bastante, pero con shadow_mode=2 la sombra es menos oscura que e
 
 ## 0.9.254 (rama perf-profile, desde optimizacion 0.9.253) - perf_log
 Objetivo del usuario: frames estables de 33.3 ms (30 fps en 60 Hz, vsync=1, scale automatico), sin atragantamientos puntuales. Primera entrega solo MIDE: INI perf_log=1 escribe perf_frames.csv (una fila por frame: intervalo, CPU fuera de present, present, swap, texturas subidas y KB, resolucion de render) y tools/perf_summary.py da % de frames en 33.3+-1 ms, histograma en vsyncs y los 15 peores. Plan de medicion: misma escena con la config actual y con scale=1 fijo para separar GPU de CPU. Sin compilar (Windows CI).
+
+## 0.9.257 (rama perf-profile) - marca F9 y vblanks
+Resultado de las 2 grabaciones (scale1x / auto, vsync): 99.7-99.8 % de frames en 33.3+-1 ms; picos raros (32 texturas = 15 MB en un frame -> 66-75 ms; un frame de 48 ms sin subidas). El usuario SI noto tirones durante ellas pero no sabe cuando -> perf_frames.csv gana: columna mark (F9 marca el frame actual) y vblanks (vblanks de juego emulados por frame presentado, para ver si la logica avanza irregular aunque la presentacion sea estable). tools/perf_summary.py imprime ambos y el contexto de cada marca.
