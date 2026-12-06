@@ -77,3 +77,6 @@ Captura del usuario (modo 2): troncocono negro sobre la alfombra, no la intersec
 
 ## 0.9.253 - shadow_strength hasta 200 en modo 2
 Usuario: mejoro bastante, pero con shadow_mode=2 la sombra es menos oscura que en DC; pide strength hasta 200. El alfa del vertice se satura en 1, asi que 0..100 = d de la mezcla con niebla; 101..200 = segunda pasada Cd*(1-e), e=(strength-100)/100 (a 200: negro).
+
+## 0.9.254 (optimizacion) - diagnostico de la sombra: valores reales de la mascara
+Log del usuario (F8, escena oscura con niebla): `shadow compose: shade=10 (F=53) mode=0 strength=100`; vertices del volumen F=56.7..65. Es decir la PS2 resta solo shade=10/255 en esa zona, y el volumen se dibuja con color vertice rgb=32 (0x42000000 float), a=128. Ojo: Cs del compose = mascara.rgb * shade * 1.99 -> el RGB real de la mascara (que supuse ~0.5) escala la sombra del modo 0 y la "cobertura" del modo 2 (cov = max(rgb)*1.99; si la mascara fuera 32/255 -> cov 0.25, lo que explicaria que el modo 2 saliera "menos oscuro" que lo esperado). Nuevas lineas en rafaga F8: `shadow diag:` con cobertura de la mascara (min/max rgb, media rgba, histograma /32) y media de pantalla dentro/fuera antes y despues de componer. Sin compilar.

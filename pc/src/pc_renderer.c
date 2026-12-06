@@ -1456,12 +1456,44 @@ void pcRendererShadowEnd(void)
 
 /* Ps2ShadowDraw: sprite con la mascara como textura (MODULATE con RGB = shade, TCC=1, alfa de 1 bit expandido por TEXA), prueba
  * de alfa GREATER 0, sin Z, mezcla ALPHA_2 = (Cd - Cs); despues el rectangulo de la mascara se limpia a 0. */
+/* diagnostico (rafaga F8): lee el rectangulo de la mascara y de la pantalla (px de render, origen arriba) */
+static unsigned char* shadow_diag_read(GLuint fbo, int cx0, int cy0, int cx1, int cy1)
+{
+    const int w = cx1 - cx0, h = cy1 - cy0;
+    unsigned char* px;
+    if (w <= 0 || h <= 0) return NULL;
+    px = (unsigned char*)malloc((size_t)w * (size_t)h * 4u);
+    if (!px) return NULL;
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glReadPixels(cx0, render_height - cy1, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    return px;
+}
+
+static void shadow_diag_rect(float x0, float y0, float x1, float y1, int* cx0, int* cy0, int* cx1, int* cy1)
+{
+    *cx0 = (int)floorf(x0 * (float)render_width / (float)output_width);
+    *cx1 = (int)ceilf(x1 * (float)render_width / (float)output_width);
+    *cy0 = (int)floorf(y0 * (float)render_height / (float)output_height);
+    *cy1 = (int)ceilf(y1 * (float)render_height / (float)output_height);
+    if (*cx0 < 0) *cx0 = 0;
+    if (*cy0 < 0) *cy0 = 0;
+    if (*cx1 > render_width) *cx1 = render_width;
+    if (*cy1 > render_height) *cy1 = render_height;
+}
+
 static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shade)
 {
+    unsigned char *diag_mask = NULL, *diag_before = NULL;
+    int dx0 = 0, dy0 = 0, dx1 = 0, dy1 = 0;
     batch_flush();
     /* diagnostico (rafaga F8, 2 primeros frames): valor que resta la sombra (0..47 = F*3/16, F del ultimo vertice del volumen) y su rectangulo */
     if (burst_remaining > 0 && burst_index < 2)
         pcLog("shadow compose: shade=%d (F=%d) mode=%d strength=%d rect=(%.0f,%.0f)-(%.0f,%.0f)", shade, shade * 16 / 3, shadow_mode, shadow_strength, x0, y0, x1, y1);
+    if (burst_remaining > 0 && burst_index < 2 && ready) {
+        shadow_diag_rect(x0, y0, x1, y1, &dx0, &dy0, &dx1, &dy1);
+        diag_mask = shadow_diag_read(mask_framebuffer, dx0, dy0, dx1, dy1);
+        diag_before = shadow_diag_read(framebuffer, dx0, dy0, dx1, dy1);
+    }
     PcNativeVertex v[6];
     PcNativeDrawState st;
     GsBlend saved_blend = gs_blend;
@@ -1528,6 +1560,40 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
         }
         gs_blend = saved_blend;
         active_target = saved_target;
+    }
+
+    if (diag_mask && diag_before) {
+        unsigned char* after = shadow_diag_read(framebuffer, dx0, dy0, dx1, dy1);
+        const int n = (dx1 - dx0) * (dy1 - dy0);
+        long in_n = 0, out_n = 0, mr = 0, mg = 0, mb = 0, ma = 0, bef_in[3] = {0,0,0}, aft_in[3] = {0,0,0}, bef_out[3] = {0,0,0};
+        int mmin = 255, mmax = 0, k, c;
+        long hist[8] = {0,0,0,0,0,0,0,0};
+        for (k = 0; k < n; k++) {
+            const unsigned char* m = diag_mask + 4 * k;
+            const int cov = (m[0] > m[1] ? (m[0] > m[2] ? m[0] : m[2]) : (m[1] > m[2] ? m[1] : m[2]));
+            if (cov > 0) {
+                in_n++; mr += m[0]; mg += m[1]; mb += m[2]; ma += m[3];
+                if (cov < mmin) mmin = cov;
+                if (cov > mmax) mmax = cov;
+                hist[cov >> 5]++;
+                for (c = 0; c < 3; c++) { bef_in[c] += diag_before[4 * k + c]; if (after) aft_in[c] += after[4 * k + c]; }
+            } else {
+                out_n++;
+                for (c = 0; c < 3; c++) bef_out[c] += diag_before[4 * k + c];
+            }
+        }
+        if (in_n > 0 && out_n > 0)
+            pcLog("shadow diag: rect px %dx%d  mascara: %ld px con cobertura (%ld fuera)  max(rgb) min=%d max=%d  media rgba=(%ld,%ld,%ld,%ld)  hist(max rgb /32)=[%ld %ld %ld %ld %ld %ld %ld %ld]",
+                  dx1 - dx0, dy1 - dy0, in_n, out_n, mmin, mmax, mr / in_n, mg / in_n, mb / in_n, ma / in_n,
+                  hist[0], hist[1], hist[2], hist[3], hist[4], hist[5], hist[6], hist[7]);
+        if (in_n > 0 && out_n > 0)
+            pcLog("shadow diag: pantalla media (0..255) dentro antes=(%ld,%ld,%ld) despues=(%ld,%ld,%ld)  fuera=(%ld,%ld,%ld)",
+                  bef_in[0] / in_n, bef_in[1] / in_n, bef_in[2] / in_n, aft_in[0] / in_n, aft_in[1] / in_n, aft_in[2] / in_n,
+                  bef_out[0] / out_n, bef_out[1] / out_n, bef_out[2] / out_n);
+        free(after);
+        free(diag_mask);
+        free(diag_before);
+        glBindFramebuffer(GL_FRAMEBUFFER, saved_target == TARGET_MASK ? mask_framebuffer : framebuffer);
     }
 
     /* limpiar el rectangulo usado (sprite RGBAQ=0 sobre FRAME_2) */
