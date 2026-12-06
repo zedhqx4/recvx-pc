@@ -238,7 +238,7 @@ These notes are included to keep reverted tests and related-but-different caches
 | `line_quads=0|1` | Opt-in (default 0). 2D lines (map grid, frames, scales) drawn as a 1-game-pixel-wide quad with exact endpoints instead of `GL_LINES`, so their thickness scales with the render resolution like on Dreamcast (GL_LINES is always 1 backbuffer pixel and looks faint at high `render` scale). API-independent: triangles only |
 | `gs_int_mod=0|1`, `gs_int_fog=0|1` | Default 0 since 0.9.243 (floating point as before 0.9.131: `Ct*Cv*1.9921875`, `mix(FOGCOL, Cs, F)`). 1 = GS integer arithmetic (MODULATE `(Ct*Cv)>>7`, fog `(F*Cs+(255-F)*FOGCOL)>>8`). Runtime uniforms |
 | `z_float=0|1`, `z_quant=1|0` | Experimental, opt-in (branch `optimizacion-zfloat`). `z_float=1`: float32 reversed depth buffer (GEQUAL, clear 0). `z_quant=1` (default) keeps the GS Z16 quantisation, `0` leaves Z unquantised (Dreamcast-like; removes the white edge dots). Runtime uniforms. Intended to be combined with `model_precise=1` |
-| `shadow_mode=0|1` | Default 0 (PS2: `Cd - shade`). 1 = proportional `Cd*(1-shade/255)`; combine with `shadow_strength` |
+| `shadow_mode=0|1|2` | Default 0 (PS2: `Cd - shade`). 1 = proportional `Cd*(1-shade/255)`. 2 = additive fog: darkens the unfogged colour by d=0.35*`shadow_strength`/100 and keeps the fog on top: `Cd*(1-d)+d*(1-F)*FOGCOL` (F from the volume vertex) |
 | `shadow_strength=0..200` | Default 100 (PS2). Scales the volume-shadow darkness (`Ps2_shadow_fog*3/16`); DC/GC shadows look about half as dark, so ~50 approximates them. Comparison aid |
 | `ui_uv_inset=0` | Disables the GS renderer half-texel inset for A/B testing |
 | `render=WxH` | Selects the internal backing resolution, preserving 640×480 game coordinates |

@@ -402,7 +402,7 @@ int pcRendererInit(int width, int height)
     z_float = pcIniGetInt("z_float", 0) != 0;
     z_quant = pcIniGetInt("z_quant", 1) != 0;
     pcLog("native renderer: z_float=%d z_quant=%d", z_float, z_quant);
-    shadow_mode = pcIniGetInt("shadow_mode", 0) != 0;
+    shadow_mode = pcIniGetInt("shadow_mode", 0);
     shadow_strength = pcIniGetInt("shadow_strength", 100);
     if (shadow_strength < 0) shadow_strength = 0;
     if (shadow_strength > 200) shadow_strength = 200;
@@ -1465,10 +1465,17 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
     GsBlend saved_blend = gs_blend;
     int saved_target = active_target;
     int cx0, cy0, cx1, cy1, i;
+    float shadow_fog_n = 0.0f;
     static const unsigned char corner[6] = { 0, 1, 2, 0, 2, 3 };
     if (!ready || !(x1 > x0) || !(y1 > y0)) return;
     if (shade > 255) shade = 255;
-    shade = (shade * shadow_strength + 50) / 100;
+    {
+        /* modo 2 (niebla aditiva): oscurece el color SIN niebla y deja la niebla encima: Cd*(1-d) + d*(1-F)*FOGCOL, d = 0.35*strength/100 */
+        const float fn = (float)shade * 16.0f / 3.0f / 255.0f;
+        shadow_fog_n = fn > 1.0f ? 1.0f : fn;
+        if (shadow_mode != 2) shade = (shade * shadow_strength + 50) / 100;
+        else shade = shade > 0 ? 255 : 0;
+    }
 
     if (shade > 0) {
         memset(v, 0, sizeof(v));
@@ -1476,8 +1483,14 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
             float x = (corner[i] == 0 || corner[i] == 3) ? x0 : x1;
             float y = (corner[i] < 2) ? y0 : y1;
             v[i].x = x; v[i].y = y; v[i].z = 0.0f;
-            v[i].r = v[i].g = v[i].b = shadow_mode ? 1.0f : (float)shade / 255.0f;
-            v[i].a = shadow_mode ? (float)shade / 255.0f : 1.0f;
+            if (shadow_mode == 2) {
+                const float k = global_fog_enabled ? (1.0f - shadow_fog_n) : 0.0f;
+                v[i].r = global_fog_color[0] * k; v[i].g = global_fog_color[1] * k; v[i].b = global_fog_color[2] * k;
+                v[i].a = 0.35f * (float)shadow_strength / 100.0f;
+            } else {
+                v[i].r = v[i].g = v[i].b = shadow_mode ? 1.0f : (float)shade / 255.0f;
+                v[i].a = shadow_mode ? (float)shade / 255.0f : 1.0f;
+            }
             v[i].u = x;                                  /* texels de una mascara de 640x480 ... */
             v[i].v = (float)output_height - y;           /* ... con el origen de GL abajo */
             v[i].q = 1.0f;
@@ -1497,7 +1510,8 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
         {
             static const PcBlendEquation shadow_fill = { PC_BLEND_CD, PC_BLEND_CS, PC_BLEND_FIX, PC_BLEND_ZERO, 128 };   /* (Cd - Cs) * FIX/128 */
             static const PcBlendEquation shadow_mul = { PC_BLEND_ZERO, PC_BLEND_CD, PC_BLEND_AS, PC_BLEND_CD, 0 };      /* (0 - Cd) * As + Cd */
-            blend_decode(shadow_mode ? &shadow_mul : &shadow_fill, &gs_blend);
+            static const PcBlendEquation shadow_fogadd = { PC_BLEND_CS, PC_BLEND_CD, PC_BLEND_AS, PC_BLEND_CD, 0 };    /* (Cs - Cd) * As + Cd */
+            blend_decode(shadow_mode == 2 ? &shadow_fogadd : shadow_mode ? &shadow_mul : &shadow_fill, &gs_blend);
         }
         active_target = TARGET_SCREEN;
         draw_immediate(v, 6, &st, GL_TRIANGLES);
