@@ -1457,6 +1457,9 @@ void pcRendererShadowEnd(void)
 static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shade)
 {
     batch_flush();
+    /* diagnostico (rafaga F8, 2 primeros frames): valor que resta la sombra (0..47 = F*3/16, F del ultimo vertice del volumen) y su rectangulo */
+    if (burst_remaining > 0 && burst_index < 2)
+        pcLog("shadow compose: shade=%d (F=%d) mode=%d strength=%d rect=(%.0f,%.0f)-(%.0f,%.0f)", shade, shade * 16 / 3, shadow_mode, shadow_strength, x0, y0, x1, y1);
     PcNativeVertex v[6];
     PcNativeDrawState st;
     GsBlend saved_blend = gs_blend;
