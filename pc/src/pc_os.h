@@ -17,7 +17,7 @@ void pcOsInstallDiagnostics(void);   /* crash handler + hang watchdog (stack tra
 void pcOsHeartbeat(void);            /* call once per presented frame */
 /* perf_log: instrumentation (see pc_platform.c) */
 void pcOsPerfWatch(void);                                   /* starts the fast stall sampler: stack of the main thread while a frame takes > 90 ms */
-unsigned long long pcOsThreadCycles(void);                  /* CPU cycles used so far by the calling thread (0 if unknown) */
+double pcOsThreadMcycles(void);                             /* millions of CPU cycles used so far by the calling thread (0 if unknown); double: this header is included by game code where "long" is a macro */
 void pcOsProcMem(unsigned* page_faults, unsigned* working_set_kb);
 void pcOsPerfSleepTake(double* slept_ms, double* worst_overshoot_ms);   /* time in pcOsSleep and worst overshoot since the last call */
 

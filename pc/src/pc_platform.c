@@ -22,7 +22,7 @@ static unsigned int frames;   /* frames presented */
 static struct { double last, sum, worst, swap, present; int n; } frame_time;
 /* perf_log=1: un CSV con una fila por frame (perf_frames.csv junto al exe). Sin cambios de comportamiento. */
 static struct { int on; FILE* f; double t0, present_ms, swap_ms; int mark; unsigned last_vblank; double pump_ms, misc_ms, flush_ms, rpresent_ms;
-              unsigned long long cyc_last; double init_t; FILE* ev; SDL_Mutex* ev_lock; int env_done; long dry_last; } perf;
+              double cyc_last; double init_t; FILE* ev; SDL_Mutex* ev_lock; int env_done; long dry_last; } perf;
 static int pcRenderScale = 3;
 static float pcRenderScaleX = 3.0f;
 static float pcRenderScaleY = 3.0f;
@@ -1135,7 +1135,7 @@ void pcVideoPresent(void)
                     perf.t0 = perf.init_t;
                 }
                 unsigned vb = pcKernelVblankCount();
-                unsigned long long cyc_now = pcOsThreadCycles(), cyc_delta;
+                double cyc_now = pcOsThreadMcycles(), cyc_delta;
                 double slept, over;
                 unsigned faults, ws_kb;
                 long dry_now = 0;
@@ -1150,9 +1150,9 @@ void pcVideoPresent(void)
                 if (!perf.env_done) perf_write_env();
                 pcRendererPerfTake(&up, &kb, &rw, &rh);
                 if (perf.f)
-                    fprintf(perf.f, "%u,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%u,%d,%d,%u,%d,%.2f,%.2f,%.2f,%.2f,%llu,%.2f,%.2f,%.2f,%u,%u,%ld,%d\n", frames, (now - perf.t0) * 1000.0, d * 1000.0,
+                    fprintf(perf.f, "%u,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%u,%d,%d,%u,%d,%.2f,%.2f,%.2f,%.2f,%.1f,%.2f,%.2f,%.2f,%u,%u,%ld,%d\n", frames, (now - perf.t0) * 1000.0, d * 1000.0,
                             outside < 0.0 ? 0.0 : outside, perf.present_ms, perf.swap_ms, up, kb, rw, rh, vb - perf.last_vblank, perf.mark, perf.pump_ms, perf.misc_ms, perf.flush_ms, perf.rpresent_ms,
-                            cyc_delta / 1000000ull, slept, over, (outside < 0.0 ? 0.0 : outside) - slept, faults, ws_kb / 1024u, dry_now - perf.dry_last,
+                            cyc_delta, slept, over, (outside < 0.0 ? 0.0 : outside) - slept, faults, ws_kb / 1024u, dry_now - perf.dry_last,
                             d * 1000.0 > 45.0);
                 perf.dry_last = dry_now;
                 perf.last_vblank = vb;

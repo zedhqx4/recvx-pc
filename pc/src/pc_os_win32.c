@@ -560,7 +560,7 @@ void pcOsPerfWatch(void)
     }
 }
 
-unsigned long long pcOsThreadCycles(void)
+double pcOsThreadMcycles(void)
 {
     ULONG64 cycles = 0;
 
@@ -569,7 +569,7 @@ unsigned long long pcOsThreadCycles(void)
         return 0;
     }
 
-    return (unsigned long long)cycles;
+    return (double)cycles / 1000000.0;
 }
 
 void pcOsProcMem(unsigned* page_faults, unsigned* working_set_kb)
