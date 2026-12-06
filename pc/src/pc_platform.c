@@ -20,7 +20,7 @@
 static unsigned int frames;   /* frames presented */
 static struct { double last, sum, worst, swap, present; int n; } frame_time;
 /* perf_log=1: un CSV con una fila por frame (perf_frames.csv junto al exe). Sin cambios de comportamiento. */
-static struct { int on; FILE* f; double t0, present_ms, swap_ms; int mark; unsigned last_vblank; } perf;
+static struct { int on; FILE* f; double t0, present_ms, swap_ms; int mark; unsigned last_vblank; double pump_ms, misc_ms, flush_ms, rpresent_ms; } perf;
 static int pcRenderScale = 3;
 static float pcRenderScaleX = 3.0f;
 static float pcRenderScaleY = 3.0f;
@@ -987,12 +987,15 @@ void pcVideoPresent(void)
 {
     static double last_report;
     double present_start = pcOsTime();
+    double tp;
 
     if (!pcVideoPumpEvents())
     {
         pcLog("window closed");
         exit(0);
     }
+    tp = pcOsTime();
+    perf.pump_ms = (tp - present_start) * 1000.0;
 
     if ((SDL_GetTicks() - last_mouse_move > 2000) && (SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE))
     {
@@ -1002,9 +1005,14 @@ void pcVideoPresent(void)
     pcPadUpdate();
     pcOsHeartbeat();
     fps_tick();
+    perf.misc_ms = (pcOsTime() - tp) * 1000.0;
 
+    tp = pcOsTime();
     pcRendererFlushTransparent();
+    perf.flush_ms = (pcOsTime() - tp) * 1000.0;
+    tp = pcOsTime();
         pcRendererPresent();
+    perf.rpresent_ms = (pcOsTime() - tp) * 1000.0;
 
     frame_time.present += pcOsTime() - present_start;
     perf.present_ms = (pcOsTime() - present_start) * 1000.0;
@@ -1039,14 +1047,14 @@ void pcVideoPresent(void)
                     pcPlatformExeDir(path, sizeof(path) - 32);
                     strcat(path, "/perf_frames.csv");
                     perf.f = fopen(path, "w");
-                    if (perf.f) fprintf(perf.f, "frame,t_ms,interval_ms,outside_present_ms,present_ms,swap_ms,tex_uploads,tex_kb,render_w,render_h,vblanks,mark\n");
+                    if (perf.f) fprintf(perf.f, "frame,t_ms,interval_ms,outside_present_ms,present_ms,swap_ms,tex_uploads,tex_kb,render_w,render_h,vblanks,mark,pump_ms,misc_ms,flush_ms,rpresent_ms\n");
                     perf.t0 = now;
                 }
                 unsigned vb = pcKernelVblankCount();
                 pcRendererPerfTake(&up, &kb, &rw, &rh);
                 if (perf.f)
-                    fprintf(perf.f, "%u,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%u,%d,%d,%u,%d\n", frames, (now - perf.t0) * 1000.0, d * 1000.0,
-                            outside < 0.0 ? 0.0 : outside, perf.present_ms, perf.swap_ms, up, kb, rw, rh, vb - perf.last_vblank, perf.mark);
+                    fprintf(perf.f, "%u,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%u,%d,%d,%u,%d,%.2f,%.2f,%.2f,%.2f\n", frames, (now - perf.t0) * 1000.0, d * 1000.0,
+                            outside < 0.0 ? 0.0 : outside, perf.present_ms, perf.swap_ms, up, kb, rw, rh, vb - perf.last_vblank, perf.mark, perf.pump_ms, perf.misc_ms, perf.flush_ms, perf.rpresent_ms);
                 perf.last_vblank = vb;
                 perf.mark = 0;
             }

@@ -83,3 +83,6 @@ Objetivo del usuario: frames estables de 33.3 ms (30 fps en 60 Hz, vsync=1, scal
 
 ## 0.9.257 (rama perf-profile) - marca F9 y vblanks
 Resultado de las 2 grabaciones (scale1x / auto, vsync): 99.7-99.8 % de frames en 33.3+-1 ms; picos raros (32 texturas = 15 MB en un frame -> 66-75 ms; un frame de 48 ms sin subidas). El usuario SI noto tirones durante ellas pero no sabe cuando -> perf_frames.csv gana: columna mark (F7 marca el frame actual; F9 era el de volver al titulo) y vblanks (vblanks de juego emulados por frame presentado, para ver si la logica avanza irregular aunque la presentacion sea estable). tools/perf_summary.py imprime ambos y el contexto de cada marca.
+
+## 0.9.259 (rama perf-profile) - perf_log desglosa pcVideoPresent
+Grabacion con F7 (3083 frames): 99.6 % en 33.3+-1 ms, vblanks 2 en todos salvo uno. UN congelamiento de 3078 ms en el frame 2727 (el marcado con F7): casi todo (3044 ms) dentro de pcVideoPresent (no en el swap ni fuera), con 38 texturas subidas (1.4 MB) y la logica sin avanzar (vblanks=2). Otros: 51.8 ms con 32 texturas/15 MB, 40.7 ms con 2 texturas, 39.9 ms sin subidas. Siguiente: columnas pump_ms, misc_ms (pad/heartbeat/fps_tick), flush_ms (FlushTransparent), rpresent_ms (RendererPresent) para ubicar el congelamiento.
