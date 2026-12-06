@@ -198,6 +198,13 @@ void pcLogFlush(void)
 /* ------------------------------------------------------------------------------------------- */
 /* logging */
 
+int pcLogDebug(void)
+{
+    static int v = -1;
+    if (v < 0) v = pcIniGetInt("log_debug", 0) != 0;
+    return v;
+}
+
 void pcLog(const char* fmt, ...)
 {
     va_list ap;
@@ -1061,7 +1068,7 @@ void pcVideoPresent(void)
         }
         {
             extern void pcGameStateLog(void);
-            pcGameStateLog();
+            if (pcLogDebug()) pcGameStateLog();
             }
         last_report = SDL_GetTicks();
     }

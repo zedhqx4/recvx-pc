@@ -77,3 +77,6 @@ Captura del usuario (modo 2): troncocono negro sobre la alfombra, no la intersec
 
 ## 0.9.253 - shadow_strength hasta 200 en modo 2
 Usuario: mejoro bastante, pero con shadow_mode=2 la sombra es menos oscura que en DC; pide strength hasta 200. El alfa del vertice se satura en 1, asi que 0..100 = d de la mezcla con niebla; 101..200 = segunda pasada Cd*(1-e), e=(strength-100)/100 (a 200: negro).
+
+## 0.9.255 (rama log-limpieza, desde optimizacion 0.9.253) - log_debug
+El usuario pidio apagar/mandar a debug los logs periodicos. INI log_debug=0 (defecto) silencia: "native draw #"/fog (cada 120 frames), "last frame draws", "ALPHA registers", "texture alpha (load/update)" (y se evita recorrer los pixeles de cada textura), "OT: mitad translucida OMITIDA", "tiras 3D nativas", "Ps2AddPrim", "state tk/adv". Se mantienen: linea de frame cada 5 s, discos/salas/audio, F8 en rafaga y perf_log. Comprobado con perf_frames.csv que estos logs NO causaban picos (frames %120 no son mas lentos). Pendiente de compilar en CI.
