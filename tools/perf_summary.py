@@ -25,6 +25,6 @@ for r in sorted(rows, key=lambda r: -float(r["interval_ms"]))[:15]:
 
 print("""
 Como leerlo: en un frame lento, cpu_mcyc ~ 0 = el hilo principal estaba BLOQUEADO (espera de driver/disco/lock); cpu_mcyc alto
-(1 ms = unos 3500-4000 Mcyc en un FX-8350) = estaba TRABAJANDO. sleep_over = cuanto se paso el temporizador de pcOsSleep.
+(en un FX-8350 a ~4 GHz: 1 ms = ~4 Mcyc, 33 ms = ~130 Mcyc) = estaba TRABAJANDO. sleep_over = cuanto se paso el temporizador de pcOsSleep.
 work_ms = tiempo de juego sin la espera de ritmo. Pilas de los congelamientos, lecturas de disco, texturas, eventos de ventana,
 audio y marcas F7: perf_events.txt. GPU/driver/INI: perf_env.txt.""")
