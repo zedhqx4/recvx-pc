@@ -85,3 +85,6 @@ sin tocar, en la rama `zfight-experimentos` (commit a1743100) por si hace falta 
     Solo aparece en la rafaga 2 (la 1 no tiene tex 399 en el OT). Cubo del OT (ascendente = lejos->cerca): cristal lejano 740, splat 777-899, cristal cercano 1791 => el cristal se dibuja DESPUES del splat (oscurece), correcto.
   * La textura 434 (313 draws directos en ambas rafagas, Z escribible) NO es el splat: es geometria fija (probablemente Claire).
   * Aun sin explicar el recorte: el splat (dep=1/0) se testea contra el Z de lo opaco; en su zona izquierda hay draws directos (tex 59 etc., w<10.5) que escriben Z. Falta confirmar con la captura de la rafaga 2.
+- RESOLUCION (usuario, 2026-12-07): el recorte/dientes del splat de la sala 3130 vienen MAL de origen en la PS2 real (probado en consola; la captura de YouTube que aporta tambien lo muestra).
+  Es comportamiento fiel del original, no un bug del port. Se deja como esta, sin cambios de codigo. Las burst 0-7 (log f0fe9e63) muestran la secuencia: la sangre aparece en burst 6 y el recorte en burst 7.
+  Nota: DC/GC (vertices float, sin redondeo GS) lo dibujan limpio; si algun dia se quiere, seria un arreglo opt-in en la linea de `model_precise`, pero no se toca ahora.
