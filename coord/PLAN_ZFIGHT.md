@@ -76,3 +76,6 @@ sin tocar, en la rama `zfight-experimentos` (commit a1743100) por si hace falta 
 - Hipotesis a separar (sin confirmar): (a) el splat esta ligeramente DETRAS del panel en los datos y z_quant=0/model_precise=1 lo recortan; (b) el splat es un quad inclinado que realmente cruza el panel
   (entonces en PS2 tambien se recortaria y DC lo dibuja distinto); (c) es un sprite/efecto cuyo Z viene de otro calculo (ver bhEff_* en effsub4.c).
 - Pruebas pedidas (solo INI, sin compilar): misma escena con (1) z_quant=1, (2) model_precise=0, (3) ambos; mas una rafaga F8 en el momento del splat para localizar el draw (tex, Z, flags).
+- CORRECCION (usuario, 2026-12-07): el splat NO esta sobre el panel; esta DETRAS DE UN CRISTAL (por eso en DC se ve mas oscuro: lo cubre el cristal). Defecto presente en nuestro repo desde siempre (antes de z_quant/model_precise).
+  Las hipotesis (a)-(c) y las pruebas de INI de arriba quedan DESCARTADAS. Hipotesis vigente: el cristal (translucido) tiene fragmentos con alfa>=128 que escriben Z en la pasada opaca del OT (ALPHA_PASS_OPAQUE) y rechazan el splat
+  que va detras, dando un corte dentado segun triangulos/textura del cristal. Falta confirmarlo con una rafaga F8: alfa de textura, blend, ZMSK, pasada y orden de dibujo del cristal frente al splat.
