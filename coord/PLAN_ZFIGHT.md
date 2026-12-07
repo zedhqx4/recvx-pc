@@ -66,3 +66,13 @@ sin tocar, en la rama `zfight-experimentos` (commit a1743100) por si hace falta 
 ## Decals y cuantizacion (usuario, log 13c1f847, 2026-12-05)
 - Con `z_quant=1` (Z16) un decal mal colocado en el modelo, unos centesimos DETRAS de la pared, se ve (empata en Z16 y gana el dibujado despues: es el "arreglo" de decals). Con `z_quant=0` queda oculto, que es el comportamiento "real" del modelo/juego (en DC tampoco se veria). No se ha visto ningun otro caso; se deja como esta (decision del usuario). Tenerlo presente si se pone `z_quant=0` por defecto: es el unico efecto conocido.
 
+
+## Splat de sangre en sala 3130 (usuario, 2026-12-07) - ANALISIS INICIAL, sin cambios de codigo
+- Escena: cinematica con Claire y la mano amarilla de Steve a la derecha. Un splat de sangre (decal/efecto) aparece CORTADO por el borde del panel de la puerta y con triangulos
+  dentados en el corte. En DC (captura YouTube) se dibuja entero, en estrella, delante del panel. En el repo de aikatore: otro fallo (splat borroso y ancho, no cortado). Segun el usuario "siempre ha estado" en nuestro port.
+- Lectura de la captura: el corte es una linea con dientes de sierra = la INTERSECCION del plano del splat con el plano del panel (parte del splat queda detras). Eso es test de profundidad, no UV.
+- Mecanismo en el renderer (pc_renderer.c ~l.861): la GS siempre hace test GEQUAL; solo cambia ZMSK. Un decal con ABE no escribe Z pero SI se testea contra la pared.
+  Con z_quant=1 (Z16) un decal a pocas centesimas detras empata y gana el dibujado despues; con z_quant=0 (INI actual del usuario) queda oculto (ver "Decals y cuantizacion").
+- Hipotesis a separar (sin confirmar): (a) el splat esta ligeramente DETRAS del panel en los datos y z_quant=0/model_precise=1 lo recortan; (b) el splat es un quad inclinado que realmente cruza el panel
+  (entonces en PS2 tambien se recortaria y DC lo dibuja distinto); (c) es un sprite/efecto cuyo Z viene de otro calculo (ver bhEff_* en effsub4.c).
+- Pruebas pedidas (solo INI, sin compilar): misma escena con (1) z_quant=1, (2) model_precise=0, (3) ambos; mas una rafaga F8 en el momento del splat para localizar el draw (tex, Z, flags).
