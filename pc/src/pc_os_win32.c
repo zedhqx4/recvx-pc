@@ -210,32 +210,6 @@ double pcOsVblankWait(void)
     return pcOsTime();
 }
 
-void pcOsVblankSample(unsigned* refreshes, unsigned* late, unsigned* dropped, unsigned* missed, double* ms_since_vblank)
-{
-    DWM_TIMING_INFO ti;
-    LARGE_INTEGER now, freq;
-
-    *refreshes = *late = *dropped = *missed = 0;
-    *ms_since_vblank = -1.0;
-
-    if (!dwm_timing_info(&ti))
-    {
-        return;
-    }
-
-    QueryPerformanceCounter(&now);
-    QueryPerformanceFrequency(&freq);
-    *refreshes = (unsigned)ti.cRefresh;
-    *late = (unsigned)ti.cFramesLate;
-    *dropped = (unsigned)ti.cFramesDropped;
-    *missed = (unsigned)ti.cFramesMissed;
-
-    if (ti.qpcVBlank != 0 && freq.QuadPart != 0)
-    {
-        *ms_since_vblank = (double)((LONGLONG)now.QuadPart - (LONGLONG)ti.qpcVBlank) * 1000.0 / (double)freq.QuadPart;
-    }
-}
-
 /* ------------------------------------------------------------------------------------------- */
 /* diagnostics: stack traces on crashes and when the game stops presenting frames */
 

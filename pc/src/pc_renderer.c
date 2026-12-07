@@ -518,10 +518,50 @@ static unsigned emit_cpu_calls;
 static double gpu_sum_ms, gpu_max_ms, gpu_sum_verts, gpu_sum_draws, gpu_sum_batches;
 static unsigned gpu_frames;
 
+static int gpu_perf_only;   /* perf_log=1 sin profile_game: se mide la GPU para perf_events.txt pero sin escribir las lineas PROFILE */
+static unsigned gpuq_fid[GPUQ_RING], gpu_begin_count;
+static double perf_gpu_hist[600];
+static int perf_gpu_n;
+
 static int gpu_profile_on(void)
 {
-    if (gpu_prof < 0) gpu_prof = pcGameProfileEnabled() != 0;
+    if (gpu_prof < 0) {
+        gpu_perf_only = pcPerfOn() != 0 && pcGameProfileEnabled() == 0;
+        gpu_prof = pcGameProfileEnabled() != 0 || pcPerfOn() != 0;
+    }
     return gpu_prof;
+}
+
+static int perf_cmp_double(const void* a, const void* b)
+{
+    const double x = *(const double*)a, y = *(const double*)b;
+    return x < y ? -1 : x > y;
+}
+
+/* perf_log: tiempo de GPU de cada frame (GL_TIME_ELAPSED, leido unos frames despues): evento si pasa de 16 ms y resumen cada 600 frames */
+static void perf_gpu_note(int slot, double ms)
+{
+    char detail[160];
+    if (ms > 16.0) {
+        snprintf(detail, sizeof(detail), "frame~%u cpu_scene=%.1f ms verts=%u draws=%u batches=%u", gpuq_fid[slot], gpuq_cpu_span[slot], gpuq_verts[slot], gpuq_draws[slot], gpuq_batches[slot]);
+        pcPerfEvent("gpu_slow", ms, detail);
+    }
+    perf_gpu_hist[perf_gpu_n++] = ms;
+    if (perf_gpu_n >= 600) {
+        int k, over17 = 0, over25 = 0, over33 = 0;
+        double mx = 0.0;
+        for (k = 0; k < perf_gpu_n; k++) {
+            if (perf_gpu_hist[k] > 16.7) over17++;
+            if (perf_gpu_hist[k] > 25.0) over25++;
+            if (perf_gpu_hist[k] > 33.3) over33++;
+            if (perf_gpu_hist[k] > mx) mx = perf_gpu_hist[k];
+        }
+        qsort(perf_gpu_hist, (size_t)perf_gpu_n, sizeof(double), perf_cmp_double);
+        snprintf(detail, sizeof(detail), "600 frames: p50=%.2f p95=%.2f p99=%.2f max=%.2f ms; >16.7ms: %d  >25ms: %d  >33.3ms: %d", perf_gpu_hist[perf_gpu_n / 2],
+                 perf_gpu_hist[perf_gpu_n * 95 / 100], perf_gpu_hist[perf_gpu_n * 99 / 100], mx, over17, over25, over33);
+        pcPerfEvent("gpu_stats", perf_gpu_hist[perf_gpu_n / 2], detail);
+        perf_gpu_n = 0;
+    }
 }
 
 static void gpu_timer_begin(void)
@@ -534,6 +574,7 @@ static void gpu_timer_begin(void)
     if (slot < 0) { gpuq_head = -1; return; }    /* anillo lleno: este frame no se mide */
     if (!gpuq_ts[0][0]) glGenQueries(GPUQ_RING * GPUQ_TS_MAX, &gpuq_ts[0][0]);
     glBeginQuery(GL_TIME_ELAPSED, gpuq_id[slot]);
+    gpuq_fid[slot] = ++gpu_begin_count;
     glQueryCounter(gpuq_ts[slot][0], GL_TIMESTAMP);
     gpuq_ts_n[slot] = 1;
     gpu_cat_cur = GPUCAT_DIRECT;
@@ -579,6 +620,7 @@ static void gpu_timer_end(void)
             double ms;
             glGetQueryObjectui64v(gpuq_id[i], GL_QUERY_RESULT, &ns);
             ms = (double)ns / 1.0e6;
+            if (pcPerfOn()) perf_gpu_note(i, ms);
             {
                 int k;
                 uint64_t prev = 0;
@@ -600,6 +642,7 @@ static void gpu_timer_end(void)
         gpuq_state[i] = 0;
     }
     if (gpu_frames >= 120) {
+        if (!gpu_perf_only) {
         pcLog("PROFILE gpu scene: %.3f ms avg / %.3f ms max over %u frames | per frame: %.0f vertices, %.0f draws, %.0f GL batches | %.1f ns/vertex",
               gpu_sum_ms / gpu_frames, gpu_max_ms, gpu_frames, gpu_sum_verts / gpu_frames, gpu_sum_draws / gpu_frames,
               gpu_sum_batches / gpu_frames, gpu_sum_verts > 0.0 ? gpu_sum_ms * 1.0e6 / gpu_sum_verts : 0.0);
@@ -609,6 +652,7 @@ static void gpu_timer_end(void)
               gpu_cat_ms[GPUCAT_SHADOW] / gpu_frames, gpu_cat_ivl[GPUCAT_SHADOW] / gpu_frames,
               gpu_cat_ms[GPUCAT_RTT] / gpu_frames, gpu_cat_ms[GPUCAT_RTT_CLEAR] / gpu_frames, gpu_cat_ms[GPUCAT_RTT_BLIT] / gpu_frames,
               gpu_cat_ms[GPUCAT_RTT_ALPHA] / gpu_frames, gpu_cat_ivl[GPUCAT_RTT_ALPHA] / gpu_frames, gpu_blit_cpu_ms / gpu_frames, emit_cpu_ms / gpu_frames, (double)emit_cpu_calls / gpu_frames, gpu_cpu_span_sum / gpu_frames);
+        }
         memset(gpu_cat_ms, 0, sizeof(gpu_cat_ms)); memset(gpu_cat_ivl, 0, sizeof(gpu_cat_ivl)); gpu_cpu_span_sum = 0.0; gpu_blit_cpu_ms = 0.0; emit_cpu_ms = 0.0; emit_cpu_calls = 0;
         gpu_sum_ms = gpu_max_ms = gpu_sum_verts = gpu_sum_draws = gpu_sum_batches = 0.0;
         gpu_frames = 0;

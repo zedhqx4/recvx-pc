@@ -26,6 +26,5 @@ void pcOsPerfSleepTake(double* slept_ms, double* worst_overshoot_ms);
 int    pcOsVblankInit(void);                                   /* 1 if DwmFlush / DwmGetCompositionTimingInfo are available */
 double pcOsVblankRefreshHz(void);                              /* exact refresh rate of the composition (e.g. 59.9400 or 60.0000), 0 if unknown */
 double pcOsVblankWait(void);                             /* blocks until the next real vblank; returns pcOsTime() on wake-up, or -1 on failure */
-void   pcOsVblankSample(unsigned* refreshes, unsigned* late, unsigned* dropped, unsigned* missed, double* ms_since_vblank);   /* DWM counters (totals, low 32 bits) and ms since the last vblank */   /* time in pcOsSleep and worst overshoot since the last call */
 
 void* pcOsAllocScratchpad(void);    /* 16 KB at 0x70000000, or NULL */

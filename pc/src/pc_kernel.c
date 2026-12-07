@@ -52,6 +52,17 @@ static int    lock_phase;      /* real vblanks seen since the last virtual one *
 static int    lock_bad;        /* consecutive the vblank wait calls with an implausible duration */
 static double lock_hz;
 static unsigned lock_waits;
+/* perf_log statistics (cheap counters, always kept) */
+static unsigned perf_waits, perf_catchup;
+static double perf_wait_ms, perf_wait_max_ms, perf_late_max_ms, perf_last_tick;
+
+void pcKernelPerfTake(unsigned* waits, double* wait_ms, double* wait_max_ms, unsigned* catchup_ticks, double* late_max_ms, double* last_tick_time)
+{
+    *waits = perf_waits; *wait_ms = perf_wait_ms; *wait_max_ms = perf_wait_max_ms; *catchup_ticks = perf_catchup; *late_max_ms = perf_late_max_ms;
+    *last_tick_time = perf_last_tick;
+    perf_waits = perf_catchup = 0;
+    perf_wait_ms = perf_wait_max_ms = perf_late_max_ms = 0.0;
+}
 
 int pcKernelSetDisplayLock(double display_hz)
 {
@@ -232,10 +243,17 @@ static int run_interrupts(void)
         next_vblank = now;
     }
 
-    while (now >= next_vblank)
     {
-        next_vblank += vblank_period();
-        vblank_count++;
+        int ticks_now = 0;
+        while (now >= next_vblank)
+        {
+            const double late_ms = (now - next_vblank) * 1000.0;
+
+            if (ticks_now++ > 0) perf_catchup++;
+            if (late_ms > perf_late_max_ms) perf_late_max_ms = late_ms;
+            perf_last_tick = now;
+            next_vblank += vblank_period();
+            vblank_count++;
 
         if (intc_enabled[2])
         {
@@ -254,6 +272,7 @@ static int run_interrupts(void)
         }
 
         fired = 1;
+        }
     }
 
     for (i = 0; i < MAX_ALARMS; i++)
@@ -315,6 +334,10 @@ static void kernel_idle_wait(void)
     {
         const double real_period = 1.0 / lock_hz;
         const double t = pcOsVblankWait();
+        {
+            const double w = (pcOsTime() - now) * 1000.0;
+            perf_waits++; perf_wait_ms += w; if (w > perf_wait_max_ms) perf_wait_max_ms = w;
+        }
 
         if (t >= 0.0)
         {
