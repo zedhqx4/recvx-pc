@@ -15,6 +15,14 @@ h = collections.Counter(round(x / (1000.0/60.0)) for x in iv)
 print("histograma (en vsyncs de 16.7 ms):", dict(sorted(h.items())))
 vb = collections.Counter(int(r["vblanks"]) for r in rows if "vblanks" in r)
 if vb: print("vblanks de juego por frame presentado:", dict(sorted(vb.items())))
+if "dwm_refresh" in rows[0]:
+    dr = collections.Counter(int(r["dwm_refresh"]) for r in rows)
+    print("vblanks REALES del monitor entre presentaciones (2 = ritmo correcto, 3 = un frame se mostro un vblank tarde, 1 = adelantado):", dict(sorted(dr.items())))
+    print("DWM: frames tarde=%d perdidos=%d fallados=%d (suma de deltas)" % (sum(int(r["dwm_late"]) for r in rows), sum(int(r["dwm_dropped"]) for r in rows), sum(int(r["dwm_missed"]) for r in rows)))
+    sv = sorted(float(r["since_vblank_ms"]) for r in rows if float(r["since_vblank_ms"]) >= 0)
+    if sv: print("ms desde el ultimo vblank al presentar: p5 %.2f p50 %.2f p95 %.2f (cerca de 0 o de 16.7 = riesgo de saltar de vblank)" % (sv[len(sv)//20], sv[len(sv)//2], sv[len(sv)*19//20]))
+    odd = [r for r in rows if int(r["dwm_refresh"]) != 2]
+    print("frames con dwm_refresh != 2:", len(odd), [(r["frame"], r["dwm_refresh"]) for r in odd[:40]])
 marks=[(i,r) for i,r in enumerate(rows) if r.get("mark")=="1"]
 for i,r in marks:
     print(f"\nMARCA F7 en frame {r['frame']}: intervalos alrededor:", [rows[j]["interval_ms"] for j in range(max(0,i-6),min(len(rows),i+3))], " vblanks:", [rows[j]["vblanks"] for j in range(max(0,i-6),min(len(rows),i+3))])

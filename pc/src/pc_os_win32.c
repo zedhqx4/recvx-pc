@@ -150,6 +150,92 @@ void pcOsSleep(double seconds)
 }
 
 /* ------------------------------------------------------------------------------------------- */
+/* display timing through the desktop compositor (dwmapi.dll is loaded dynamically: no extra import library) */
+#include <dwmapi.h>
+
+typedef HRESULT (WINAPI *PcDwmFlushFn)(void);
+typedef HRESULT (WINAPI *PcDwmTimingFn)(HWND, DWM_TIMING_INFO*);
+static PcDwmFlushFn pc_dwm_flush;
+static PcDwmTimingFn pc_dwm_timing;
+
+int pcOsDwmInit(void)
+{
+    HMODULE m;
+
+    if (pc_dwm_flush && pc_dwm_timing)
+    {
+        return 1;
+    }
+
+    m = LoadLibraryA("dwmapi.dll");
+    if (m == NULL)
+    {
+        return 0;
+    }
+
+    pc_dwm_flush = (PcDwmFlushFn)(void*)GetProcAddress(m, "DwmFlush");
+    pc_dwm_timing = (PcDwmTimingFn)(void*)GetProcAddress(m, "DwmGetCompositionTimingInfo");
+
+    return (pc_dwm_flush != NULL && pc_dwm_timing != NULL);
+}
+
+static int dwm_timing_info(DWM_TIMING_INFO* ti)
+{
+    memset(ti, 0, sizeof(*ti));
+    ti->cbSize = (UINT32)sizeof(*ti);
+
+    return pc_dwm_timing != NULL && SUCCEEDED(pc_dwm_timing(NULL, ti));
+}
+
+double pcOsDwmRefreshHz(void)
+{
+    DWM_TIMING_INFO ti;
+
+    if (!dwm_timing_info(&ti) || ti.rateRefresh.uiDenominator == 0)
+    {
+        return 0.0;
+    }
+
+    return (double)ti.rateRefresh.uiNumerator / (double)ti.rateRefresh.uiDenominator;
+}
+
+double pcOsDwmWaitVblank(void)
+{
+    if (pc_dwm_flush == NULL || FAILED(pc_dwm_flush()))
+    {
+        return -1.0;
+    }
+
+    return pcOsTime();
+}
+
+void pcOsDwmSample(unsigned* refreshes, unsigned* late, unsigned* dropped, unsigned* missed, double* ms_since_vblank)
+{
+    DWM_TIMING_INFO ti;
+    LARGE_INTEGER now, freq;
+
+    *refreshes = *late = *dropped = *missed = 0;
+    *ms_since_vblank = -1.0;
+
+    if (!dwm_timing_info(&ti))
+    {
+        return;
+    }
+
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    *refreshes = (unsigned)ti.cRefresh;
+    *late = (unsigned)ti.cFramesLate;
+    *dropped = (unsigned)ti.cFramesDropped;
+    *missed = (unsigned)ti.cFramesMissed;
+
+    if (ti.qpcVBlank != 0 && freq.QuadPart != 0)
+    {
+        *ms_since_vblank = (double)((LONGLONG)now.QuadPart - (LONGLONG)ti.qpcVBlank) * 1000.0 / (double)freq.QuadPart;
+    }
+}
+
+/* ------------------------------------------------------------------------------------------- */
 /* diagnostics: stack traces on crashes and when the game stops presenting frames */
 
 #include <dbghelp.h>

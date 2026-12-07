@@ -22,7 +22,8 @@ static unsigned int frames;   /* frames presented */
 static struct { double last, sum, worst, swap, present; int n; } frame_time;
 /* perf_log=1: un CSV con una fila por frame (perf_frames.csv junto al exe). Sin cambios de comportamiento. */
 static struct { int on; FILE* f; double t0, present_ms, swap_ms; int mark; unsigned last_vblank; double pump_ms, misc_ms, flush_ms, rpresent_ms;
-              double cyc_last; double init_t; FILE* ev; SDL_Mutex* ev_lock; int env_done; long dry_last; } perf;
+              double cyc_last; double init_t; FILE* ev; SDL_Mutex* ev_lock; int env_done; long dry_last;
+              unsigned dwm_r, dwm_late, dwm_drop, dwm_miss; int dwm_have; int lock_k; } perf;
 static int pcRenderScale = 3;
 static float pcRenderScaleX = 3.0f;
 static float pcRenderScaleY = 3.0f;
@@ -825,6 +826,20 @@ void pcVideoInit(void)
         }
     }
 
+    /* INI vsync_lock=1 (opt-in, needs vsync=1): the game's virtual VBLANK follows the monitor's real refresh instead of a free-running 59.94 Hz timer */
+    perf.lock_k = 0;
+    if (video_cfg.vsync && pcIniGetInt("vsync_lock", 0) != 0)
+    {
+        if (pcOsDwmInit())
+        {
+            perf.lock_k = pcKernelSetDisplayLock(pcOsDwmRefreshHz());
+        }
+        else
+        {
+            pcLog("vsync_lock: dwmapi.dll not available");
+        }
+    }
+
     pcOsStartupLog("pcVideoInit: initializing native OpenGL renderer");
     if (!pcRendererInit(PS2_WIDTH, PS2_HEIGHT))
     {
@@ -1046,6 +1061,11 @@ static void perf_write_env(void)
     }
 
     pcRendererPerfInfo(info, (int)sizeof(info));
+    {
+        const SDL_DisplayMode* dm = (window != NULL) ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window)) : NULL;
+        fprintf(f, "display: DWM refresh %.4f Hz, SDL mode %.4f Hz, vsync=%d, vsync_lock active=%d (real vblanks per game vblank)\n", pcOsDwmInit() ? pcOsDwmRefreshHz() : 0.0,
+                dm ? (double)dm->refresh_rate : 0.0, video_cfg.vsync, perf.lock_k);
+    }
     fprintf(f, "version %s\nplatform %s  cpus %d  ram %d MB\n%s\n", RECVX_VERSION_STR, SDL_GetPlatform(), SDL_GetNumLogicalCPUCores(),
             SDL_GetSystemRAM(), info);
 
@@ -1131,7 +1151,7 @@ void pcVideoPresent(void)
                     pcPlatformExeDir(path, sizeof(path) - 32);
                     strcat(path, "/perf_frames.csv");
                     perf.f = fopen(path, "w");
-                    if (perf.f) fprintf(perf.f, "frame,t_ms,interval_ms,outside_present_ms,present_ms,swap_ms,tex_uploads,tex_kb,render_w,render_h,vblanks,mark,pump_ms,misc_ms,flush_ms,rpresent_ms,cpu_mcyc,sleep_ms,sleep_over_ms,work_ms,faults,ws_mb,audio_dry,slow\n");
+                    if (perf.f) fprintf(perf.f, "frame,t_ms,interval_ms,outside_present_ms,present_ms,swap_ms,tex_uploads,tex_kb,render_w,render_h,vblanks,mark,pump_ms,misc_ms,flush_ms,rpresent_ms,cpu_mcyc,sleep_ms,sleep_over_ms,work_ms,faults,ws_mb,audio_dry,slow,dwm_refresh,dwm_late,dwm_dropped,dwm_missed,since_vblank_ms\n");
                     perf.t0 = perf.init_t;
                 }
                 unsigned vb = pcKernelVblankCount();
@@ -1140,6 +1160,7 @@ void pcVideoPresent(void)
                 unsigned faults, ws_kb;
                 long dry_now = 0;
                 int vv;
+                unsigned dwm_d[4]; double dwm_since;
                 extern long pcAudioStarved(int v);
 
                 for (vv = 0; vv < 16; vv++) dry_now += pcAudioStarved(vv);
@@ -1149,11 +1170,20 @@ void pcVideoPresent(void)
                 pcOsProcMem(&faults, &ws_kb);
                 if (!perf.env_done) perf_write_env();
                 pcRendererPerfTake(&up, &kb, &rw, &rh);
+                {
+                    unsigned dr, dl, dd, dm;
+                    double since;
+                    if (pcOsDwmInit()) pcOsDwmSample(&dr, &dl, &dd, &dm, &since); else { dr = dl = dd = dm = 0; since = -1.0; }
+                    dwm_d[0] = perf.dwm_have ? dr - perf.dwm_r : 0; dwm_d[1] = perf.dwm_have ? dl - perf.dwm_late : 0;
+                    dwm_d[2] = perf.dwm_have ? dd - perf.dwm_drop : 0; dwm_d[3] = perf.dwm_have ? dm - perf.dwm_miss : 0;
+                    perf.dwm_r = dr; perf.dwm_late = dl; perf.dwm_drop = dd; perf.dwm_miss = dm; perf.dwm_have = 1;
+                    dwm_since = since;
+                }
                 if (perf.f)
-                    fprintf(perf.f, "%u,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%u,%d,%d,%u,%d,%.2f,%.2f,%.2f,%.2f,%.1f,%.2f,%.2f,%.2f,%u,%u,%ld,%d\n", frames, (now - perf.t0) * 1000.0, d * 1000.0,
+                    fprintf(perf.f, "%u,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%u,%d,%d,%u,%d,%.2f,%.2f,%.2f,%.2f,%.1f,%.2f,%.2f,%.2f,%u,%u,%ld,%d,%u,%u,%u,%u,%.2f\n", frames, (now - perf.t0) * 1000.0, d * 1000.0,
                             outside < 0.0 ? 0.0 : outside, perf.present_ms, perf.swap_ms, up, kb, rw, rh, vb - perf.last_vblank, perf.mark, perf.pump_ms, perf.misc_ms, perf.flush_ms, perf.rpresent_ms,
                             cyc_delta, slept, over, (outside < 0.0 ? 0.0 : outside) - slept, faults, ws_kb / 1024u, dry_now - perf.dry_last,
-                            d * 1000.0 > 45.0);
+                            d * 1000.0 > 45.0, dwm_d[0], dwm_d[1], dwm_d[2], dwm_d[3], dwm_since);
                 perf.dry_last = dry_now;
                 perf.last_vblank = vb;
                 perf.mark = 0;
