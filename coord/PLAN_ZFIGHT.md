@@ -79,3 +79,9 @@ sin tocar, en la rama `zfight-experimentos` (commit a1743100) por si hace falta 
 - CORRECCION (usuario, 2026-12-07): el splat NO esta sobre el panel; esta DETRAS DE UN CRISTAL (por eso en DC se ve mas oscuro: lo cubre el cristal). Defecto presente en nuestro repo desde siempre (antes de z_quant/model_precise).
   Las hipotesis (a)-(c) y las pruebas de INI de arriba quedan DESCARTADAS. Hipotesis vigente: el cristal (translucido) tiene fragmentos con alfa>=128 que escriben Z en la pasada opaca del OT (ALPHA_PASS_OPAQUE) y rechazan el splat
   que va detras, dando un corte dentado segun triangulos/textura del cristal. Falta confirmarlo con una rafaga F8: alfa de textura, blend, ZMSK, pasada y orden de dibujo del cristal frente al splat.
+- Datos del F8 (log f0fe9e63, dos rafagas: renderer frames 4717 y 8653):
+  * Splat = piezas en el OT con texturas 57 (256), 436 (128), 437 (64), 438 (32), tiras topo=0x5 de 3-20 vertices, alfa 128, dep=1/0 (test de Z, SIN escritura). Z (w) ~3.6-6 en la rafaga 1, ~9-10.7 en la 2.
+  * CRISTAL = textura 399 (128x128), alfa 63.75 (0.5), topo=0x4, dep=1/0, en el OT: quads de pantalla completa en vertical (y 1808..2288) inclinados: w de 3.0 (derecha) a 11.5-18.9 (izquierda).
+    Solo aparece en la rafaga 2 (la 1 no tiene tex 399 en el OT). Cubo del OT (ascendente = lejos->cerca): cristal lejano 740, splat 777-899, cristal cercano 1791 => el cristal se dibuja DESPUES del splat (oscurece), correcto.
+  * La textura 434 (313 draws directos en ambas rafagas, Z escribible) NO es el splat: es geometria fija (probablemente Claire).
+  * Aun sin explicar el recorte: el splat (dep=1/0) se testea contra el Z de lo opaco; en su zona izquierda hay draws directos (tex 59 etc., w<10.5) que escriben Z. Falta confirmar con la captura de la rafaga 2.
