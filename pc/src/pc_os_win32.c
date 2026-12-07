@@ -152,13 +152,14 @@ void pcOsSleep(double seconds)
 /* ------------------------------------------------------------------------------------------- */
 /* display timing through the desktop compositor (dwmapi.dll is loaded dynamically: no extra import library) */
 #include <dwmapi.h>
+#undef small   /* rpcndr.h (pulled in by dwmapi.h) defines "small" as char, which breaks the HICON small variable in pcOsSetWindowIcon */
 
 typedef HRESULT (WINAPI *PcDwmFlushFn)(void);
 typedef HRESULT (WINAPI *PcDwmTimingFn)(HWND, DWM_TIMING_INFO*);
 static PcDwmFlushFn pc_dwm_flush;
 static PcDwmTimingFn pc_dwm_timing;
 
-int pcOsDwmInit(void)
+int pcOsVblankInit(void)
 {
     HMODULE m;
 
@@ -187,7 +188,7 @@ static int dwm_timing_info(DWM_TIMING_INFO* ti)
     return pc_dwm_timing != NULL && SUCCEEDED(pc_dwm_timing(NULL, ti));
 }
 
-double pcOsDwmRefreshHz(void)
+double pcOsVblankRefreshHz(void)
 {
     DWM_TIMING_INFO ti;
 
@@ -199,7 +200,7 @@ double pcOsDwmRefreshHz(void)
     return (double)ti.rateRefresh.uiNumerator / (double)ti.rateRefresh.uiDenominator;
 }
 
-double pcOsDwmWaitVblank(void)
+double pcOsVblankWait(void)
 {
     if (pc_dwm_flush == NULL || FAILED(pc_dwm_flush()))
     {
@@ -209,7 +210,7 @@ double pcOsDwmWaitVblank(void)
     return pcOsTime();
 }
 
-void pcOsDwmSample(unsigned* refreshes, unsigned* late, unsigned* dropped, unsigned* missed, double* ms_since_vblank)
+void pcOsVblankSample(unsigned* refreshes, unsigned* late, unsigned* dropped, unsigned* missed, double* ms_since_vblank)
 {
     DWM_TIMING_INFO ti;
     LARGE_INTEGER now, freq;

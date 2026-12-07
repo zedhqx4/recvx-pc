@@ -47,9 +47,9 @@ int pcFastForward;
 
 /* vsync_lock: the virtual VBLANK follows the real one (see pcKernelSetDisplayLock) */
 static int    lock_k;          /* real vblanks per virtual vblank, 0 = free-running 59.94 Hz timer */
-static int    lock_ok;         /* 1 while DwmFlush behaves (blocks about one refresh) */
+static int    lock_ok;         /* 1 while the vblank wait behaves (blocks about one refresh) */
 static int    lock_phase;      /* real vblanks seen since the last virtual one */
-static int    lock_bad;        /* consecutive DwmFlush calls with an implausible duration */
+static int    lock_bad;        /* consecutive the vblank wait calls with an implausible duration */
 static double lock_hz;
 static unsigned lock_waits;
 
@@ -71,9 +71,9 @@ int pcKernelSetDisplayLock(double display_hz)
         return 0;
     }
 
-    if (!pcOsDwmInit())
+    if (!pcOsVblankInit())
     {
-        pcLog("vsync_lock: DwmFlush not available, keeping the software timer");
+        pcLog("vsync_lock: no real-vblank source on this platform, keeping the software timer");
         return 0;
     }
 
@@ -304,7 +304,7 @@ static void switch_to(int tid)
     (void)from;
 }
 
-/* Sleep until the next interrupt. With vsync_lock, when that interrupt is the VBLANK the wait is a REAL vertical blank (DwmFlush) and the
+/* Sleep until the next interrupt. With vsync_lock, when that interrupt is the VBLANK the wait is a REAL vertical blank (pcOsVblankWait) and the
  * virtual VBLANK is re-anchored to it, so the game clock has the display's exact period and phase instead of drifting against it. */
 static void kernel_idle_wait(void)
 {
@@ -314,7 +314,7 @@ static void kernel_idle_wait(void)
     if (lock_active() && ne >= next_vblank && (next_vblank - now) < 1.5 * ((double)lock_k / lock_hz))
     {
         const double real_period = 1.0 / lock_hz;
-        const double t = pcOsDwmWaitVblank();
+        const double t = pcOsVblankWait();
 
         if (t >= 0.0)
         {
@@ -327,7 +327,7 @@ static void kernel_idle_wait(void)
                 if (++lock_bad >= 5)
                 {
                     lock_ok = 0;
-                    pcLog("vsync_lock: DwmFlush returned after %.2f ms %d times in a row, back to the software timer", dur * 1000.0, lock_bad);
+                    pcLog("vsync_lock: vblank wait returned after %.2f ms %d times in a row, back to the software timer", dur * 1000.0, lock_bad);
                     next_vblank = t;
                 }
             }
@@ -346,7 +346,7 @@ static void kernel_idle_wait(void)
         }
 
         lock_ok = 0;
-        pcLog("vsync_lock: DwmFlush failed, back to the software timer");
+        pcLog("vsync_lock: vblank wait failed, back to the software timer");
     }
 
     pcOsSleep(ne - now);

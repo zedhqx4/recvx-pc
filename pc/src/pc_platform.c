@@ -830,9 +830,9 @@ void pcVideoInit(void)
     perf.lock_k = 0;
     if (video_cfg.vsync && pcIniGetInt("vsync_lock", 0) != 0)
     {
-        if (pcOsDwmInit())
+        if (pcOsVblankInit())
         {
-            perf.lock_k = pcKernelSetDisplayLock(pcOsDwmRefreshHz());
+            perf.lock_k = pcKernelSetDisplayLock(pcOsVblankRefreshHz());
         }
         else
         {
@@ -1063,7 +1063,7 @@ static void perf_write_env(void)
     pcRendererPerfInfo(info, (int)sizeof(info));
     {
         const SDL_DisplayMode* dm = (window != NULL) ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window)) : NULL;
-        fprintf(f, "display: DWM refresh %.4f Hz, SDL mode %.4f Hz, vsync=%d, vsync_lock active=%d (real vblanks per game vblank)\n", pcOsDwmInit() ? pcOsDwmRefreshHz() : 0.0,
+        fprintf(f, "display: DWM refresh %.4f Hz, SDL mode %.4f Hz, vsync=%d, vsync_lock active=%d (real vblanks per game vblank)\n", pcOsVblankInit() ? pcOsVblankRefreshHz() : 0.0,
                 dm ? (double)dm->refresh_rate : 0.0, video_cfg.vsync, perf.lock_k);
     }
     fprintf(f, "version %s\nplatform %s  cpus %d  ram %d MB\n%s\n", RECVX_VERSION_STR, SDL_GetPlatform(), SDL_GetNumLogicalCPUCores(),
@@ -1173,7 +1173,7 @@ void pcVideoPresent(void)
                 {
                     unsigned dr, dl, dd, dm;
                     double since;
-                    if (pcOsDwmInit()) pcOsDwmSample(&dr, &dl, &dd, &dm, &since); else { dr = dl = dd = dm = 0; since = -1.0; }
+                    if (pcOsVblankInit()) pcOsVblankSample(&dr, &dl, &dd, &dm, &since); else { dr = dl = dd = dm = 0; since = -1.0; }
                     dwm_d[0] = perf.dwm_have ? dr - perf.dwm_r : 0; dwm_d[1] = perf.dwm_have ? dl - perf.dwm_late : 0;
                     dwm_d[2] = perf.dwm_have ? dd - perf.dwm_drop : 0; dwm_d[3] = perf.dwm_have ? dm - perf.dwm_miss : 0;
                     perf.dwm_r = dr; perf.dwm_late = dl; perf.dwm_drop = dd; perf.dwm_miss = dm; perf.dwm_have = 1;

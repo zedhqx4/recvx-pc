@@ -20,10 +20,12 @@ void pcOsPerfWatch(void);                                   /* starts the fast s
 double pcOsThreadMcycles(void);                             /* millions of CPU cycles used so far by the calling thread (0 if unknown); double: this header is included by game code where "long" is a macro */
 void pcOsProcMem(unsigned* page_faults, unsigned* working_set_kb);
 void pcOsPerfSleepTake(double* slept_ms, double* worst_overshoot_ms);
-/* display timing (DWM, loaded dynamically): the game's virtual VBLANK can follow the monitor's real vertical blank. "long" is avoided: game code includes this header. */
-int    pcOsDwmInit(void);                                   /* 1 if DwmFlush / DwmGetCompositionTimingInfo are available */
-double pcOsDwmRefreshHz(void);                              /* exact refresh rate of the composition (e.g. 59.9400 or 60.0000), 0 if unknown */
-double pcOsDwmWaitVblank(void);                             /* blocks until the next real vblank; returns pcOsTime() on wake-up, or -1 on failure */
-void   pcOsDwmSample(unsigned* refreshes, unsigned* late, unsigned* dropped, unsigned* missed, double* ms_since_vblank);   /* DWM counters (totals, low 32 bits) and ms since the last vblank */   /* time in pcOsSleep and worst overshoot since the last call */
+/* Real vertical-blank source for vsync_lock (one backend per OS; the kernel only uses these four calls). A backend that cannot provide it returns
+ * 0 / 0.0 / -1 and the game keeps the 59.94 Hz software timer. Windows: DWM (pc_os_win32.c, dwmapi.dll loaded dynamically). Planned: Linux/Wayland
+ * frame callbacks or GLX_SGI_video_sync, macOS CVDisplayLink, Android Choreographer, PS Vita sceDisplayWaitVblankStart. "long" is avoided: game code includes this header. */
+int    pcOsVblankInit(void);                                   /* 1 if DwmFlush / DwmGetCompositionTimingInfo are available */
+double pcOsVblankRefreshHz(void);                              /* exact refresh rate of the composition (e.g. 59.9400 or 60.0000), 0 if unknown */
+double pcOsVblankWait(void);                             /* blocks until the next real vblank; returns pcOsTime() on wake-up, or -1 on failure */
+void   pcOsVblankSample(unsigned* refreshes, unsigned* late, unsigned* dropped, unsigned* missed, double* ms_since_vblank);   /* DWM counters (totals, low 32 bits) and ms since the last vblank */   /* time in pcOsSleep and worst overshoot since the last call */
 
 void* pcOsAllocScratchpad(void);    /* 16 KB at 0x70000000, or NULL */
