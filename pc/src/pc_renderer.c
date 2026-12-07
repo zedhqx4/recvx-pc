@@ -1684,11 +1684,37 @@ unsigned int pcRendererLoadTextureRGBA(const unsigned char* rgba, int width, int
     GLuint texture = 0;
     batch_flush();
     if (!ready || !rgba || width <= 0 || height <= 0) return 0;
+    while (glGetError() != 0) {}   /* errores anteriores de otro codigo: no se atribuyen a esta subida */
     glGenTextures(1, &texture);
     glBindTexture(GL_TEXTURE_2D, texture);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     perf_tex_uploads++; perf_tex_kb += (unsigned)(width * height / 256);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    {
+        /* Verificacion de la subida: si el driver falla (p. ej. memoria de video llena por otro programa) la textura queda sin datos y,
+         * cacheada, se veria vacia hasta cambiar de sala. Con error se descarta y se devuelve 0: el cargador no la guarda y el juego
+         * la vuelve a pedir en el siguiente frame. tex_verify=1 ademas lee la textura de vuelta y la compara (bloquea la GPU: opcional). */
+        static int verify = -1;
+        GLenum err = glGetError();
+        int bad = err != 0;
+        if (verify < 0) verify = pcIniGetInt("tex_verify", 0) != 0;
+        if (!bad && verify) {
+            unsigned char* back = (unsigned char*)malloc((size_t)width * (size_t)height * 4u);
+            if (back) {
+                glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, back);
+                if (glGetError() != 0 || memcmp(back, rgba, (size_t)width * (size_t)height * 4u) != 0) { bad = 1; err = 0xFFFF; }
+                free(back);
+            }
+        }
+        if (bad) {
+            char detail[96];
+            snprintf(detail, sizeof(detail), "glerr=0x%x %dx%d", (unsigned)err, width, height);
+            pcPerfEvent("texture_upload_failed", 0.0, detail);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glDeleteTextures(1, &texture);
+            return 0;
+        }
+    }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear ? GL_LINEAR : GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);

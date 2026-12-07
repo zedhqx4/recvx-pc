@@ -134,6 +134,7 @@ typedef ptrdiff_t GLintptr;
     X(void, glReadPixels, (GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type, void* data)) \
     X(void, glPixelStorei, (GLenum p, GLint v)) \
     X(GLenum, glGetError, (void)) \
+    X(void, glGetTexImage, (GLenum target, GLint level, GLenum format, GLenum type, void* pixels)) \
     X(void, glGetIntegerv, (GLenum pname, GLint* data)) \
     X(const GLubyte*, glGetString, (GLenum name)) \
     X(void, glGenQueries, (GLsizei n, GLuint* ids)) \
@@ -209,6 +210,7 @@ PC_GL_FUNCS(PC_GL_DECLARE)
 #define glReadPixels pc_glReadPixels
 #define glPixelStorei pc_glPixelStorei
 #define glGetError pc_glGetError
+#define glGetTexImage pc_glGetTexImage
 #define glGetIntegerv pc_glGetIntegerv
 #define glGetString pc_glGetString
 #define glGenQueries pc_glGenQueries

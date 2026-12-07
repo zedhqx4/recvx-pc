@@ -618,6 +618,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
     int linear = 1, wrap_u = 1, wrap_v = 1;
     int clut_in_vram = 0;
     double bind_t0 = 0.0;
+    int decoded_ok;
 
     if (addr == NULL || addr->texinfo.texsurface.pSurface == NULL) {
         pcRendererBindTexture(0);
@@ -720,7 +721,30 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         }
         rgba = (unsigned char*)malloc(pixels * 4u);
         if (rgba == NULL) return 0;
-        if (!decode_tim2(ext, ph, image, clut, clut_in_vram, rgba)) {
+        {
+            /* Doble comprobacion: tras decodificar, la imagen y la paleta de origen deben seguir dando el mismo hash que antes de decodificar
+             * (si el juego las estaba escribiendo, se decodifico un estado a medias). Hasta 3 intentos; si no se estabiliza no se cachea y el
+             * juego la vuelve a pedir en el siguiente frame. */
+            int attempt, stable = 0;
+            decoded_ok = 0;
+            for (attempt = 0; attempt < 3 && !stable; attempt++) {
+                decoded_ok = decode_tim2(ext, ph, image, clut, clut_in_vram, rgba);
+                if (!decoded_ok) break;
+                if (hash_bytes(image, image_size) == ih && hash_bytes(clut, clut_size) == ch) stable = 1;
+                else {
+                    ih = hash_bytes(image, image_size);
+                    ch = hash_bytes(clut, clut_size);
+                    image_hash_memo[(unsigned int)(((uintptr_t)image >> 4) % IMAGE_HASH_MEMO_N)].valid = 0;
+                }
+            }
+            if (decoded_ok && !stable) {
+                free(rgba);
+                pcRendererBindTexture(0);
+                pcPerfEvent("texture_unstable", 0.0, "source changed while decoding");
+                return 0;
+            }
+        }
+        if (!decoded_ok) {
             free(rgba);
             pcRendererBindTexture(0);
             if (log_once(gindex, 4))
