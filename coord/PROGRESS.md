@@ -92,3 +92,6 @@ El usuario esta harto de repetir pruebas por falta de datos. perf_log=1 ahora re
 
 ## 0.9.261 (perf-profile) - fix de compilacion en MSVC
 CI: pc_os.h(20) error C2632 '__int64' followed by 'long' (game.c, main.c, njloop.c, pc_system.c): pc_os.h lo incluye el codigo del juego, donde `long` es una macro a __int64, asi que `unsigned long long` falla. pcOsThreadCycles() (u64) -> pcOsThreadMcycles() (double, millones de ciclos). Regla: en cabeceras que ve el codigo del juego no usar `long`/`long long`. La columna cpu_mcyc del CSV pasa a decimal (%.1f).
+
+## 0.9.262 (perf-profile): enlace en CI
+`SDL_GetNumLogicalCPUs` no existe en SDL3 (se llama `SDL_GetNumLogicalCPUCores`); `perf_write_env` lo usaba -> "1 unresolved symbols" al enlazar. Regla: toda API de SDL nueva se verifica contra los encabezados de SDL3 (3.4.x) antes de usarla, no por memoria de SDL2.

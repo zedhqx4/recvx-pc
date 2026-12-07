@@ -1046,7 +1046,7 @@ static void perf_write_env(void)
     }
 
     pcRendererPerfInfo(info, (int)sizeof(info));
-    fprintf(f, "version %s\nplatform %s  cpus %d  ram %d MB\n%s\n", RECVX_VERSION_STR, SDL_GetPlatform(), SDL_GetNumLogicalCPUs(),
+    fprintf(f, "version %s\nplatform %s  cpus %d  ram %d MB\n%s\n", RECVX_VERSION_STR, SDL_GetPlatform(), SDL_GetNumLogicalCPUCores(),
             SDL_GetSystemRAM(), info);
 
     pcPlatformExeDir(path, (int)sizeof(path) - 32);
