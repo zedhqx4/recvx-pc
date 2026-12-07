@@ -7,6 +7,8 @@ void pcLog(const char* fmt, ...);
 void pcLogFlush(void);
 int pcPerfOn(void);      /* INI perf_log=1 */
 void pcPerfEvent(const char* what, double ms, const char* detail);   /* line in perf_events.txt (thread safe; no-op unless perf_log=1) */
+int pcLogOn(void);      /* INI log=1 */
+int pcLogDebug(void);   /* INI log_debug=1: logs de diagnostico periodicos (apagado por defecto) */
 void pcPlatformFatal(const char* fmt, ...);
 /* The game files are missing: offer to open recvx-config.exe to set the game up, then quit. */
 void pcPlatformNotSetUp(void);

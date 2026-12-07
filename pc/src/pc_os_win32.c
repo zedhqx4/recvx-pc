@@ -442,6 +442,18 @@ void pcOsStartupLog(const char* message)
 
     if (strlen(path) + sizeof("recvx-startup.log") >= sizeof(path))
         return;
+    {   /* sin "log=1" en recvx.ini no se escribe nada */
+        static int on = -1;
+        extern int pcIniFileGetInt(const char* ini, const char* key, int def);
+        if (on < 0)
+        {
+            char ini[1100];
+            snprintf(ini, sizeof(ini), "%srecvx.ini", path);
+            on = pcIniFileGetInt(ini, "log", 0) != 0;
+        }
+        if (!on)
+            return;
+    }
     strcat(path, "recvx-startup.log");
 
     file = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,

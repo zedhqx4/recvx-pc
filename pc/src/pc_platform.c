@@ -203,9 +203,29 @@ void pcLogFlush(void)
 /* ------------------------------------------------------------------------------------------- */
 /* logging */
 
+/* INI log=1: escribe recvx.log. Sin esa linea no se escribe nada (ni log ni recvx-startup.log), salvo errores FATAL. */
+int pcLogOn(void)
+{
+    static int v = -1;
+    if (v < 0) v = pcIniGetInt("log", 0) != 0;
+    return v;
+}
+
+int pcLogDebug(void)
+{
+    static int v = -1;
+    if (v < 0) v = pcLogOn() && pcIniGetInt("log_debug", 0) != 0;
+    return v;
+}
+
 void pcLog(const char* fmt, ...)
 {
     va_list ap;
+
+    if (!pcLogOn() && strncmp(fmt, "FATAL", 5) != 0)
+    {
+        return;
+    }
 
     if (log_file == NULL)
     {
@@ -1230,7 +1250,7 @@ void pcVideoPresent(void)
         }
         {
             extern void pcGameStateLog(void);
-            pcGameStateLog();
+            if (pcLogDebug()) pcGameStateLog();
             }
         last_report = SDL_GetTicks();
     }

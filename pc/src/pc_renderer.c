@@ -667,12 +667,12 @@ void pcRendererBeginFrame(void)
     if (!ready) return;
     frame_number++;
     if (debug_magenta < 0) { const char* e = getenv("RECVX_CLEAR_DEBUG"); debug_magenta = (e && *e && *e != '0'); }
-    if (frame_number % 120 == 0) {
+    if (pcLogDebug() && frame_number % 120 == 0) {
         /* A frame with 0 draws means the problem is before the renderer; >0 means it is in the renderer. */
         pcLog("native renderer: last frame draws=%u (GL batches=%u) (2D/screen-space=%u) vertices=%u queued_blend=%u",
               stat_immediate, stat_batches, stat_screen_space, stat_vertices, stat_queued);
     }
-    if (frame_number % 120 == 0 && alpha_histogram_used) {
+    if (pcLogDebug() && frame_number % 120 == 0 && alpha_histogram_used) {
         char line[ALPHA_HISTOGRAM * 28 + 1];
         int k, len = 0;
         line[0] = 0;
@@ -1138,7 +1138,7 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
     typedef char pc_vertex_layout_check[(sizeof(PcNativeVertex) == sizeof(NativeGpuVertex)) ? 1 : -1];
     upload = (NativeGpuVertex*)vertices;
     stat_immediate++; stat_vertices += (unsigned)count; if (state && state->screen_space) stat_screen_space++;
-    if (((frame_number % 120 == 119 && stat_immediate <= 150) || (burst_remaining > 0 && burst_index < 2 && stat_immediate <= 2500)) && state) {
+    if (((pcLogDebug() && frame_number % 120 == 119 && stat_immediate <= 150) || (burst_remaining > 0 && burst_index < 2 && stat_immediate <= 2500)) && state) {
         const PcNativeVertex* last = &vertices[count - 1];
         pcLog("native draw #%u: topo=0x%x n=%d tex=%u(%gx%g) fn=%d ta=%d textured=%d blend=%d screen=%d depth=%d/%d scissor=%d v0=(%.1f,%.1f,%.3f) vN=(%.1f,%.1f) uv0=(%.1f,%.1f) uvN=(%.1f,%.1f) rgba=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f",
               stat_immediate, (unsigned)topology, count, state->texture, state->texture_width, state->texture_height,
@@ -1448,7 +1448,7 @@ static void flush_transparent(int two_pass)
             NativeQueuedDraw* item = &transparent_queue[i];
             draw_queued_item(item, ALPHA_PASS_OPAQUE);
             if (item->state.blend && item_may_be_translucent(item)) draw_queued_item(item, ALPHA_PASS_TRANSLUCENT);
-            else if (item->state.blend && item->state.textured && skipped_logs < 24) {
+            else if (pcLogDebug() && item->state.blend && item->state.textured && skipped_logs < 24) {
                 skipped_logs++;
                 pcLog("OT: mitad translucida OMITIDA tex=%u(%gx%g) ta=%d", item->state.texture, item->state.texture_width, item->state.texture_height, item->state.texture_alpha);
             }
@@ -1662,7 +1662,7 @@ static void log_texture_alpha(const char* what, GLuint id, const unsigned char* 
 {
     static int logged;
     size_t i, n = (size_t)width * (size_t)height, zero = 0, partial = 0;
-    if (logged >= 900) return;
+    if (!pcLogDebug() || logged >= 900) return;   /* ademas evita recorrer todos los pixeles de cada textura subida */
     logged++;
     for (i = 0; i < n; i++) {
         unsigned char a = rgba[i * 4 + 3];
