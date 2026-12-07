@@ -14,6 +14,21 @@
 #define GL_DEPTH_ATTACHMENT 0x8D00
 #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
 #endif
+#ifndef GL_COLOR_ATTACHMENT1
+#define GL_COLOR_ATTACHMENT1 0x8CE1
+#endif
+#ifndef GL_R8
+#define GL_R8 0x8229
+#endif
+#ifndef GL_RED
+#define GL_RED 0x1903
+#endif
+#ifndef GL_NONE
+#define GL_NONE 0
+#endif
+#ifndef GL_COLOR
+#define GL_COLOR 0x1800
+#endif
 #ifndef GL_ARRAY_BUFFER
 #define GL_ARRAY_BUFFER 0x8892
 #define GL_STREAM_DRAW 0x88E0
@@ -95,6 +110,10 @@ typedef ptrdiff_t GLintptr;
     X(void, glClear, (GLbitfield m)) \
     X(void, glClearColor, (GLfloat r, GLfloat g, GLfloat b, GLfloat a)) \
     X(void, glClearDepth, (GLdouble d)) \
+    X(void, glColorMaski, (GLuint index, GLboolean r, GLboolean g, GLboolean b, GLboolean a)) \
+    X(void, glDrawBuffers, (GLsizei n, const GLenum* bufs)) \
+    X(void, glClearBufferfv, (GLenum buffer, GLint drawbuffer, const GLfloat* value)) \
+    X(void, glGetTexImage, (GLenum target, GLint level, GLenum format, GLenum type, void* pixels)) \
     X(GLuint, glCreateShader, (GLenum type)) \
     X(void, glShaderSource, (GLuint s, GLsizei n, const GLchar* const* src, const GLint* len)) \
     X(void, glCompileShader, (GLuint s)) \
@@ -169,6 +188,10 @@ PC_GL_FUNCS(PC_GL_DECLARE)
 #define glClear pc_glClear
 #define glClearColor pc_glClearColor
 #define glClearDepth pc_glClearDepth
+#define glColorMaski pc_glColorMaski
+#define glDrawBuffers pc_glDrawBuffers
+#define glClearBufferfv pc_glClearBufferfv
+#define glGetTexImage pc_glGetTexImage
 #define glCreateShader pc_glCreateShader
 #define glShaderSource pc_glShaderSource
 #define glCompileShader pc_glCompileShader

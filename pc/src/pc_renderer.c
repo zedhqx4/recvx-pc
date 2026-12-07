@@ -72,6 +72,10 @@ static GLuint render_texture, render_texture_fbo;   /* copia reducida de la pant
 static GLuint render_copy_fbo;                     /* FBO reutilizable para copias GPU -> texturas dinamicas */
 static int render_texture_scale = -1;
 static GLuint color_target;
+/* shadow_mode=4: buffer R8 auxiliar con el F (niebla) de CADA pixel de la escena, escrito por el mismo shader como segundo objetivo de color. La
+ * sombra lo lee para saber cuanta niebla hay realmente en el pixel (Cd - (1-F)*FOGCOL = albedo*F). Solo existe con shadow_mode=4. */
+static GLuint fog_target;
+static int fogbuf_on, fogbuf_hold;   /* hold = 1 mientras se compone la sombra (se lee fog_target: no puede ser destino a la vez) */
 static GLuint depth_target;
 static GLuint mask_target, mask_framebuffer;   /* contexto 2 de la GS: mascara de sombras, comparte la profundidad */
 enum { TARGET_SCREEN = 0, TARGET_MASK = 1 };
@@ -80,6 +84,7 @@ static GLuint vertex_array;
 static GLuint vertex_buffer;
 static GLuint program;
 static GLint u_target, u_projection, u_aspect, u_offset, u_near, u_far;
+static GLint u_fog_tex, u_fog_buf;
 static GLint u_textured, u_texture, u_fog_enabled, u_fog_color, u_alpha_test, u_alpha_ref;
 static GLint u_uv_clamp, u_uv_clamp_on, u_ui_premul;
 static GLint u_zbuf, u_screen_space, u_texture_size, u_texture_function, u_texture_alpha, u_texture_perspective, u_alpha_pass;
@@ -186,10 +191,10 @@ static const char* vertex_shader =
 static const char* fragment_shader =
     "#version 330 core\n"
     "noperspective in vec4 vColor; in vec2 vTexCoord; noperspective in float vFog; in float vQ;\n"
-    "uniform sampler2D uTexture; uniform int uTextured; uniform int uFogEnabled;\n"
+    "uniform sampler2D uTexture; uniform int uTextured; uniform int uFogEnabled; uniform sampler2D uFogTex; uniform int uFogBuf;\n"
     "uniform vec4 uUvClamp; uniform int uUvClampOn, uUiPremul;\n"
     "uniform vec3 uFogColor; uniform int uAlphaTest; uniform float uAlphaRef; uniform vec2 uTextureSize; uniform int uTextureFunction, uTextureAlpha, uTexturePerspective, uScreenSpace, uAlphaPass, uGsIntMod, uGsIntFog, uZFloat, uZQuant;\n"
-    "out vec4 oColor;\n"
+    "out vec4 oColor; layout(location=1) out float oFogF;\n"
     "void main(){ vec4 c=vColor; if(uTextured!=0){ vec2 uv=vTexCoord; if(uScreenSpace!=0 && uTexturePerspective!=0)uv/=max(vQ,0.000001); if(uUvClampOn!=0)uv=clamp(uv,uUvClamp.xy,uUvClamp.zw); vec4 t;\n"
     /* Filtro bilineal premultiplicado (piezas 2D con ui_premul): GL mezcla RGB y alfa por separado, asi que junto a un texel alfa 0 con RGB negro
      * una linea clara se oscurece como (1-t)^2 en vez de (1-t) y sale un halo al ampliar. Ponderando el color por el alfa de cada texel el borde
@@ -209,7 +214,7 @@ static const char* fragment_shader =
     "    else if(uTextureFunction==2){ c.rgb=clamp(t.rgb*c.rgb*1.9921875+vec3(c.a*0.5019608),0.0,1.0); if(uTextureAlpha!=0)c.a=clamp(t.a+c.a,0.0,1.0); }\n"
     "    else if(uTextureFunction==3){ c.rgb=clamp(t.rgb*c.rgb*1.9921875+vec3(c.a*0.5019608),0.0,1.0); if(uTextureAlpha!=0)c.a=t.a; }\n"
     /* funcion 5 (sombras proporcional/niebla): la cobertura de la sombra esta en el RGB de la mascara (Cs+Cd menos Cd-Cs, igual que el modo 0 donde Cd-Cs*rgb); el alfa solo marca texel escrito */
-    "    else if(uTextureFunction==5){ float cov=clamp(max(t.r,max(t.g,t.b))*7.96875,0.0,1.0); c.a=(t.a>0.004)?c.a*cov:0.0; }\n"
+    "    else if(uTextureFunction==5){ float cov=clamp(max(t.r,max(t.g,t.b))*7.96875,0.0,1.0); c.a=(t.a>0.004)?c.a*cov:0.0; if(uFogBuf!=0){ float Fp=texelFetch(uFogTex,ivec2(gl_FragCoord.xy),0).r; c.rgb=uFogColor*(1.0-Fp); } }\n"
     "    else { c=t; } }\n"
     "  if(uAlphaTest!=0 && c.a<uAlphaRef)discard;\n"
     "  if(uAlphaPass==1 && c.a<0.99609375)discard;\n"   /* alfa entero >= 128 (con medio escalon de margen) */
@@ -220,7 +225,7 @@ static const char* fragment_shader =
     "  if(uFogEnabled!=0){ if(uGsIntFog!=0){ vec3 cs=clamp(floor(c.rgb*255.0+0.001),0.0,255.0); float F=floor(clamp(vFog,0.0,1.0)*255.0+0.001); vec3 fc=floor(uFogColor*255.0+0.001);\n"
     "      c.rgb=floor((F*cs+(255.0-F)*fc)/256.0)/255.0; }\n"
     "    else c.rgb=mix(uFogColor,clamp(c.rgb,0.0,1.0),clamp(vFog,0.0,1.0)); }\n"
-    "  oColor=c;\n"
+    "  oColor=c; oFogF=(uFogEnabled!=0)?clamp(vFog,0.0,1.0):1.0;\n"
     /* El Z-buffer de la GS es PSMZ16 (ZBUF_1 = PSMCT16S/Z16): el Z interpolado se guarda entero de 16 bits (sz = 0..65535). Dos
      * superficies casi coplanares dan el MISMO Z y gana la dibujada despues (ZTST=GEQUAL). Con la profundidad de 24 bits de GL
      * se peleaban (z-fighting); se reproduce la cuantizacion de la GS. */
@@ -320,6 +325,19 @@ static unsigned stat_batches;
 static void batch_flush(void);   /* agrupacion de draws inmediatos, mas abajo */
 
 
+/* Pone F = 1 (sin niebla) en todo el buffer de niebla por pixel. El FBO principal debe estar enlazado y sin scissor. */
+static void fogbuf_clear(void)
+{
+    static const GLfloat one[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    static const GLenum both[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
+    static const GLenum first[1] = { GL_COLOR_ATTACHMENT0 };
+    if (!fogbuf_on) return;
+    glDrawBuffers(2, both);
+    glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearBufferfv(GL_COLOR, 1, one);
+    glDrawBuffers(1, first);
+}
+
 static int create_targets(int width, int height)
 {
     GLenum status;
@@ -330,6 +348,8 @@ static int create_targets(int width, int height)
     if (framebuffer) glDeleteFramebuffers(1, &framebuffer);
     if (mask_framebuffer) glDeleteFramebuffers(1, &mask_framebuffer);
     if (color_target) glDeleteTextures(1, &color_target);
+    if (fog_target) { glDeleteTextures(1, &fog_target); fog_target = 0; }
+    fogbuf_on = 0;
     if (mask_target) glDeleteTextures(1, &mask_target);
     if (depth_target) glDeleteTextures(1, &depth_target);
 
@@ -357,6 +377,29 @@ static int create_targets(int width, int height)
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         pcLog("native renderer: framebuffer incomplete (0x%04x)", (unsigned int)status);
         return 0;
+    }
+
+    if (shadow_mode == 4) {
+        /* F por pixel en un segundo objetivo de color R8 (se escribe solo en los draws opacos, ver emit_draw_impl) */
+        glGenTextures(1, &fog_target);
+        glBindTexture(GL_TEXTURE_2D, fog_target);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, width, height, 0, GL_RED, GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, fog_target, 0);
+        status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        if (status == GL_FRAMEBUFFER_COMPLETE) {
+            fogbuf_on = 1;
+        } else {
+            pcLog("native renderer: shadow_mode=4: the fog buffer is not supported (0x%04x), falling back to shadow_mode=2", (unsigned int)status);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, 0, 0);
+            glDeleteTextures(1, &fog_target);
+            fog_target = 0;
+            shadow_mode = 2;
+            shadow_strength = 50;
+        }
     }
 
     /* Mascara de sombras: mismo tamano que la escena y la MISMA textura de profundidad (ZBUF_2 = ZBUF_1 en la GS). */
@@ -405,7 +448,7 @@ int pcRendererInit(int width, int height)
     z_quant = pcIniGetInt("z_quant", 1) != 0;
     pcLog("native renderer: z_float=%d z_quant=%d", z_float, z_quant);
     shadow_mode = pcIniGetInt("shadow_mode", 2);   /* defecto 2 (estilo DC/GC) desde 0.9.256; 0 = PS2 original */
-    shadow_strength = pcIniGetInt("shadow_strength", shadow_mode == 2 ? 50 : shadow_mode == 3 ? 40 : 100);   /* 50 iguala a DC (medido); en modos 0/1 el defecto sigue siendo 100 = PS2 */
+    shadow_strength = pcIniGetInt("shadow_strength", (shadow_mode == 2 || shadow_mode == 4) ? 50 : shadow_mode == 3 ? 40 : 100);   /* 50 iguala a DC (medido); en modos 0/1 el defecto sigue siendo 100 = PS2 */
     if (shadow_strength < 0) shadow_strength = 0;
     if (shadow_strength > 200) shadow_strength = 200;
     pcLog("native renderer: shadow_mode=%d shadow_strength=%d", shadow_mode, shadow_strength);
@@ -438,6 +481,8 @@ int pcRendererInit(int width, int height)
     u_uv_clamp = glGetUniformLocation(program, "uUvClamp");
     u_uv_clamp_on = glGetUniformLocation(program, "uUvClampOn");
     u_ui_premul = glGetUniformLocation(program, "uUiPremul");
+    u_fog_tex = glGetUniformLocation(program, "uFogTex");
+    u_fog_buf = glGetUniformLocation(program, "uFogBuf");
     u_zbuf = glGetUniformLocation(program, "uZbuf");
     u_texture_size = glGetUniformLocation(program, "uTextureSize");
     u_texture_function = glGetUniformLocation(program, "uTextureFunction");
@@ -650,6 +695,7 @@ void pcRendererBeginFrame(void)
     else glClearColor(clear_color[0], clear_color[1], clear_color[2], clear_color[3]);
     glClearDepth(z_float ? 0.0 : 1.0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    fogbuf_clear();
     gl_shadow_invalidate();
     gpu_timer_begin();
 }
@@ -761,6 +807,7 @@ void pcRendererClear(float r, float g, float b, float a, int clear_depth)
         mask |= GL_DEPTH_BUFFER_BIT;
     }
     glClear(mask);
+    fogbuf_clear();
     gl_shadow_invalidate();
 }
 
@@ -1012,7 +1059,16 @@ static PcNativeDrawState batch_state;
 
 static void emit_draw_impl(const NativeGpuVertex* upload, int count, const PcNativeDrawState* state, GLenum topology)
 {
+    const int fog_two = fogbuf_on && !fogbuf_hold && active_target == TARGET_SCREEN;
+    static const GLenum fog_both[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
+    static const GLenum fog_first[1] = { GL_COLOR_ATTACHMENT0 };
     apply_state(state);
+    if (fog_two) {
+        /* el F por pixel solo se escribe en draws SIN mezcla (la superficie opaca que queda visible); los translucidos no lo cambian */
+        const GLboolean w = (state && state->blend) ? GL_FALSE : GL_TRUE;
+        glDrawBuffers(2, fog_both);
+        glColorMaski(1, w, w, w, w);
+    }
     glBindVertexArray(vertex_array);
     glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer);
     if (stream_cursor + (unsigned)count > STREAM_VERTICES) {   /* buffer lleno: se suelta el almacen anterior (orphaning) */
@@ -1024,6 +1080,7 @@ static void emit_draw_impl(const NativeGpuVertex* upload, int count, const PcNat
     glDrawArrays(topology, (GLint)stream_cursor, count);
     stream_cursor += (unsigned)count;
     glBindVertexArray(0);
+    if (fog_two) glDrawBuffers(1, fog_first);   /* el resto de pasadas (escalado, blur...) escriben solo el color */
 }
 
 /* Tiempo de CPU dentro de los draws GL (apply_state + subida + glDrawArrays), solo con profile_game=1. Sirve para repartir el coste
@@ -1485,6 +1542,7 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
 {
     unsigned char *diag_mask = NULL, *diag_before = NULL;
     int dx0 = 0, dy0 = 0, dx1 = 0, dy1 = 0;
+    const int shade_apex_f = shade * 16 / 3;
     batch_flush();
     /* diagnostico (rafaga F8, 2 primeros frames): valor que resta la sombra (0..47 = F*3/16, F del ultimo vertice del volumen) y su rectangulo */
     if (burst_remaining > 0 && burst_index < 2)
@@ -1507,8 +1565,8 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
         /* modo 2 (niebla aditiva): oscurece el color SIN niebla y deja la niebla encima: Cd*(1-d) + d*(1-F)*FOGCOL, d = strength/100 */
         const float fn = (float)shade * 16.0f / 3.0f / 255.0f;
         shadow_fog_n = fn > 1.0f ? 1.0f : fn;
-        if (shadow_mode != 2 && shadow_mode != 3) shade = (shade * shadow_strength + 50) / 100;
-        else shade = shade > 0 ? 255 : 0;
+        if (shadow_mode != 2 && shadow_mode != 3 && shadow_mode != 4) shade = (shade * shadow_strength + 50) / 100;
+        else shade = (shadow_mode == 4 || shade > 0) ? 255 : 0;   /* modo 4: el F real sale del buffer por pixel, no del vertice */
     }
 
     if (shade > 0) {
@@ -1521,6 +1579,10 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
                 const float k = global_fog_enabled ? (1.0f - shadow_fog_n) : 0.0f;
                 v[i].r = global_fog_color[0] * k; v[i].g = global_fog_color[1] * k; v[i].b = global_fog_color[2] * k;
                 v[i].a = (shadow_strength > 100 ? 100 : (float)shadow_strength) / 100.0f;   /* 100 = interseccion negra: el albedo llega a 0 y solo queda la niebla */
+            } else if (shadow_mode == 4) {
+                /* modo 4: albedo*(1-d) ANTES de la niebla, con el F real de cada pixel: Cd*(1-d*cov) + d*cov*(1-F_pixel)*FOGCOL (el color lo pone el shader) */
+                v[i].r = v[i].g = v[i].b = 0.0f;
+                v[i].a = (shadow_strength > 100 ? 100 : (float)shadow_strength) / 100.0f;
             } else if (shadow_mode == 3) {
                 /* modo 3: multiplicacion pura Cd*(1 - d*F*cov); sin sumar niebla (no puede aclarar). F = 1 sin niebla, -> 0 con niebla total */
                 const float d = (shadow_strength > 100 ? 100 : (float)shadow_strength) / 100.0f;
@@ -1550,11 +1612,25 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
             static const PcBlendEquation shadow_fill = { PC_BLEND_CD, PC_BLEND_CS, PC_BLEND_FIX, PC_BLEND_ZERO, 128 };   /* (Cd - Cs) * FIX/128 */
             static const PcBlendEquation shadow_mul = { PC_BLEND_ZERO, PC_BLEND_CD, PC_BLEND_AS, PC_BLEND_CD, 0 };      /* (0 - Cd) * As + Cd */
             static const PcBlendEquation shadow_fogadd = { PC_BLEND_CS, PC_BLEND_CD, PC_BLEND_AS, PC_BLEND_CD, 0 };    /* (Cs - Cd) * As + Cd */
-            blend_decode(shadow_mode == 2 ? &shadow_fogadd : shadow_mode ? &shadow_mul : &shadow_fill, &gs_blend);
+            blend_decode((shadow_mode == 2 || shadow_mode == 4) ? &shadow_fogadd : shadow_mode ? &shadow_mul : &shadow_fill, &gs_blend);
         }
         active_target = TARGET_SCREEN;
+        if (shadow_mode == 4 && fogbuf_on) {
+            /* se lee el F por pixel: unidad 1, y sin escribirlo (solo el color como destino) mientras dura la composicion */
+            fogbuf_hold = 1;
+            glUseProgram(program);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, fog_target);
+            glActiveTexture(GL_TEXTURE0);
+            glUniform1i(u_fog_tex, 1);
+            glUniform1i(u_fog_buf, 1);
+        }
         draw_immediate(v, 6, &st, GL_TRIANGLES);
         batch_flush();
+        if (fogbuf_hold) {
+            glUniform1i(u_fog_buf, 0);
+            fogbuf_hold = 0;
+        }
         if (shadow_mode == 2 && shadow_strength > 100) {
             /* strength 101..200: segunda pasada, oscurece lo que quedo (albedo 0 + niebla) hacia negro: Cd*(1-e), e = (strength-100)/100 */
             static const PcBlendEquation shadow_mul2 = { PC_BLEND_ZERO, PC_BLEND_CD, PC_BLEND_AS, PC_BLEND_CD, 0 };
@@ -1595,6 +1671,28 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
             pcLog("shadow diag: pantalla media (0..255) dentro antes=(%ld,%ld,%ld) despues=(%ld,%ld,%ld)  fuera=(%ld,%ld,%ld)",
                   bef_in[0] / in_n, bef_in[1] / in_n, bef_in[2] / in_n, aft_in[0] / in_n, aft_in[1] / in_n, aft_in[2] / in_n,
                   bef_out[0] / out_n, bef_out[1] / out_n, bef_out[2] / out_n);
+        if (fogbuf_on && in_n > 0) {
+            /* F real por pixel dentro de la sombra (0..255) frente al F del vertice (apex) que usaban los modos 2/3 */
+            unsigned char* fb = (unsigned char*)malloc((size_t)render_width * (size_t)render_height);
+            if (fb) {
+                long fsum = 0, fmn = 255, fmx = 0, fn_ = 0;
+                int ry, rx;
+                glBindTexture(GL_TEXTURE_2D, fog_target);
+                glGetTexImage(GL_TEXTURE_2D, 0, GL_RED, GL_UNSIGNED_BYTE, fb);
+                for (ry = 0; ry < dy1 - dy0; ry++)
+                    for (rx = 0; rx < dx1 - dx0; rx++) {
+                        const unsigned char* m = diag_mask + 4 * (ry * (dx1 - dx0) + rx);
+                        if (m[0] | m[1] | m[2]) {
+                            const int f = fb[(size_t)(render_height - dy1 + ry) * (size_t)render_width + (size_t)(dx0 + rx)];
+                            fsum += f; fn_++;
+                            if (f < fmn) fmn = f;
+                            if (f > fmx) fmx = f;
+                        }
+                    }
+                if (fn_ > 0) pcLog("shadow diag: F por pixel dentro de la sombra: media=%ld min=%ld max=%ld (F del vertice apex=%d)", fsum / fn_, fmn, fmx, shade_apex_f);
+                free(fb);
+            }
+        }
         free(after);
         free(diag_mask);
         free(diag_before);
