@@ -60,3 +60,7 @@ Cada paso: commit propio, version sube 1, notas en claude_notes.md, push, milest
 - 0.9.243: por decision del usuario `gs_int_fog` y `gs_int_mod` quedan en 0 por defecto (coma flotante como antes de la 0.9.131; no vio diferencia con gs_int_mod). La aritmetica entera de la GS sigue disponible con =1. milestone/0.9.241 es el punto con enteros por defecto.
 - 0.9.243 validada por el usuario: con gs_int_fog=0 / gs_int_mod=0 la niebla queda mas acorde a DC. milestone/0.9.243. Pendientes: niebla en rango limitado (revisar si sigue), puntos blancos en bordes, model_precise/line_quads por defecto?, optimizacion-fps (pausada).
 
+
+## 2026-12-06: la sombra de volumen vuelve al comportamiento original (0.9.244)
+El usuario probo el juego en una PS2 con CRT: la sombra original no se ve tan mal en un CRT, y el juego se hizo para ese medio. Se revierte `optimizacion` a f864fbd9 (0.9.244, antes de shadow_strength/shadow_mode). Todo el trabajo de sombras (shadow_strength, shadow_mode 1-4, diagnosticos F8, mediciones DC vs PC) queda en `experimental/shadows-blending` (0.9.258) y en `milestone/0.9.256` (0ba2801f). Mediciones y conclusiones en esa rama: coord/PROGRESS.md.
+Siguiente: rendimiento (frametime irregular, "arrastres") y, mas adelante, postproceso de salida tipo CRT (NTSC, rango de video, saturacion, luminancia, brillo, contraste, gamma). Ya existe en el remoto `experimental/RGB_Range`.
