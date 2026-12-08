@@ -139,3 +139,6 @@ Resultado del run 9bbfd22e (ot_exact=1, sala 3130, 239 frames) + capturas del us
 
 ## 0.9.273 (optimizacion): huella de textura en el volcado del OT (solo log) - preparar la regla puntual de 3130
 Para una regla "sangre siempre detras del cristal" solo en 3130 hace falta reconocer el cristal y las piezas de sangre. Los ids de textura cambian entre cargas y los tamanos no distinguen (387, 430, 57, 406 y 455 son todas 256x256). El volcado de la rafaga F8 ahora lleva `tag=` (FNV-1a 64 del RGBA de la textura, leido con glGetTexImage solo al volcar; una vez por textura y rafaga). Sin cambios de comportamiento ni de rendimiento fuera de la rafaga. Siguiente: con las huellas de una captura corta de 3130, regla en el comparador del OT limitada a esas huellas.
+
+## Cierre del cristal/sangre de 3130 (2026-12-08)
+PCSX2 reproduce el mismo salto: fiel a PS2, no se toca. Queda la huella `tag=` del volcado del OT (0.9.273, solo log) por si otra sala necesita una regla puntual.
