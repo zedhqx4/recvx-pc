@@ -26,10 +26,10 @@ typedef struct {
     float alpha_ref;
     int linear_filter;
     int ui_premul_filter;      /* 1 (2: ademas alfa del texel mas cercano): bilineal ponderado por alfa (premultiplicado) en el fragmento: sin halos oscuros junto a texels alfa 0 al ampliar (piezas 2D) */
-    int screen_space;          /* 0: espacio de vista; 1: pixeles (z = profundidad); 2: pixeles homogeneos, w = 1/q (recorte en GPU);
-                                  3: registro crudo VU1; con gc_pipeline=1 usa Z GX-like desde Q y clipping homogeneo de GPU,
-                                  con gc_pipeline=0 conserva XY 12.4/Z16 de GS; 4: registro crudo EE, con gc_pipeline=1 usa Z GX-like
-                                  desde Q y w=1, con gc_pipeline=0 conserva XY/Z truncados de GS; colores y UV siguen el formato del port */
+    int screen_space;          /* 0: espacio de vista; 1: pixeles (z = profundidad); 2: pixeles homogeneos, w = 1/q;
+                                  3: registro crudo VU1; con gc_pipeline=1 usa Z GX-like desde Q sin cuantizar, con gc_pipeline=0
+                                  conserva XY 12.4/Z16 de GS; 4: registro crudo EE, gc_pipeline=1 usa Z GX-like desde Q y w=1,
+                                  gc_pipeline=0 conserva XY/Z truncados de GS. El ADC/scissor original se decide antes del draw. */
     int cull_backfaces;
     int ot_z_valid;            /* 1: ot_z holds the GS Z (0..65534, bigger = nearer) used to order the OT */
     float ot_z;
