@@ -1040,7 +1040,7 @@ static void pcSubmitPrepared3D(unsigned long prim, const void* data, unsigned in
         gs_z[i] = (float)(int32_t)d[10] / 16.0f;
         vertices[i].x = (float)(int32_t)d[8] / 16.0f - 1728.0f;
         vertices[i].y = (float)(int32_t)d[9] / 16.0f - 1808.0f;
-        /* En modo Q, la ruta preparada usa el mismo near/far que los modelos; 0 conserva GS Z. */
+        /* Igual que el pipeline GC: el sprite preparado conserva la profundidad proyectada desde su Q original. */
         vertices[i].z = pcRendererDepthFromGsZQ(gs_z[i], source[2]);
         vertices[i].r = fminf(fmaxf(r / 255.0f, 0.0f), 1.0f);
         vertices[i].g = fminf(fmaxf(g / 255.0f, 0.0f), 1.0f);
