@@ -50,9 +50,9 @@ void pcRendererPerfInfo(char* out, int size);   /* perf_log: GL strings and size
 void pcRendererPerfTake(unsigned* uploads, unsigned* kb, int* rw, int* rh);   /* perf_log */
 float pcRendererDepthFromViewZ(float view_z);
 float pcRendererDepthFromReciprocalZ(float reciprocal_z);
-/* GS Z (0..65534, bigger = nearer) -> GL depth. gc_pipeline reverses the GS affine mapping to Q,
- * then uses the same near/far projection as raw vertices; legacy mode uses 1 - Z/65535. */
-float pcRendererDepthFromGsZ(float gs_z);
+/* GS Z plus original Q -> GL depth. gc_pipeline uses the unquantized Q with the GC near/far curve;
+ * legacy mode preserves the packed GS depth (1 - Z/65535). */
+float pcRendererDepthFromGsZ(float gs_z, float reciprocal_z);
 void pcRendererSetProjection(float projection, float aspect_w, float aspect_h,
                              float offset_x, float offset_y, float near_clip, float far_clip);
 void pcRendererSetRenderScale(float scale_x, float scale_y);
