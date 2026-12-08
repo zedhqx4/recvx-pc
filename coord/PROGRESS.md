@@ -136,3 +136,6 @@ Resultado del run 9bbfd22e (ot_exact=1, sala 3130, 239 frames) + capturas del us
 - Causa de que no sirviera: las piezas 430/457/404/57 cruzan la `sz` del cristal (tex 387, sz ~2430-2990) por si mismas, porque la `sz` que da el juego (ot_z) cambia con la animacion de la sangre. No es cuantizacion de cubos: es el orden propio del juego, que en PS2 tambien parpadea.
 - Se elimina la opcion `ot_exact`; el OT vuelve a ser exactamente el de 0.9.269. Se conserva `sz=`/`seq=` en el volcado de la rafaga (solo log).
 - Leccion: ordenar por profundidad exacta no es fiel al OT del juego; cualquier arreglo del salto del cristal tendria que ser una regla puntual y verificada (no un cambio global).
+
+## 0.9.273 (optimizacion): huella de textura en el volcado del OT (solo log) - preparar la regla puntual de 3130
+Para una regla "sangre siempre detras del cristal" solo en 3130 hace falta reconocer el cristal y las piezas de sangre. Los ids de textura cambian entre cargas y los tamanos no distinguen (387, 430, 57, 406 y 455 son todas 256x256). El volcado de la rafaga F8 ahora lleva `tag=` (FNV-1a 64 del RGBA de la textura, leido con glGetTexImage solo al volcar; una vez por textura y rafaga). Sin cambios de comportamiento ni de rendimiento fuera de la rafaga. Siguiente: con las huellas de una captura corta de 3130, regla en el comparador del OT limitada a esas huellas.

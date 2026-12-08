@@ -1239,6 +1239,7 @@ static void queue_transparent(const PcNativeVertex* vertices, int count, const P
 /* CLAUDE-NOTE[N8]: sort_depth mezcla espacios distintos: z de vista (unidades de mundo, 3D por VU1) contra profundidad
  * 0..1 (screen-space: 2D z=0.5 y 3D preparado). Los 2D translucidos siempre caen "delante" de los 3D y entre ambos grupos
  * el orden relativo no significa nada. Convertir todo a un unico espacio antes de ordenar. */
+static unsigned long long burst_texture_tag(GLuint id, int w, int h);
 static int compare_transparent(const void* a, const void* b)
 {
     const NativeQueuedDraw* x = (const NativeQueuedDraw*)a;
@@ -1418,8 +1419,8 @@ static void flush_transparent(int two_pass)
         pcLog("native OT burst frame %d (%s): %d queued draws", burst_index, two_pass ? "two-pass" : "one-pass", transparent_count);
         for (i = 0; i < transparent_count && i < 220; i++) {
             const NativeQueuedDraw* q = &transparent_queue[i];
-            pcLog("  OT[%d]: bucket=%.0f sz=%.2f seq=%u topo=0x%x n=%d tex=%u(%gx%g) tx=%d ta=%d fn=%d xy0=(%.1f,%.1f) z0=%.4f rgba0=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f dep=%d/%d",
-                  i, q->sort_depth, q->sort_z, (unsigned)q->sequence, (unsigned)q->topology, q->count, q->state.texture, q->state.texture_width, q->state.texture_height,
+            pcLog("  OT[%d]: bucket=%.0f tag=%016llx sz=%.2f seq=%u topo=0x%x n=%d tex=%u(%gx%g) tx=%d ta=%d fn=%d xy0=(%.1f,%.1f) z0=%.4f rgba0=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f dep=%d/%d",
+                  i, q->sort_depth, burst_texture_tag((GLuint)q->state.texture, (int)q->state.texture_width, (int)q->state.texture_height), q->sort_z, (unsigned)q->sequence, (unsigned)q->topology, q->count, q->state.texture, q->state.texture_width, q->state.texture_height,
                   q->state.textured, q->state.texture_alpha, q->state.texture_function, q->vertices[0].x, q->vertices[0].y, q->vertices[0].z,
                   q->vertices[0].r, q->vertices[0].g, q->vertices[0].b, q->vertices[0].a,
                   (unsigned)q->frame.blend.equation, (unsigned)q->frame.blend.src, (unsigned)q->frame.blend.dst, q->frame.blend.fix,
@@ -2180,8 +2181,35 @@ static int write_bmp(const char* name, const unsigned char* px, int width, int h
 
 /* Captura en rafaga (tecla F8): los N frames consecutivos siguientes se guardan como recvx_burst_K.bmp a media resolucion, para
  * ver artefactos que duran un solo frame (una captura de pantalla normal no los pilla). */
+/* Diagnostico de la rafaga F8: huella (FNV-1a 64) del contenido RGBA de una textura, para reconocerla entre ejecuciones
+ * (los ids de textura cambian de una carga a otra). Solo se calcula al volcar el OT de la rafaga; una vez por textura y rafaga. */
+#define BURST_TAG_N 512
+static struct { GLuint id; unsigned long long tag; } burst_tags[BURST_TAG_N];
+static int burst_tag_count;
+
+static unsigned long long burst_texture_tag(GLuint id, int w, int h)
+{
+    int i;
+    unsigned char* px;
+    unsigned long long hsh = 1469598103934665603ULL;
+    size_t k, n;
+    for (i = 0; i < burst_tag_count; i++) if (burst_tags[i].id == id) return burst_tags[i].tag;
+    if (id == 0 || w <= 0 || h <= 0 || w > 4096 || h > 4096) return 0;
+    n = (size_t)w * (size_t)h * 4u;
+    px = (unsigned char*)malloc(n);
+    if (!px) return 0;
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, id);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    for (k = 0; k < n; k++) { hsh ^= px[k]; hsh *= 1099511628211ULL; }
+    free(px);
+    if (burst_tag_count < BURST_TAG_N) { burst_tags[burst_tag_count].id = id; burst_tags[burst_tag_count].tag = hsh; burst_tag_count++; }
+    return hsh;
+}
+
 void pcRendererCaptureBurst(int frames)
 {
+    burst_tag_count = 0;
     burst_remaining = frames > 0 ? frames : 0;
     burst_index = 0;
     burst_wait = 0;
