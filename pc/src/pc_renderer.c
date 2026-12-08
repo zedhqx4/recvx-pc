@@ -247,8 +247,9 @@ static unsigned perf_tex_uploads, perf_tex_kb, perf_draw_calls;
  * Historial: probado antes de model_precise: z_quant=0 quitaba los puntos blancos de los bordes pero exponia el ruido de vertices (z-fight);
  * ver rama zfight-experimentos y coord/PLAN_ZFIGHT.md. */
 static int z_float = 0, z_quant = 1;
-/* depth_from_q=1: proyecta Z de los modos VU1/EE 3 y 4 desde Q (near=2, far=20000), como el experimento GC.
- * depth_format=0 conserva el attachment anterior (D24, o D32F cuando z_float=1); 16, 24 y 32 fuerzan D16, D24 o D32F. */
+/* depth_from_q=1 reproduce el espacio de profundidad compartido del experimento GC: near=2/far=20000 para proyeccion view-space
+ * y prioridad 2D, Q para geometria VU1/EE y sprites preparados, y sin reintroducir la cuantizacion Z16 en el fragmento.
+ * depth_format es independiente: 0 conserva el attachment anterior (D24, o D32F con z_float=1); 16/24/32 fuerzan D16/D24/D32F. */
 static int depth_from_q = 0;
 static int depth_format = 0;
 
@@ -705,8 +706,9 @@ void pcRendererBeginFrame(void)
     gpu_timer_begin();
 }
 
-/* CLAUDE-FIX[N8/N10]: la GS usaba UN solo espacio Z (near 1, far 65535, ver CalcPs2ZbuffAB) para 3D y 2D. Aqui cada draw
- * usaba el near/far de su camara (2/20000, 10/1000...), asi que 3D y 2D no eran comparables. Todo usa ahora near=1, far=65535. */
+/* Espacio de profundidad compartido: el modo PS2 usa near=1/far=65535 (GS). depth_from_q=1 cambia TODO el espacio a
+ * near=2/far=20000, incluido el Z de prioridad 2D; no basta con cambiar solo el Z de los modelos, porque texto/UI y 3D
+ * comparten el mismo depth attachment y deben poder compararse. */
 #define GS_NEAR 1.0f
 #define GS_FAR 65535.0f
 float pcRendererDepthFromViewZ(float z)
