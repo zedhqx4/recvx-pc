@@ -14,7 +14,6 @@
 #include "pc_platform.h"
 #include "pc_vu.h"
 #include "pc_clip.h"
-#include "pc_renderer.h"
 #include "pc_scissor.h"
 #include "pc_tri_scissor.h"
 static struct { double total, submit; unsigned int strips, verts; } pcsp_acc[4];
