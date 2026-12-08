@@ -103,6 +103,16 @@ static int depth_override_write = -1;
 static int burst_remaining, burst_index;   /* captura en rafaga (F8), ver pcRendererCaptureBurst */
 static int burst_wait, burst_every = 1;    /* INI burst_every: solo se guarda/loguea 1 de cada N frames de la rafaga (burst_wait = frames a saltar) */
 static int burst_ot_only = 0;              /* INI burst_ot_only=1: la rafaga F8 solo vuelca el OT (no los draws inmediatos): log ~10 veces menor */
+/* Cristal de la sala 3130 (INI ot_glass_fix, defecto 1): el panel son 2 triangulos que el clipper del juego parte en 7 trozos; cada trozo se
+ * ordena en el OT con su propia Z media y queda intercalado con la sangre del efecto, que cambia de lado de un frame al siguiente (la PS2 hace
+ * lo mismo). Aqui los trozos de esa textura (reconocida por el contenido: huella FNV-1a de su RGBA 256x256) se ordenan siempre DESPUES de
+ * toda la sangre y antes de lo que esta casi pegado a la camara: clave fija OT_GLASS_SZ (la sangre del efecto llega a sz ~5600 y lo mas
+ * cercano, ~9000). Solo afecta a esa textura. */
+#define OT_GLASS_TAG 0xb5cac401d9b9be7bULL
+#define OT_GLASS_SZ 7000.0f
+static int ot_glass_fix = 1;
+static GLuint glass_ids[8];
+static int glass_id_count;
 static int burst_log_frames = 2;           /* INI burst_log_frames (defecto 2): cuantos frames de la rafaga F8 vuelcan los draws detallados al log */
 
 /* diagnostico para codigo del juego: hay una rafaga F8 en sus dos primeros frames */
@@ -396,6 +406,7 @@ int pcRendererInit(int width, int height)
 
     model_precise = pcIniGetInt("model_precise", 0) != 0;
     burst_ot_only = pcIniGetInt("burst_ot_only", 0) != 0;
+    ot_glass_fix = pcIniGetInt("ot_glass_fix", 1) != 0;
     burst_every = pcIniGetInt("burst_every", 1);
     if (burst_every < 1) burst_every = 1;
     if (burst_every > 120) burst_every = 120;
@@ -1230,6 +1241,11 @@ static void queue_transparent(const PcNativeVertex* vertices, int count, const P
         depth = (float)((int)sz >> (state->ot_coarse ? 12 : 4));
         if (depth > 4095.0f) depth = 4095.0f;
         item->sort_z = sz;
+        if (glass_id_count > 0 && !state->ot_coarse && depth < 4095.0f) {
+            int g;
+            for (g = 0; g < glass_id_count; g++)
+                if (glass_ids[g] == state->texture) { depth = (float)((int)OT_GLASS_SZ >> 4); break; }
+        }
     }
     (void)i;
     item->sort_depth = depth;
@@ -1693,6 +1709,12 @@ unsigned int pcRendererLoadTextureRGBA(const unsigned char* rgba, int width, int
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     remember_texture(texture, width, height, rgba_has_partial_alpha(rgba, width, height));
+    if (ot_glass_fix && width == 256 && height == 256 && glass_id_count < 8) {
+        unsigned long long hsh = 1469598103934665603ULL;
+        size_t k, n = (size_t)width * (size_t)height * 4u;
+        for (k = 0; k < n; k++) { hsh ^= rgba[k]; hsh *= 1099511628211ULL; }
+        if (hsh == OT_GLASS_TAG) glass_ids[glass_id_count++] = texture;
+    }
     log_texture_alpha("load", texture, rgba, width, height);
     return texture;
 }
@@ -2089,6 +2111,8 @@ void pcRendererDeleteTexture(unsigned int texture)
     GLuint t = (GLuint)texture;
     int i;
     batch_flush();
+    for (i = 0; i < glass_id_count; i++)
+        if (glass_ids[i] == t) { glass_ids[i] = glass_ids[--glass_id_count]; break; }
     if (t) {
         if (pending_delete_count == pending_delete_capacity) {
             int cap = pending_delete_capacity ? pending_delete_capacity * 2 : 64;
