@@ -1426,11 +1426,11 @@ static void flush_transparent(int two_pass)
 
     /* Durante una rafaga (F8) se vuelca el OT completo de los 2 primeros frames: sirve para ver que particulas/paneles hay */
     if (burst_remaining > 0 && burst_index < burst_log_frames && burst_wait == 0) {
-        pcLog("native OT burst frame %d (%s): %d queued draws", burst_index, two_pass ? "two-pass" : "one-pass", transparent_count);
+        pcLog("native OT burst frame %d (%s): %d queued draws, ot_exact=%d", burst_index, two_pass ? "two-pass" : "one-pass", transparent_count, ot_exact);
         for (i = 0; i < transparent_count && i < 220; i++) {
             const NativeQueuedDraw* q = &transparent_queue[i];
-            pcLog("  OT[%d]: bucket=%.0f topo=0x%x n=%d tex=%u(%gx%g) tx=%d ta=%d fn=%d xy0=(%.1f,%.1f) z0=%.4f rgba0=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f dep=%d/%d",
-                  i, q->sort_depth, (unsigned)q->topology, q->count, q->state.texture, q->state.texture_width, q->state.texture_height,
+            pcLog("  OT[%d]: bucket=%.0f sz=%.2f ex=%d seq=%u topo=0x%x n=%d tex=%u(%gx%g) tx=%d ta=%d fn=%d xy0=(%.1f,%.1f) z0=%.4f rgba0=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f dep=%d/%d",
+                  i, q->sort_depth, q->sort_z, ot_exact && q->sort_exact_ok, (unsigned)q->sequence, (unsigned)q->topology, q->count, q->state.texture, q->state.texture_width, q->state.texture_height,
                   q->state.textured, q->state.texture_alpha, q->state.texture_function, q->vertices[0].x, q->vertices[0].y, q->vertices[0].z,
                   q->vertices[0].r, q->vertices[0].g, q->vertices[0].b, q->vertices[0].a,
                   (unsigned)q->frame.blend.equation, (unsigned)q->frame.blend.src, (unsigned)q->frame.blend.dst, q->frame.blend.fix,
