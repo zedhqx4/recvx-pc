@@ -52,8 +52,9 @@ void pcRendererPerfInfo(char* out, int size);   /* perf_log: GL strings and size
 void pcRendererPerfTake(unsigned* uploads, unsigned* kb, int* rw, int* rh);   /* perf_log */
 float pcRendererDepthFromViewZ(float view_z);
 float pcRendererDepthFromReciprocalZ(float reciprocal_z);
-/* GS Z plus original Q -> GL depth; depth_from_q selects the optional Q/near-far mapping. */
-float pcRendererDepthFromGsZ(float gs_z, float reciprocal_z);
+/* GS Z -> GL depth, plus optional Q-based mapping for callers that retain source Q. */
+float pcRendererDepthFromGsZ(float gs_z);
+float pcRendererDepthFromGsZQ(float gs_z, float reciprocal_z);
 void pcRendererSetProjection(float projection, float aspect_w, float aspect_h,
                              float offset_x, float offset_y, float near_clip, float far_clip);
 void pcRendererSetRenderScale(float scale_x, float scale_y);
