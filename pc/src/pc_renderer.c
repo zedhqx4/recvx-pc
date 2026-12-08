@@ -153,11 +153,11 @@ static const char* vertex_shader =
     "    vTexCoord=aTexCoord/q*uTextureSize; vFog=floor(clamp(aFog,0.0,255.0))/255.0; vQ=q;\n"
     "    float w=1.0/q; vec2 n=vec2(p.x/uTarget.x*2.0-1.0, 1.0-p.y/uTarget.y*2.0);\n"
     "    gl_Position=vec4(n*w,(depth*2.0-1.0)*w,w); return; }\n"
-    /* uScreenSpace==4: registros crudos del empaquetador EE. gc_pipeline usa Z proyectada desde Q y limita el resultado a [0,1];
-     * el modo legacy conserva la conversión XY 12.4 y Z de GS. Esta ruta ya llega proyectada, con w=1. */
+    /* uScreenSpace==4: registros crudos del empaquetador EE. gc_pipeline proyecta Z desde Q sin saturarlo antes del clipping;
+     * los vertices fuera de near/far deben cruzar los planos homogéneos, no quedar aplastados sobre ellos. El modo legacy conserva GS. */
     "  if(uScreenSpace==4){\n"
     "    float depth;\n"
-    "    if(uGcPipeline!=0){ float nf=max(uFar-uNear,1e-6); depth=clamp(uFar/nf-(uFar*uNear/nf)*aQ,0.0,1.0); }\n"
+    "    if(uGcPipeline!=0){ float nf=max(uFar-uNear,1e-6); depth=uFar/nf-(uFar*uNear/nf)*aQ; }\n"
     "    else { float sz=clamp(-uZbuf.x+aQ*-uZbuf.y,0.0,65534.0); float gz=(uModelPrecise!=0)?sz:trunc(sz*16.0)/16.0; depth=clamp(1.0-gz/65535.0,0.0,1.0); }\n"
     "    vec2 p=((uModelPrecise!=0)?aViewPosition.xy:trunc(aViewPosition.xy*16.0)/16.0)-vec2(1728.0,1808.0);\n"
     "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
@@ -165,11 +165,10 @@ static const char* vertex_shader =
     "    vTexCoord=aTexCoord*uTextureSize; vFog=floor(clamp(aFog,0.0,255.0))/255.0; vQ=aQ;\n"
     "    gl_Position=vec4(p.x/uTarget.x*2.0-1.0, 1.0-p.y/uTarget.y*2.0, depth*2.0-1.0, 1.0); return; }\n"
     "  vColor=aColor; vTexCoord=aTexCoord; vFog=aFog; vQ=aQ;\n"
-    /* uScreenSpace==2 (modelos 3D): x,y en pixeles, z = profundidad GS sin recortar, q = 1/w. Coordenadas homogeneas
-     * (x*w, y*w, z*w, w): la GPU recorta contra cercano/lejano y los lados sin generar poligonos de scissor, y UV, Z y
-     * color salen como los de la GS. w>0 al frente (q>0), un vertice con q<=0 queda detras de la camara. */
+    /* uScreenSpace==2: posiciones ya proyectadas con w=1/Q. En gc_pipeline, Z proyectada queda sin clamp para que el
+     * clipping homogeneo pueda recortar vertices fuera de near/far; no se fuerza la geometria contra el plano. */
     "  if(uScreenSpace==2){ float w=1.0/aQ; vec2 n=vec2(aViewPosition.x/uTarget.x*2.0-1.0, 1.0-aViewPosition.y/uTarget.y*2.0);\n"
-    "    float depth=(uGcPipeline!=0)?clamp(uFar/(uFar-uNear)-(uFar*uNear/(uFar-uNear))*aQ,0.0,1.0):aViewPosition.z;\n"
+    "    float depth=(uGcPipeline!=0)?(uFar/(uFar-uNear)-(uFar*uNear/(uFar-uNear))*aQ):aViewPosition.z;\n"
     "    gl_Position=vec4(n*w,(depth*2.0-1.0)*w,w); return; }\n"
     "  if(uScreenSpace!=0){ vec2 n=vec2(aViewPosition.x/uTarget.x*2.0-1.0, 1.0-aViewPosition.y/uTarget.y*2.0);\n"
     "    gl_Position=vec4(n,aViewPosition.z*2.0-1.0,1.0); return; }\n"
