@@ -694,11 +694,12 @@ void pcRendererBeginFrame(void)
 #define GS_FAR 65535.0f
 float pcRendererDepthFromViewZ(float z)
 {
+    const float n = gc_pipeline ? 2.0f : GS_NEAR;
+    const float f = gc_pipeline ? 20000.0f : GS_FAR;
     float depth;
-    if (z <= GS_NEAR) return 0.0f;
-    if (z >= GS_FAR) return 1.0f;
-    depth = (GS_FAR / (GS_FAR - GS_NEAR)) -
-            ((GS_FAR * GS_NEAR) / (GS_FAR - GS_NEAR)) / z;
+    if (z <= n) return 0.0f;
+    if (z >= f) return 1.0f;
+    depth = (f / (f - n)) - ((f * n) / (f - n)) / z;
     return depth < 0.0f ? 0.0f : depth > 1.0f ? 1.0f : depth;
 }
 
@@ -710,10 +711,11 @@ float pcRendererDepthFromGsZ(float gs_z)
 
 float pcRendererDepthFromReciprocalZ(float reciprocal_z)
 {
+    const float n = gc_pipeline ? 2.0f : GS_NEAR;
+    const float f = gc_pipeline ? 20000.0f : GS_FAR;
     float depth;
     if (reciprocal_z <= 0.0f) return 1.0f;
-    depth = (GS_FAR / (GS_FAR - GS_NEAR)) -
-            ((GS_FAR * GS_NEAR) / (GS_FAR - GS_NEAR)) * reciprocal_z;
+    depth = (f / (f - n)) - ((f * n) / (f - n)) * reciprocal_z;
     return depth < 0.0f ? 0.0f : depth > 1.0f ? 1.0f : depth;
 }
 
