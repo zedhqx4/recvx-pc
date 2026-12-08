@@ -730,7 +730,13 @@ static float pcRendererDepthFromQ(float reciprocal_z)
     return depth < 0.0f ? 0.0f : depth > 1.0f ? 1.0f : depth;
 }
 
-float pcRendererDepthFromGsZ(float gs_z, float reciprocal_z)
+float pcRendererDepthFromGsZ(float gs_z)
+{
+    float depth = 1.0f - gs_z / GS_FAR;
+    return depth < 0.0f ? 0.0f : depth > 1.0f ? 1.0f : depth;
+}
+
+float pcRendererDepthFromGsZQ(float gs_z, float reciprocal_z)
 {
     float depth;
     if (depth_from_q) return pcRendererDepthFromQ(reciprocal_z);
