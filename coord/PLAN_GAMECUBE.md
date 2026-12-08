@@ -44,13 +44,15 @@ Con `gc_pipeline=1` (default):
    `depth = far/(far-near) - (far*near/(far-near))*Q`.
 4. Usa near = 2 y far = 20000, los valores de `njClipZ` de la inicialización GC.
 5. Mantiene `model_precise=1` como default: no vuelve a cuantizar XY a 1/16 de píxel ni Z a los enteros de la GS antes de esta proyección.
+6. Desactiva la generación de polígonos scissor VU1/PS2 y el rechazo ADC de 6 bits en las rutas GPU de modelos; el recorte homogéneo del frustum pasa al clipper de OpenGL.
+7. Los helpers de profundidad usados por prioridades 2D aplican también near/far 2/20000, para que la interfaz no conserve la curva Z anterior de 1/65535.
 
 Con `gc_pipeline=0`, se conserva la ruta experimental anterior: profundidad float32 invertida cuando `z_float=1`, junto con la opción de cuantización de fragmento Z16 mediante `z_quant`.
 
 ## Qué NO se ha convertido todavía
 
 - La transformación de vértices todavía llega desde la ruta PS2/VU1 del port. No se ha reemplazado por la ejecución GX XF del juego.
-- El filtrado ADC, parte del clipping y la generación de polígonos Scissor del código VU1/PS2 siguen presentes.
+- El cálculo de transformación/proyección previo sigue siendo el de la ruta PS2/VU1. El experimento evita sus decisiones ADC/scissor en las rutas GPU, pero no sustituye sus matrices ni su cálculo de vértices por los del XF.
 - Las operaciones de color, texturas, alpha test, blending, niebla y orden de primitivas todavía siguen en gran medida el modelo PS2/GS emulado.
 - No se ha recuperado si el juego selecciona RGB8_Z24 o RGBA6_Z24, qué configuración de Z compression usa, ni qué estado de Z compara GX para cada pasada.
 - No se está emulando el modo EFB AA de tres submuestras ni su Z16 flotante.
