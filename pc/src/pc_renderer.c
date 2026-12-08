@@ -100,10 +100,11 @@ static GLuint current_texture;
 static int depth_override_test = -1;
 static int depth_override_write = -1;
 static int burst_remaining, burst_index;   /* captura en rafaga (F8), ver pcRendererCaptureBurst */
+static int burst_wait, burst_every = 1;    /* INI burst_every: solo se guarda/loguea 1 de cada N frames de la rafaga (burst_wait = frames a saltar) */
 static int burst_log_frames = 2;           /* INI burst_log_frames (defecto 2): cuantos frames de la rafaga F8 vuelcan los draws detallados al log */
 
 /* diagnostico para codigo del juego: hay una rafaga F8 en sus dos primeros frames */
-int pcRendererBurstDiag(void) { return burst_remaining > 0 && burst_index < burst_log_frames; }
+int pcRendererBurstDiag(void) { return burst_remaining > 0 && burst_index < burst_log_frames && burst_wait == 0; }
 
 /* Prueba de alfa por fragmento de la pasada del OT en curso (TEST_1 de Ps2ZbuffOffI / Ps2ZbuffOff2):
  *   ALPHA_PASS_ALL          sin filtro
@@ -392,6 +393,9 @@ int pcRendererInit(int width, int height)
     offset_y = (float)height * 0.5f;
 
     model_precise = pcIniGetInt("model_precise", 0) != 0;
+    burst_every = pcIniGetInt("burst_every", 1);
+    if (burst_every < 1) burst_every = 1;
+    if (burst_every > 120) burst_every = 120;
     burst_log_frames = pcIniGetInt("burst_log_frames", 2);
     if (burst_log_frames < 1) burst_log_frames = 1;
     if (burst_log_frames > 64) burst_log_frames = 64;
@@ -1129,7 +1133,7 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
     typedef char pc_vertex_layout_check[(sizeof(PcNativeVertex) == sizeof(NativeGpuVertex)) ? 1 : -1];
     upload = (NativeGpuVertex*)vertices;
     stat_immediate++; stat_vertices += (unsigned)count; if (state && state->screen_space) stat_screen_space++;
-    if (((pcLogDebug() && frame_number % 120 == 119 && stat_immediate <= 150) || (burst_remaining > 0 && burst_index < burst_log_frames && stat_immediate <= 2500)) && state) {
+    if (((pcLogDebug() && frame_number % 120 == 119 && stat_immediate <= 150) || (burst_remaining > 0 && burst_index < burst_log_frames && burst_wait == 0 && stat_immediate <= 2500)) && state) {
         const PcNativeVertex* last = &vertices[count - 1];
         pcLog("native draw #%u: topo=0x%x n=%d tex=%u(%gx%g) fn=%d ta=%d textured=%d blend=%d screen=%d depth=%d/%d scissor=%d v0=(%.1f,%.1f,%.3f) vN=(%.1f,%.1f) uv0=(%.1f,%.1f) uvN=(%.1f,%.1f) rgba=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f",
               stat_immediate, (unsigned)topology, count, state->texture, state->texture_width, state->texture_height,
@@ -1145,7 +1149,7 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
             pcLog("      fog: fge=%d global=%d color=(%.2f,%.2f,%.2f) F=[%.0f..%.0f]", state->fog, global_fog_enabled, global_fog_color[0],
                   global_fog_color[1], global_fog_color[2], fmin * 255.0f, fmax * 255.0f);
         }
-        if (burst_remaining > 0 && !state->textured && count == 15 && burst_index < burst_log_frames) {   /* diagnostico: tiras sin textura de 5 triangulos */
+        if (burst_remaining > 0 && !state->textured && count == 15 && burst_index < burst_log_frames && burst_wait == 0) {   /* diagnostico: tiras sin textura de 5 triangulos */
             static int dumped_strips;
             int k;
             if (dumped_strips < 30) {
@@ -1406,7 +1410,7 @@ static void flush_transparent(int two_pass)
     }
 
     /* Durante una rafaga (F8) se vuelca el OT completo de los 2 primeros frames: sirve para ver que particulas/paneles hay */
-    if (burst_remaining > 0 && burst_index < burst_log_frames) {
+    if (burst_remaining > 0 && burst_index < burst_log_frames && burst_wait == 0) {
         pcLog("native OT burst frame %d (%s): %d queued draws", burst_index, two_pass ? "two-pass" : "one-pass", transparent_count);
         for (i = 0; i < transparent_count && i < 220; i++) {
             const NativeQueuedDraw* q = &transparent_queue[i];
@@ -2176,6 +2180,7 @@ void pcRendererCaptureBurst(int frames)
 {
     burst_remaining = frames > 0 ? frames : 0;
     burst_index = 0;
+    burst_wait = 0;
     pcLog("native renderer: burst capture of %d frames requested", burst_remaining);
 }
 
@@ -2197,6 +2202,7 @@ static void debug_dump_frame(void)
         frame_dump_enabled = env != NULL;
     }
     if (burst_remaining <= 0 && (!frame_dump_enabled || frame_number % 120u != 119u)) return;
+    if (burst_remaining > 0 && burst_wait > 0) { burst_wait--; return; }   /* burst_every: este frame de la rafaga se salta */
     n = (size_t)render_width * (size_t)render_height;
     px = (unsigned char*)malloc(n * 4);
     if (!px) return;
@@ -2211,6 +2217,7 @@ static void debug_dump_frame(void)
                   burst_index, (unsigned long long)frame_number, stat_immediate, stat_queued, name);
         burst_index++;
         burst_remaining--;
+        burst_wait = burst_every - 1;
         free(px);
         return;
     }

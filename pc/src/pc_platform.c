@@ -996,8 +996,17 @@ int pcVideoPumpEvents(void)
 
         if ((ev.type == SDL_EVENT_KEY_DOWN) && !ev.key.repeat && (ev.key.scancode == SDL_SCANCODE_F8))
         {
-            pcRendererCaptureBurst(8);
-            title_notice_show("CAPTURING 8 FRAMES (recvx_burst_*.bmp)");
+            {
+                char note[80];
+                int bf = pcIniGetInt("burst_frames", 8), be = pcIniGetInt("burst_every", 1);
+                if (bf < 1) bf = 1;
+                if (bf > 240) bf = 240;
+                if (be < 1) be = 1;
+                if (be > 120) be = 120;
+                pcRendererCaptureBurst(bf);
+                snprintf(note, sizeof(note), "CAPTURING %d SNAPSHOTS, 1 EVERY %d FRAMES (recvx_burst_*.bmp)", bf, be);
+                title_notice_show(note);
+            }
             continue;
         }
 
