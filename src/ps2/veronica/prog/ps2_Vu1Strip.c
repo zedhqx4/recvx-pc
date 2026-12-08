@@ -14,6 +14,7 @@
 #include "pc_platform.h"
 #include "pc_vu.h"
 #include "pc_clip.h"
+#include "pc_renderer.h"
 #include "pc_scissor.h"
 #include "pc_tri_scissor.h"
 static struct { double total, submit; unsigned int strips, verts; } pcsp_acc[4];
@@ -381,7 +382,7 @@ void vu1DrawTriangleStripOpaqueSingle(unsigned long ulType, VU1_STRIP_BUF* pStri
         {
             pP->ulKick = 32768;
         }
-        else if (((flg & 0x7)) && ((clipflag & 0x3FFFF)))
+        else if (!pcRendererGcPipelineEnabled() && ((flg & 0x7)) && ((clipflag & 0x3FFFF)))
         {
             pP->ulKick = 32768;
             
@@ -496,7 +497,7 @@ void vu1DrawTriangleStripOpaqueDouble(unsigned long ulType, VU1_STRIP_BUF* pS, u
         
         clipflag = _Get_ClipViewVolume2();
         
-        if (((flg & 0x7)) && ((clipflag & 0x3FFFF)))
+        if (!pcRendererGcPipelineEnabled() && ((flg & 0x7)) && ((clipflag & 0x3FFFF)))
         {
             pP->ulKick = 32768;
             
@@ -618,7 +619,7 @@ void vu1DrawTriangleStripTransSingle(unsigned long ulType, VU1_STRIP_BUF* pStrip
         {
             pP->ulKick = 32768;
         }
-        else if (((flg & 0x7)) && ((clipflag & 0x3FFFF)))
+        else if (!pcRendererGcPipelineEnabled() && ((flg & 0x7)) && ((clipflag & 0x3FFFF)))
         {
             pP->ulKick = 32768;
             
@@ -699,7 +700,7 @@ void vu1DrawTriangleStripTransDouble(unsigned long ulType, VU1_STRIP_BUF* pS, un
         flg |= _Check_DisplayAreaPoint((NJS_VECTOR*)&pP->fX);
         clipflag = pcClipFlagsGet();
 
-        if ((flg != 0) && ((clipflag & 0x3FFFF)))
+        if (!pcRendererGcPipelineEnabled() && (flg != 0) && ((clipflag & 0x3FFFF)))
         {
             pP->ulKick = 32768;
 
@@ -807,7 +808,7 @@ void vu1DrawTriangleStripTransDoubleI(unsigned long ulType, VU1_STRIP_BUF* pS, u
 
         flg |= _Check_DisplayAreaPoint((NJS_VECTOR*)&pP->fX);
 
-        if ((((flg & 0x7)) && ((clipflag & 0x3FFFF))) && (usStripCnt >= 2))
+        if (!pcRendererGcPipelineEnabled() && (((flg & 0x7)) && ((clipflag & 0x3FFFF))) && (usStripCnt >= 2))
         {
             pP->ulKick = 32768;
             ScissorTriangle(&scissorflip, &planeset);
@@ -894,7 +895,7 @@ void vu1DrawTriangleStripTransDouble1P(unsigned long ulType, VU1_STRIP_BUF* pS, 
         
         PushTriangleNodeArray(&scissorflip, &node);
 
-        if ((((flg & 0x7)) && ((clipflag & 0x3FFFF))) && (usStripCnt >= 2)) 
+        if (!pcRendererGcPipelineEnabled() && (((flg & 0x7)) && ((clipflag & 0x3FFFF))) && (usStripCnt >= 2)) 
         { 
             pP->ulKick = 32768;
             
