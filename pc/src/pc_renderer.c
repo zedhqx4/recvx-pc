@@ -146,7 +146,7 @@ static const char* vertex_shader =
     "  if(uScreenSpace==3){\n"
     "    float q=aQ; if(q>-1e-9&&q<1e-9)q=1e-9;\n"
     "    float depth;\n"
-    "    if(uDepthFromQ!=0){ float nf=20000.0-2.0; depth=20000.0/nf-(20000.0*2.0/nf)*q; if(uZFloat!=0)depth=1.0-depth; }\n"
+    "    if(uDepthFromQ!=0){ float nf=max(uFar-uNear,1e-6); depth=uFar/nf-(uFar*uNear/nf)*q; if(uZFloat!=0)depth=1.0-depth; }\n"
     "    else { float sz=-uZbuf.x+q*-uZbuf.y; float zc=(uModelPrecise!=0)?clamp(sz,0.0,65534.0):floor(clamp(sz,0.0,65534.0)); depth=clamp(1.0-zc/65535.0,0.0,1.0); }\n"
     "    vec2 p=((uModelPrecise!=0)?aViewPosition.xy:floor(aViewPosition.xy*16.0)/16.0)-vec2(1728.0,1808.0);\n"
     "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
@@ -159,7 +159,7 @@ static const char* vertex_shader =
      * texels. A diferencia del 3, la posicion NO es homogenea (w=1): la GS interpola Z en pantalla y la division S/Q va en el fragmento. */
     "  if(uScreenSpace==4){\n"
     "    float depth;\n"
-    "    if(uDepthFromQ!=0){ float nf=20000.0-2.0; depth=20000.0/nf-(20000.0*2.0/nf)*aQ; if(uZFloat!=0)depth=1.0-depth; }\n"
+    "    if(uDepthFromQ!=0){ float nf=max(uFar-uNear,1e-6); depth=uFar/nf-(uFar*uNear/nf)*aQ; if(uZFloat!=0)depth=1.0-depth; }\n"
     "    else { float sz=clamp(-uZbuf.x+aQ*-uZbuf.y,0.0,65534.0); float gz=(uModelPrecise!=0)?sz:trunc(sz*16.0)/16.0; depth=clamp(1.0-gz/65535.0,0.0,1.0); }\n"
     "    vec2 p=((uModelPrecise!=0)?aViewPosition.xy:trunc(aViewPosition.xy*16.0)/16.0)-vec2(1728.0,1808.0);\n"
     "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
@@ -222,7 +222,7 @@ static const char* fragment_shader =
     /* El Z-buffer de la GS es PSMZ16 (ZBUF_1 = PSMCT16S/Z16): el Z interpolado se guarda entero de 16 bits (sz = 0..65535). Dos
      * superficies casi coplanares dan el MISMO Z y gana la dibujada despues (ZTST=GEQUAL). Con la profundidad de 24 bits de GL
      * se peleaban (z-fighting); se reproduce la cuantizacion de la GS. */
-    "  if(uDepthFromQ!=0 && (uScreenSpace==2 || uScreenSpace==3 || uScreenSpace==4)) gl_FragDepth=gl_FragCoord.z;\n"
+    "  if(uDepthFromQ!=0) gl_FragDepth=(uScreenSpace==0 && uZFloat!=0)?1.0-gl_FragCoord.z:gl_FragCoord.z;\n"
     "  else { float zs=1.0-gl_FragCoord.z; if(uZQuant!=0)zs=floor(zs*65535.0+0.01)/65535.0; gl_FragDepth=(uZFloat!=0)?zs:1.0-zs; } }\n";
 
 /* INI model_precise=1 (opt-in): modelos 3D (modos 3 y 4) con XY y Z de vertice SIN redondeo de la GS (12.4 / entero). Causa raiz medida del
@@ -711,11 +711,14 @@ void pcRendererBeginFrame(void)
 #define GS_FAR 65535.0f
 float pcRendererDepthFromViewZ(float z)
 {
+    const float near_value = depth_from_q ? 2.0f : GS_NEAR;
+    const float far_value = depth_from_q ? 20000.0f : GS_FAR;
     float depth;
-    if (z <= GS_NEAR) return 0.0f;
-    if (z >= GS_FAR) return 1.0f;
-    depth = (GS_FAR / (GS_FAR - GS_NEAR)) -
-            ((GS_FAR * GS_NEAR) / (GS_FAR - GS_NEAR)) / z;
+    if (z <= near_value) depth = 0.0f;
+    else if (z >= far_value) depth = 1.0f;
+    else depth = (far_value / (far_value - near_value)) -
+                 ((far_value * near_value) / (far_value - near_value)) / z;
+    if (depth_from_q && z_float) depth = 1.0f - depth;
     return depth < 0.0f ? 0.0f : depth > 1.0f ? 1.0f : depth;
 }
 
@@ -747,6 +750,7 @@ float pcRendererDepthFromGsZQ(float gs_z, float reciprocal_z)
 float pcRendererDepthFromReciprocalZ(float reciprocal_z)
 {
     float depth;
+    if (depth_from_q) return pcRendererDepthFromQ(reciprocal_z);
     if (reciprocal_z <= 0.0f) return 1.0f;
     depth = (GS_FAR / (GS_FAR - GS_NEAR)) -
             ((GS_FAR * GS_NEAR) / (GS_FAR - GS_NEAR)) * reciprocal_z;
@@ -1038,8 +1042,8 @@ static void apply_state(const PcNativeDrawState* st)
         if (UNIFORM_CHANGED(aspect)) glUniform2f(u_aspect, n.aspect[0], n.aspect[1]);
         if (UNIFORM_CHANGED(offset)) glUniform2f(u_offset, n.offset[0], n.offset[1]);
         if (!uniform_cache_valid) {
-            glUniform1f(u_near, GS_NEAR);
-            glUniform1f(u_far, GS_FAR);
+            glUniform1f(u_near, depth_from_q ? 2.0f : GS_NEAR);
+            glUniform1f(u_far, depth_from_q ? 20000.0f : GS_FAR);
             glUniform1i(u_texture, 0);
         }
         if (UNIFORM_CHANGED(textured)) glUniform1i(u_textured, n.textured);
