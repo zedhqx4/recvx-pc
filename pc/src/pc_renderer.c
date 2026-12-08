@@ -422,7 +422,6 @@ int pcRendererInit(int width, int height)
         glUseProgram(program);
         glUniform1i(glGetUniformLocation(program, "uModelPrecise"), model_precise);
         glUniform1i(glGetUniformLocation(program, "uDepthFromQ"), depth_from_q);
-        glUniform1i(glGetUniformLocation(program, "uZFloat"), z_float);
         glUniform1i(glGetUniformLocation(program, "uGsIntMod"), gs_int_mod);
         glUniform1i(glGetUniformLocation(program, "uGsIntFog"), gs_int_fog);
         glUniform1i(glGetUniformLocation(program, "uZFloat"), z_float);
