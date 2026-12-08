@@ -224,10 +224,9 @@ static const char* fragment_shader =
      * se peleaban (z-fighting); se reproduce la cuantizacion de la GS. */
     "  float zs=1.0-gl_FragCoord.z; if(uZQuant!=0)zs=floor(zs*65535.0+0.01)/65535.0; gl_FragDepth=(uZFloat!=0)?zs:1.0-zs; }\n";
 
-/* INI model_precise=1 (opt-in): modelos 3D (modos 3 y 4) con XY y Z de vertice SIN redondeo de la GS (12.4 / entero). Causa raiz medida del
- * z-fighting de piezas coplanares (lampara sala 3130): el Z se calcula en la posicion exacta pero el vertice se coloca en la posicion
- * redondeada a 1/16 px, y con ~6 Z16 de pendiente por pixel el plano de cada triangulo se inclina +-0.1-0.2 Z16 distinto => capas
- * coplanares se cruzan. Ver coord/PLAN_ZFIGHT.md. */
+/* INI model_precise=1: modelos 3D (modos 3 y 4) con XY y Z de vertice SIN redondeo de la GS (12.4 / entero).
+ * En milestone/0.9.267-float queda activado por defecto: el TA de Dreamcast recibe X/Y/Z como floats, no el empaquetado XY 12.4
+ * de la GS. Es el cambio que elimina la discrepancia XY/Z medida en la lampara de sala 3130. model_precise=0 conserva el camino PS2. */
 static int model_precise;
 /* INI line_quads=1 (opt-in): las lineas 2D (grid del mapa, marcos, calibradores) se dibujan como un rectangulo de 1 pixel de juego de ancho
  * (640x480) en vez de GL_LINES. GL_LINES mide siempre 1 pixel del buffer: a escala de render N la linea queda N veces mas fina y
@@ -240,12 +239,11 @@ static int line_quads;
 static int gs_int_mod = 0, gs_int_fog = 0;
 /* perf_log: contadores por frame (se leen y ponen a 0 con pcRendererPerfTake) */
 static unsigned perf_tex_uploads, perf_tex_kb, perf_draw_calls;
-/* INI z_float=1 (opt-in): buffer de profundidad float32 INVERTIDO (cercano = mayor, GL_GEQUAL, borrado a 0). Los lejanos quedan cerca de 0, donde
- * el float tiene mas precision. INI z_quant (defecto 1): 1 = se mantiene la cuantizacion Z16 de la GS (empates -> gana el dibujado despues);
- * 0 = Z sin cuantizar (como la PVR de Dreamcast). Todo por uniformes de ejecucion (los #define de shader hicieron desaparecer las texturas).
- * Historial: probado antes de model_precise: z_quant=0 quitaba los puntos blancos de los bordes pero exponia el ruido de vertices (z-fight);
- * ver rama zfight-experimentos y coord/PLAN_ZFIGHT.md. */
-static int z_float = 0, z_quant = 1;
+/* Camino float de esta rama: z_float=1 usa un depth target float32 invertido (cercano = mayor, GL_GEQUAL, clear=0);
+ * z_quant=0 evita reintroducir la rejilla Z16 de la GS. El PVR recibe Z de vertice en float; esta es la aproximacion inicial
+ * del ISP en GL. Los controles INI permiten volver a la ruta PS2 para comparar. La precision interna exacta del comparador PVR
+ * aun no esta demostrada; ver coord/PLAN_FLOAT.md. */
+static int z_float = 1, z_quant = 0;
 
 static GLuint compile_shader(GLenum type, const char* source)
 {
@@ -390,13 +388,13 @@ int pcRendererInit(int width, int height)
     offset_x = (float)width * 0.5f;
     offset_y = (float)height * 0.5f;
 
-    model_precise = pcIniGetInt("model_precise", 0) != 0;
+    model_precise = pcIniGetInt("model_precise", 1) != 0;
     pcLog("native renderer: model_precise=%d", model_precise);
     line_quads = pcIniGetInt("line_quads", 0) != 0;
     pcLog("native renderer: line_quads=%d", line_quads);
     program = create_program();
-    z_float = pcIniGetInt("z_float", 0) != 0;
-    z_quant = pcIniGetInt("z_quant", 1) != 0;
+    z_float = pcIniGetInt("z_float", 1) != 0;
+    z_quant = pcIniGetInt("z_quant", 0) != 0;
     pcLog("native renderer: z_float=%d z_quant=%d", z_float, z_quant);
     gs_int_mod = pcIniGetInt("gs_int_mod", 0) != 0;
     gs_int_fog = pcIniGetInt("gs_int_fog", 0) != 0;
