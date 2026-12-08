@@ -52,6 +52,8 @@ typedef struct {
     NativeFrameState frame;
     PcNativeDrawState state;
     float sort_depth;
+    float sort_z;              /* GS Z sin cuantizar (sz), para ot_exact */
+    int sort_exact_ok;         /* 1: sort_z es valido para ot_exact (no es el OT grueso) */
     GLenum topology;
     unsigned long long sequence;
 } NativeQueuedDraw;
@@ -101,6 +103,8 @@ static int depth_override_test = -1;
 static int depth_override_write = -1;
 static int burst_remaining, burst_index;   /* captura en rafaga (F8), ver pcRendererCaptureBurst */
 static int burst_wait, burst_every = 1;    /* INI burst_every: solo se guarda/loguea 1 de cada N frames de la rafaga (burst_wait = frames a saltar) */
+static int ot_exact = 0;                   /* INI ot_exact=1 (opt-in): el OT ordena por la Z exacta (no por cubos de 16): ver queue_transparent */
+static int burst_ot_only = 0;              /* INI burst_ot_only=1: la rafaga F8 solo vuelca el OT (no los draws inmediatos): log ~10 veces menor */
 static int burst_log_frames = 2;           /* INI burst_log_frames (defecto 2): cuantos frames de la rafaga F8 vuelcan los draws detallados al log */
 
 /* diagnostico para codigo del juego: hay una rafaga F8 en sus dos primeros frames */
@@ -393,12 +397,14 @@ int pcRendererInit(int width, int height)
     offset_y = (float)height * 0.5f;
 
     model_precise = pcIniGetInt("model_precise", 0) != 0;
+    ot_exact = pcIniGetInt("ot_exact", 0) != 0;
+    burst_ot_only = pcIniGetInt("burst_ot_only", 0) != 0;
     burst_every = pcIniGetInt("burst_every", 1);
     if (burst_every < 1) burst_every = 1;
     if (burst_every > 120) burst_every = 120;
     burst_log_frames = pcIniGetInt("burst_log_frames", 2);
     if (burst_log_frames < 1) burst_log_frames = 1;
-    if (burst_log_frames > 64) burst_log_frames = 64;
+    if (burst_log_frames > 240) burst_log_frames = 240;
     pcLog("native renderer: model_precise=%d", model_precise);
     line_quads = pcIniGetInt("line_quads", 0) != 0;
     pcLog("native renderer: line_quads=%d", line_quads);
@@ -1133,7 +1139,7 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
     typedef char pc_vertex_layout_check[(sizeof(PcNativeVertex) == sizeof(NativeGpuVertex)) ? 1 : -1];
     upload = (NativeGpuVertex*)vertices;
     stat_immediate++; stat_vertices += (unsigned)count; if (state && state->screen_space) stat_screen_space++;
-    if (((pcLogDebug() && frame_number % 120 == 119 && stat_immediate <= 150) || (burst_remaining > 0 && burst_index < burst_log_frames && burst_wait == 0 && stat_immediate <= 2500)) && state) {
+    if (((pcLogDebug() && frame_number % 120 == 119 && stat_immediate <= 150) || (burst_remaining > 0 && !burst_ot_only && burst_index < burst_log_frames && burst_wait == 0 && stat_immediate <= 2500)) && state) {
         const PcNativeVertex* last = &vertices[count - 1];
         pcLog("native draw #%u: topo=0x%x n=%d tex=%u(%gx%g) fn=%d ta=%d textured=%d blend=%d screen=%d depth=%d/%d scissor=%d v0=(%.1f,%.1f,%.3f) vN=(%.1f,%.1f) uv0=(%.1f,%.1f) uvN=(%.1f,%.1f) rgba=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f",
               stat_immediate, (unsigned)topology, count, state->texture, state->texture_width, state->texture_height,
@@ -1149,7 +1155,7 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
             pcLog("      fog: fge=%d global=%d color=(%.2f,%.2f,%.2f) F=[%.0f..%.0f]", state->fog, global_fog_enabled, global_fog_color[0],
                   global_fog_color[1], global_fog_color[2], fmin * 255.0f, fmax * 255.0f);
         }
-        if (burst_remaining > 0 && !state->textured && count == 15 && burst_index < burst_log_frames && burst_wait == 0) {   /* diagnostico: tiras sin textura de 5 triangulos */
+        if (burst_remaining > 0 && !burst_ot_only && !state->textured && count == 15 && burst_index < burst_log_frames && burst_wait == 0) {   /* diagnostico: tiras sin textura de 5 triangulos */
             static int dumped_strips;
             int k;
             if (dumped_strips < 30) {
@@ -1226,6 +1232,8 @@ static void queue_transparent(const PcNativeVertex* vertices, int count, const P
         if (sz > 65534.0f) sz = 65534.0f;
         depth = (float)((int)sz >> (state->ot_coarse ? 12 : 4));
         if (depth > 4095.0f) depth = 4095.0f;
+        item->sort_z = sz;
+        item->sort_exact_ok = !state->ot_coarse;
     }
     (void)i;
     item->sort_depth = depth;
@@ -1239,8 +1247,15 @@ static int compare_transparent(const void* a, const void* b)
 {
     const NativeQueuedDraw* x = (const NativeQueuedDraw*)a;
     const NativeQueuedDraw* y = (const NativeQueuedDraw*)b;
-    if (x->sort_depth < y->sort_depth) return -1;
-    if (x->sort_depth > y->sort_depth) return 1;
+    if (ot_exact && x->sort_exact_ok && y->sort_exact_ok && x->sort_depth < 4095.0f && y->sort_depth < 4095.0f) {
+        /* ot_exact: dentro de la zona 3D se ordena por la Z exacta; los cubos de 16 hacian que dos piezas casi a la misma profundidad cambiaran
+         * de orden de un frame al otro (cristal y sangre de la sala 3130). Los items del cubo 4095 (2D/pantalla) conservan el orden original. */
+        if (x->sort_z < y->sort_z) return -1;
+        if (x->sort_z > y->sort_z) return 1;
+    } else {
+        if (x->sort_depth < y->sort_depth) return -1;
+        if (x->sort_depth > y->sort_depth) return 1;
+    }
     if (x->sequence < y->sequence) return -1;
     if (x->sequence > y->sequence) return 1;
     return 0;
