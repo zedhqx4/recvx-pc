@@ -43,7 +43,6 @@ typedef struct {
 } PcNativeDrawState;
 
 int pcRendererInit(int width, int height);
-int pcRendererGcPipelineEnabled(void);
 void pcRendererShutdown(void);
 void pcRendererBeginFrame(void);
 void pcRendererPresent(void);
