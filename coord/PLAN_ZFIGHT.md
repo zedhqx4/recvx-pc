@@ -88,3 +88,6 @@ sin tocar, en la rama `zfight-experimentos` (commit a1743100) por si hace falta 
 - RESOLUCION (usuario, 2026-12-07): el recorte/dientes del splat de la sala 3130 vienen MAL de origen en la PS2 real (probado en consola; la captura de YouTube que aporta tambien lo muestra).
   Es comportamiento fiel del original, no un bug del port. Se deja como esta, sin cambios de codigo. Las burst 0-7 (log f0fe9e63) muestran la secuencia: la sangre aparece en burst 6 y el recorte en burst 7.
   Nota: DC/GC (vertices float, sin redondeo GS) lo dibujan limpio; si algun dia se quiere, seria un arreglo opt-in en la linea de `model_precise`, pero no se toca ahora.
+
+### Sala 3130: orden cristal/sangre (cierre, 0.9.272)
+`ot_exact` (orden por Z exacta) no arreglo el salto y rompio el brillo de la farola; retirado. El salto viene de la `sz` propia del juego (ot_z) que cruza la del cristal; fiel a PS2, sin cambios.

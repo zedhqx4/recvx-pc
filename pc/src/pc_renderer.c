@@ -52,8 +52,7 @@ typedef struct {
     NativeFrameState frame;
     PcNativeDrawState state;
     float sort_depth;
-    float sort_z;              /* GS Z sin cuantizar (sz), para ot_exact */
-    int sort_exact_ok;         /* 1: sort_z es valido para ot_exact (no es el OT grueso) */
+    float sort_z;              /* GS Z sin cuantizar (sz), solo para el volcado de la rafaga */
     GLenum topology;
     unsigned long long sequence;
 } NativeQueuedDraw;
@@ -103,7 +102,6 @@ static int depth_override_test = -1;
 static int depth_override_write = -1;
 static int burst_remaining, burst_index;   /* captura en rafaga (F8), ver pcRendererCaptureBurst */
 static int burst_wait, burst_every = 1;    /* INI burst_every: solo se guarda/loguea 1 de cada N frames de la rafaga (burst_wait = frames a saltar) */
-static int ot_exact = 0;                   /* INI ot_exact=1 (opt-in): el OT ordena por la Z exacta (no por cubos de 16): ver queue_transparent */
 static int burst_ot_only = 0;              /* INI burst_ot_only=1: la rafaga F8 solo vuelca el OT (no los draws inmediatos): log ~10 veces menor */
 static int burst_log_frames = 2;           /* INI burst_log_frames (defecto 2): cuantos frames de la rafaga F8 vuelcan los draws detallados al log */
 
@@ -397,7 +395,6 @@ int pcRendererInit(int width, int height)
     offset_y = (float)height * 0.5f;
 
     model_precise = pcIniGetInt("model_precise", 0) != 0;
-    ot_exact = pcIniGetInt("ot_exact", 0) != 0;
     burst_ot_only = pcIniGetInt("burst_ot_only", 0) != 0;
     burst_every = pcIniGetInt("burst_every", 1);
     if (burst_every < 1) burst_every = 1;
@@ -1233,7 +1230,6 @@ static void queue_transparent(const PcNativeVertex* vertices, int count, const P
         depth = (float)((int)sz >> (state->ot_coarse ? 12 : 4));
         if (depth > 4095.0f) depth = 4095.0f;
         item->sort_z = sz;
-        item->sort_exact_ok = !state->ot_coarse;
     }
     (void)i;
     item->sort_depth = depth;
@@ -1247,15 +1243,8 @@ static int compare_transparent(const void* a, const void* b)
 {
     const NativeQueuedDraw* x = (const NativeQueuedDraw*)a;
     const NativeQueuedDraw* y = (const NativeQueuedDraw*)b;
-    if (ot_exact && x->sort_exact_ok && y->sort_exact_ok && x->sort_depth < 4095.0f && y->sort_depth < 4095.0f) {
-        /* ot_exact: dentro de la zona 3D se ordena por la Z exacta; los cubos de 16 hacian que dos piezas casi a la misma profundidad cambiaran
-         * de orden de un frame al otro (cristal y sangre de la sala 3130). Los items del cubo 4095 (2D/pantalla) conservan el orden original. */
-        if (x->sort_z < y->sort_z) return -1;
-        if (x->sort_z > y->sort_z) return 1;
-    } else {
-        if (x->sort_depth < y->sort_depth) return -1;
-        if (x->sort_depth > y->sort_depth) return 1;
-    }
+    if (x->sort_depth < y->sort_depth) return -1;
+    if (x->sort_depth > y->sort_depth) return 1;
     if (x->sequence < y->sequence) return -1;
     if (x->sequence > y->sequence) return 1;
     return 0;
@@ -1426,11 +1415,11 @@ static void flush_transparent(int two_pass)
 
     /* Durante una rafaga (F8) se vuelca el OT completo de los 2 primeros frames: sirve para ver que particulas/paneles hay */
     if (burst_remaining > 0 && burst_index < burst_log_frames && burst_wait == 0) {
-        pcLog("native OT burst frame %d (%s): %d queued draws, ot_exact=%d", burst_index, two_pass ? "two-pass" : "one-pass", transparent_count, ot_exact);
+        pcLog("native OT burst frame %d (%s): %d queued draws", burst_index, two_pass ? "two-pass" : "one-pass", transparent_count);
         for (i = 0; i < transparent_count && i < 220; i++) {
             const NativeQueuedDraw* q = &transparent_queue[i];
-            pcLog("  OT[%d]: bucket=%.0f sz=%.2f ex=%d seq=%u topo=0x%x n=%d tex=%u(%gx%g) tx=%d ta=%d fn=%d xy0=(%.1f,%.1f) z0=%.4f rgba0=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f dep=%d/%d",
-                  i, q->sort_depth, q->sort_z, ot_exact && q->sort_exact_ok, (unsigned)q->sequence, (unsigned)q->topology, q->count, q->state.texture, q->state.texture_width, q->state.texture_height,
+            pcLog("  OT[%d]: bucket=%.0f sz=%.2f seq=%u topo=0x%x n=%d tex=%u(%gx%g) tx=%d ta=%d fn=%d xy0=(%.1f,%.1f) z0=%.4f rgba0=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f dep=%d/%d",
+                  i, q->sort_depth, q->sort_z, (unsigned)q->sequence, (unsigned)q->topology, q->count, q->state.texture, q->state.texture_width, q->state.texture_height,
                   q->state.textured, q->state.texture_alpha, q->state.texture_function, q->vertices[0].x, q->vertices[0].y, q->vertices[0].z,
                   q->vertices[0].r, q->vertices[0].g, q->vertices[0].b, q->vertices[0].a,
                   (unsigned)q->frame.blend.equation, (unsigned)q->frame.blend.src, (unsigned)q->frame.blend.dst, q->frame.blend.fix,

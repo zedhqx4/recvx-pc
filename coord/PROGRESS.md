@@ -128,3 +128,11 @@ Riesgo: dos piezas dentro del mismo cubo se ordenaban por envio (capas de decals
 
 ## 0.9.271 — diagnostico del OT (solo log, sin cambio de comportamiento)
 El run con `ot_exact` (b3426eb9, 240 frames de la sala 3130) no demuestra que arregle nada: el volcado del OT no decia si `ot_exact` estaba activo ni el `sz` real, y entre frames consecutivos siguen cambiando de orden las piezas tex 387 (cristal) y tex 404 (sangre/brillos) dentro del mismo cubo. Ahora cada OT del volcado F8 muestra `ot_exact=`, `sz=`, `ex=` (1 si esa pieza se ordena por Z exacta) y `seq=`. Defectos sin cambios.
+
+## 0.9.272 (optimizacion): `ot_exact` retirado (experimento fallido)
+Resultado del run 9bbfd22e (ot_exact=1, sala 3130, 239 frames) + capturas del usuario:
+- El orden por Z exacta funcionaba (0 pares desordenados de 37 003) pero NO arreglo el salto cristal/sangre: la pieza sigue pasando de delante a detras del cristal.
+- Rompio otra parte: el brillo de los cristales de la farola (halo del OT que el juego ordena por cubo/envio) dejo de verse.
+- Causa de que no sirviera: las piezas 430/457/404/57 cruzan la `sz` del cristal (tex 387, sz ~2430-2990) por si mismas, porque la `sz` que da el juego (ot_z) cambia con la animacion de la sangre. No es cuantizacion de cubos: es el orden propio del juego, que en PS2 tambien parpadea.
+- Se elimina la opcion `ot_exact`; el OT vuelve a ser exactamente el de 0.9.269. Se conserva `sz=`/`seq=` en el volcado de la rafaga (solo log).
+- Leccion: ordenar por profundidad exacta no es fiel al OT del juego; cualquier arreglo del salto del cristal tendria que ser una regla puntual y verificada (no un cambio global).
