@@ -46,7 +46,7 @@ Con `gc_pipeline=1` (default):
 5. Mantiene `model_precise=1` como default: no vuelve a cuantizar XY a 1/16 de píxel ni Z a los enteros de la GS antes de esta proyección.
 6. Conserva los filtros ADC, kicks y polígonos scissor originales de VU1/PS2. Se intentó delegar todo el clipping al clipper de OpenGL, pero alteró la geometría (entre otros efectos, el splat podía quedar delante del cristal) y se retiró esa modificación.
 7. Las rutas homogéneas `screen_space=2/4` calculan Z desde Q sin saturarla antes del clipping; los valores fuera del near/far deben ser recortados por el clipper, no aplastados sobre los planos.
-8. Los helpers de profundidad usados por prioridades 2D aplican también near/far 2/20000. Para sprites CPU que todavía entregan Z de GS, se invierte la fórmula GS(Z,Q) para recuperar Q y usar la misma curva GC que el 3D crudo.
+8. Los helpers de profundidad usados por prioridades 2D aplican también near/far 2/20000. Para sprites CPU que todavía entregan Z de GS, se pasa además el Q original sin cuantizar y se usa exactamente la misma curva GC que el 3D crudo; el modo legacy sigue usando el Z empaquetado.
 
 Con `gc_pipeline=0`, se conserva la ruta experimental anterior: profundidad float32 invertida cuando `z_float=1`, junto con la opción de cuantización de fragmento Z16 mediante `z_quant`.
 
