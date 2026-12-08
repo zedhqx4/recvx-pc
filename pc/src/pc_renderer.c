@@ -117,8 +117,6 @@ static int scissor_enabled;
 static int scissor_rect[4];
 static unsigned long long frame_number;
 
-int pcRendererGcPipelineEnabled(void) { return gc_pipeline != 0; }
-
 uint64_t pcRendererFrameNumber(void) { return (uint64_t)frame_number; }
 static void flush_pending_deletes(void);
 static unsigned stat_immediate, stat_queued, stat_vertices, stat_screen_space;
@@ -247,6 +245,8 @@ static unsigned perf_tex_uploads, perf_tex_kb, perf_draw_calls;
  * exacta usada por Code: Veronica X. Ver coord/PLAN_GAMECUBE.md. */
 static int gc_pipeline = 1;
 static int z_float = 0, z_quant = 0;
+
+int pcRendererGcPipelineEnabled(void) { return gc_pipeline != 0; }
 
 static GLuint compile_shader(GLenum type, const char* source)
 {
