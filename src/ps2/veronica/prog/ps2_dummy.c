@@ -1120,20 +1120,25 @@ static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned
 
     for (i = 0; i < count; i++, s += 12) {
         uint32_t flags;
-        unsigned int f = 0;
-        const float cx = s[8] - 2048.0f, cy = s[9] - 2048.0f, cz = (s[10] + -2048.0625f) + s[10] * 0.062501907f;
-
         memcpy(&flags, &s[3], sizeof(flags));
-        /* mismo filtro de recorte que pcPs2Prim3DCore: x,y contra la ventana de 4096 alrededor de 2048, z contra el rango */
-        if (cx > 2047.0f) f |= 0x01;
-        if (cx < -2047.0f) f |= 0x02;
-        if (cy > 2047.0f) f |= 0x04;
-        if (cy < -2047.0f) f |= 0x08;
-        if (cz > 2047.0f) f |= 0x10;
-        if (cz < -2047.0f) f |= 0x20;
-        clip_hist = ((clip_hist << 6) | f) & 0xFFFFFFu;
-        if (clip_hist & 0x3FFFFu)
-            flags |= 0x8000u;
+        if (pcRendererGcPipelineEnabled()) {
+            /* GX/XF-like mode: leave frustum clipping to the homogeneous GPU clipper. */
+            flags &= ~0x8000u;
+        } else {
+            unsigned int f = 0;
+            const float cx = s[8] - 2048.0f, cy = s[9] - 2048.0f, cz = (s[10] + -2048.0625f) + s[10] * 0.062501907f;
+
+            /* Legacy PS2 path: ADC from the 4096 window and depth range. */
+            if (cx > 2047.0f) f |= 0x01;
+            if (cx < -2047.0f) f |= 0x02;
+            if (cy > 2047.0f) f |= 0x04;
+            if (cy < -2047.0f) f |= 0x08;
+            if (cz > 2047.0f) f |= 0x10;
+            if (cz < -2047.0f) f |= 0x20;
+            clip_hist = ((clip_hist << 6) | f) & 0xFFFFFFu;
+            if (clip_hist & 0x3FFFFu)
+                flags |= 0x8000u;
+        }
         kick[i] = (flags & 0x8000u) != 0;
 
         memcpy(&vertices[i].u, &s[0], 3 * sizeof(float));
@@ -1203,11 +1208,11 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
         float q = rec[2], sz, zc;
 
         memcpy(&flags, &rec[3], sizeof(flags));
-        /* Filtro de recorte del VU0 original (pcPs2Prim3DCore): un vertice fuera de la ventana de 4096 (+-2047 alrededor de
-         * 2048) o del rango Z marca ADC (no dispara triangulo) y el juego dibuja en su lugar los poligonos de scissor. El
-         * historial de 6 bits por vertice abarca los 3 ultimos: cualquier vertice fuera descarta el triangulo entero. Sin
-         * esto el triangulo original se dibuja ademas del recortado (0.9.123: escaleras de la pantalla de carga rotas). */
-        {
+        if (pcRendererGcPipelineEnabled()) {
+            /* GX/XF-like mode: the GL homogeneous clipper replaces the PS2 ADC/scissor rejection. */
+            flags &= ~0x8000u;
+        } else {
+            /* Legacy VU0/GS clip filter: an out-of-window vertex marks ADC and the CPU scissor polygon replaces that triangle. */
             const float cx = rec[8] - 2048.0f, cy = rec[9] - 2048.0f, cz = (rec[10] + -2048.0625f) + rec[10] * 0.062501907f;
             unsigned int f = 0;
             if (cx > 2047.0f) f |= 0x01;
@@ -1219,7 +1224,7 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
             clip_hist = ((clip_hist << 6) | f) & 0xFFFFFFu;
             if (clip_hist & 0x3FFFFu)
                 flags |= 0x8000u;
-            if (f) {   /* diagnostico: por que lados se sale el vertice (ver "tiras ADC" en la rafaga) */
+            if (f) {
                 static unsigned int n_out, n_far, n_near, n_xy, n_total;
                 extern int pcRendererBurstDiag(void);
                 n_out++;
