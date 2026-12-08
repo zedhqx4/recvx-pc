@@ -82,7 +82,7 @@ static GLuint program;
 static GLint u_target, u_projection, u_aspect, u_offset, u_near, u_far;
 static GLint u_textured, u_texture, u_fog_enabled, u_fog_color, u_alpha_test, u_alpha_ref;
 static GLint u_uv_clamp, u_uv_clamp_on, u_ui_premul;
-static GLint u_zbuf, u_screen_space, u_texture_size, u_texture_function, u_texture_alpha, u_texture_perspective, u_alpha_pass, u_gc_pipeline;
+static GLint u_zbuf, u_screen_space, u_texture_size, u_texture_function, u_texture_alpha, u_texture_perspective, u_alpha_pass;
 static int output_width = 640;
 static int output_height = 480;
 static int render_width = 640;
@@ -140,9 +140,8 @@ static const char* vertex_shader =
     /* La GS interpola color y niebla linealmente en pantalla (sin correccion de perspectiva); solo ST lleva Q */
     "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ;\n"
     "void main(){\n"
-    /* uScreenSpace==3: vertices CRUDOS de la VU1. Mismas operaciones, en el mismo orden, que pcSubmitStrip3D en la CPU
-     * (ruta CPU de los sprites): XYZ2 es punto fijo 12.4 (FTOI4 trunca a 1/16 de pixel), el Z de la GS es entero de 16 bits afin
-     * en Q (FTOI0 trunca), color y niebla se saturan a 0..255 y se truncan (FTOI0), y S/Q se pasa a texels. */
+    /* uScreenSpace==3: vertices crudos de la ruta VU1 del port. gc_pipeline calcula profundidad GX-like desde Q;
+     * gc_pipeline=0 conserva la conversión de la ruta PS2/GS (XY 12.4 y Z entero). Color/niebla siguen en la escala del port. */
     "  if(uScreenSpace==3){\n"
     "    float q=aQ; if(q>-1e-9&&q<1e-9)q=1e-9;\n"
     "    float depth;\n"
@@ -154,9 +153,8 @@ static const char* vertex_shader =
     "    vTexCoord=aTexCoord/q*uTextureSize; vFog=floor(clamp(aFog,0.0,255.0))/255.0; vQ=q;\n"
     "    float w=1.0/q; vec2 n=vec2(p.x/uTarget.x*2.0-1.0, 1.0-p.y/uTarget.y*2.0);\n"
     "    gl_Position=vec4(n*w,(depth*2.0-1.0)*w,w); return; }\n"
-    /* uScreenSpace==4: registros crudos del empaquetador del EE (pcSubmitPrepared3D). Misma conversion que su ruta CPU: XY = (int)(X*16)/16
-     * (FTOI4 trunca hacia cero), Z de la GS = (int)(sz*16)/16 con sz = -a - b*Q entre 0 y 65534, color y niebla FTOI0 saturados, S,T en
-     * texels. A diferencia del 3, la posicion NO es homogenea (w=1): la GS interpola Z en pantalla y la division S/Q va en el fragmento. */
+    /* uScreenSpace==4: registros crudos del empaquetador EE. gc_pipeline usa Z proyectada desde Q y limita el resultado a [0,1];
+     * el modo legacy conserva la conversión XY 12.4 y Z de GS. Esta ruta ya llega proyectada, con w=1. */
     "  if(uScreenSpace==4){\n"
     "    float depth;\n"
     "    if(uGcPipeline!=0){ float nf=max(uFar-uNear,1e-6); depth=clamp(uFar/nf-(uFar*uNear/nf)*aQ,0.0,1.0); }\n"
@@ -226,9 +224,9 @@ static const char* fragment_shader =
     "  if(uGcPipeline!=0) gl_FragDepth=gl_FragCoord.z;\n"
     "  else { float zs=1.0-gl_FragCoord.z; if(uZQuant!=0)zs=floor(zs*65535.0+0.01)/65535.0; gl_FragDepth=(uZFloat!=0)?zs:1.0-zs; } }\n";
 
-/* INI model_precise=1: modelos 3D (modos 3 y 4) con XY y Z de vertice SIN redondeo de la GS (12.4 / entero).
- * En milestone/0.9.267-float queda activado por defecto: el TA de Dreamcast recibe X/Y/Z como floats, no el empaquetado XY 12.4
- * de la GS. Es el cambio que elimina la discrepancia XY/Z medida en la lampara de sala 3130. model_precise=0 conserva el camino PS2. */
+/* INI model_precise=1: los modelos 3D (modos 3 y 4) conservan XY/Z de vertice en float, sin el empaquetado PS2 GS 12.4/Z entero.
+ * Es necesario para que gc_pipeline pruebe la ruta de profundidad con la geometria sin volver a introducir cuantizacion PS2.
+ * No afirma que el formato de entrada GX de CV:X este recuperado: es una aproximacion para aislar el efecto de rasterizacion. */
 static int model_precise;
 /* INI line_quads=1 (opt-in): las lineas 2D (grid del mapa, marcos, calibradores) se dibujan como un rectangulo de 1 pixel de juego de ancho
  * (640x480) en vez de GL_LINES. GL_LINES mide siempre 1 pixel del buffer: a escala de render N la linea queda N veces mas fina y
@@ -241,10 +239,10 @@ static int line_quads;
 static int gs_int_mod = 0, gs_int_fog = 0;
 /* perf_log: contadores por frame (se leen y ponen a 0 con pcRendererPerfTake) */
 static unsigned perf_tex_uploads, perf_tex_kb, perf_draw_calls;
-/* Camino float de esta rama: z_float=1 usa un depth target float32 invertido (cercano = mayor, GL_GEQUAL, clear=0);
- * z_quant=0 evita reintroducir la rejilla Z16 de la GS. El PVR recibe Z de vertice en float; esta es la aproximacion inicial
- * del ISP en GL. Los controles INI permiten volver a la ruta PS2 para comparar. La precision interna exacta del comparador PVR
- * aun no esta demostrada; ver coord/PLAN_FLOAT.md. */
+/* gc_pipeline=1 prueba una ruta GX-like: Z proyectada desde Q con near/far 2/20000, depth D24 convencional,
+ * GL_LEQUAL y clear=1. gc_pipeline=0 conserva la experimentacion float/reversed-depth anterior mediante z_float/z_quant.
+ * Es un modelo del modo EFB no-AA documentado para GameCube, no una afirmacion de que hayamos recuperado la configuracion GX
+ * exacta usada por Code: Veronica X. Ver coord/PLAN_GAMECUBE.md. */
 static int gc_pipeline = 1;
 static int z_float = 0, z_quant = 0;
 
@@ -435,7 +433,6 @@ int pcRendererInit(int width, int height)
     u_texture_function = glGetUniformLocation(program, "uTextureFunction");
     u_texture_alpha = glGetUniformLocation(program, "uTextureAlpha");
     u_texture_perspective = glGetUniformLocation(program, "uTexturePerspective");
-    u_gc_pipeline = glGetUniformLocation(program, "uGcPipeline");
     u_alpha_pass = glGetUniformLocation(program, "uAlphaPass");
     glGenVertexArrays(1, &vertex_array);
     glBindVertexArray(vertex_array);
@@ -691,8 +688,8 @@ void pcRendererBeginFrame(void)
     gpu_timer_begin();
 }
 
-/* CLAUDE-FIX[N8/N10]: la GS usaba UN solo espacio Z (near 1, far 65535, ver CalcPs2ZbuffAB) para 3D y 2D. Aqui cada draw
- * usaba el near/far de su camara (2/20000, 10/1000...), asi que 3D y 2D no eran comparables. Todo usa ahora near=1, far=65535. */
+/* Ruta legacy GS: usa un espacio Z global (near=1, far=65535). Con gc_pipeline=1, los shaders reciben los planos de la vista GC
+ * (near=2, far=20000), extraídos de njClipZ() en la inicialización de Code: Veronica X. */
 #define GS_NEAR 1.0f
 #define GS_FAR 65535.0f
 float pcRendererDepthFromViewZ(float z)
