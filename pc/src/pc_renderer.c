@@ -103,14 +103,14 @@ static int depth_override_write = -1;
 static int burst_remaining, burst_index;   /* captura en rafaga (F8), ver pcRendererCaptureBurst */
 static int burst_wait, burst_every = 1;    /* INI burst_every: solo se guarda/loguea 1 de cada N frames de la rafaga (burst_wait = frames a saltar) */
 static int burst_ot_only = 0;              /* INI burst_ot_only=1: la rafaga F8 solo vuelca el OT (no los draws inmediatos): log ~10 veces menor */
-/* Cristal de la sala 3130 (INI ot_glass_fix, defecto 1): el panel son 2 triangulos que el clipper del juego parte en 7 trozos; cada trozo se
+/* Cristal de la sala 3130 (INI ot_glass_fix, defecto 0: 0.9.275 la clave fija 7000 dejaba detras del cristal particulas que no son sangre): el panel son 2 triangulos que el clipper del juego parte en 7 trozos; cada trozo se
  * ordena en el OT con su propia Z media y queda intercalado con la sangre del efecto, que cambia de lado de un frame al siguiente (la PS2 hace
  * lo mismo). Aqui los trozos de esa textura (reconocida por el contenido: huella FNV-1a de su RGBA 256x256) se ordenan siempre DESPUES de
  * toda la sangre y antes de lo que esta casi pegado a la camara: clave fija OT_GLASS_SZ (la sangre del efecto llega a sz ~5600 y lo mas
  * cercano, ~9000). Solo afecta a esa textura. */
 #define OT_GLASS_TAG 0xb5cac401d9b9be7bULL
 #define OT_GLASS_SZ 7000.0f
-static int ot_glass_fix = 1;
+static int ot_glass_fix = 0;
 static GLuint glass_ids[8];
 static int glass_id_count;
 static int burst_log_frames = 2;           /* INI burst_log_frames (defecto 2): cuantos frames de la rafaga F8 vuelcan los draws detallados al log */
@@ -406,7 +406,7 @@ int pcRendererInit(int width, int height)
 
     model_precise = pcIniGetInt("model_precise", 0) != 0;
     burst_ot_only = pcIniGetInt("burst_ot_only", 0) != 0;
-    ot_glass_fix = pcIniGetInt("ot_glass_fix", 1) != 0;
+    ot_glass_fix = pcIniGetInt("ot_glass_fix", 0) != 0;
     burst_every = pcIniGetInt("burst_every", 1);
     if (burst_every < 1) burst_every = 1;
     if (burst_every > 120) burst_every = 120;
