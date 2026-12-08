@@ -27,11 +27,9 @@ typedef struct {
     int linear_filter;
     int ui_premul_filter;      /* 1 (2: ademas alfa del texel mas cercano): bilineal ponderado por alfa (premultiplicado) en el fragmento: sin halos oscuros junto a texels alfa 0 al ampliar (piezas 2D) */
     int screen_space;          /* 0: espacio de vista; 1: pixeles (z = profundidad); 2: pixeles homogeneos, w = 1/q (recorte en GPU);
-                                  3: igual que 2 pero los vertices llegan CRUDOS (registro de 12 floats de la VU1 sin el campo de
-                                  flags: x=X y=Y z=Z, r..a = RGBA en 0..255, u=S v=T, q=Q, fog=F) y el vertex shader hace la
-                                  conversion a GS (punto fijo 12.4, Z entero de 16 bits, FTOI0 de color y niebla, S/Q);
-                                  4: registros crudos del empaquetador del EE (Ps2AddPrim3D): posicion en pantalla NO homogenea (w=1),
-                                  Z de la GS = (int)(sz*16)/16 desde Q, XY = (int)(X*16)/16, color 0..255, S/Q en el fragmento */
+                                  3: registro crudo VU1; con gc_pipeline=1 usa Z GX-like desde Q y clipping homogeneo de GPU,
+                                  con gc_pipeline=0 conserva XY 12.4/Z16 de GS; 4: registro crudo EE, con gc_pipeline=1 usa Z GX-like
+                                  desde Q y w=1, con gc_pipeline=0 conserva XY/Z truncados de GS; colores y UV siguen el formato del port */
     int cull_backfaces;
     int ot_z_valid;            /* 1: ot_z holds the GS Z (0..65534, bigger = nearer) used to order the OT */
     float ot_z;
