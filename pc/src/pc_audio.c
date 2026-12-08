@@ -71,6 +71,7 @@ static void mix_audio(float* out, int frames)
             if (was_full[v] && !full)
             {
                 starved[v]++;
+                if (pcPerfOn()) { char d[32]; snprintf(d, sizeof(d), "voice %d", v); pcPerfEvent("audio_dry", -1.0, d); }
             }
 
             was_full[v] = full;

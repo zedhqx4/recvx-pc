@@ -238,6 +238,8 @@ static int line_quads;
 /* INI gs_int_mod / gs_int_fog (defecto 0 desde la 0.9.243 = coma flotante, como antes de la 0.9.131; 1 = aritmetica entera de la GS):
  * MODULATE (Ct*Cv >> 7) y niebla ((F*Cs + (255-F)*FOGCOL) >> 8). Uniformes de ejecucion, no #define (ver model_precise). */
 static int gs_int_mod = 0, gs_int_fog = 0;
+/* perf_log: contadores por frame (se leen y ponen a 0 con pcRendererPerfTake) */
+static unsigned perf_tex_uploads, perf_tex_kb, perf_draw_calls;
 /* INI z_float=1 (opt-in): buffer de profundidad float32 INVERTIDO (cercano = mayor, GL_GEQUAL, borrado a 0). Los lejanos quedan cerca de 0, donde
  * el float tiene mas precision. INI z_quant (defecto 1): 1 = se mantiene la cuantizacion Z16 de la GS (empates -> gana el dibujado despues);
  * 0 = Z sin cuantizar (como la PVR de Dreamcast). Todo por uniformes de ejecucion (los #define de shader hicieron desaparecer las texturas).
@@ -503,10 +505,50 @@ static unsigned emit_cpu_calls;
 static double gpu_sum_ms, gpu_max_ms, gpu_sum_verts, gpu_sum_draws, gpu_sum_batches;
 static unsigned gpu_frames;
 
+static int gpu_perf_only;   /* perf_log=1 sin profile_game: se mide la GPU para perf_events.txt pero sin escribir las lineas PROFILE */
+static unsigned gpuq_fid[GPUQ_RING], gpu_begin_count;
+static double perf_gpu_hist[600];
+static int perf_gpu_n;
+
 static int gpu_profile_on(void)
 {
-    if (gpu_prof < 0) gpu_prof = pcGameProfileEnabled() != 0;
+    if (gpu_prof < 0) {
+        gpu_perf_only = pcPerfOn() != 0 && pcGameProfileEnabled() == 0;
+        gpu_prof = pcGameProfileEnabled() != 0 || pcPerfOn() != 0;
+    }
     return gpu_prof;
+}
+
+static int perf_cmp_double(const void* a, const void* b)
+{
+    const double x = *(const double*)a, y = *(const double*)b;
+    return x < y ? -1 : x > y;
+}
+
+/* perf_log: tiempo de GPU de cada frame (GL_TIME_ELAPSED, leido unos frames despues): evento si pasa de 16 ms y resumen cada 600 frames */
+static void perf_gpu_note(int slot, double ms)
+{
+    char detail[160];
+    if (ms > 16.0) {
+        snprintf(detail, sizeof(detail), "frame~%u cpu_scene=%.1f ms verts=%u draws=%u batches=%u", gpuq_fid[slot], gpuq_cpu_span[slot], gpuq_verts[slot], gpuq_draws[slot], gpuq_batches[slot]);
+        pcPerfEvent("gpu_slow", ms, detail);
+    }
+    perf_gpu_hist[perf_gpu_n++] = ms;
+    if (perf_gpu_n >= 600) {
+        int k, over17 = 0, over25 = 0, over33 = 0;
+        double mx = 0.0;
+        for (k = 0; k < perf_gpu_n; k++) {
+            if (perf_gpu_hist[k] > 16.7) over17++;
+            if (perf_gpu_hist[k] > 25.0) over25++;
+            if (perf_gpu_hist[k] > 33.3) over33++;
+            if (perf_gpu_hist[k] > mx) mx = perf_gpu_hist[k];
+        }
+        qsort(perf_gpu_hist, (size_t)perf_gpu_n, sizeof(double), perf_cmp_double);
+        snprintf(detail, sizeof(detail), "600 frames: p50=%.2f p95=%.2f p99=%.2f max=%.2f ms; >16.7ms: %d  >25ms: %d  >33.3ms: %d", perf_gpu_hist[perf_gpu_n / 2],
+                 perf_gpu_hist[perf_gpu_n * 95 / 100], perf_gpu_hist[perf_gpu_n * 99 / 100], mx, over17, over25, over33);
+        pcPerfEvent("gpu_stats", perf_gpu_hist[perf_gpu_n / 2], detail);
+        perf_gpu_n = 0;
+    }
 }
 
 static void gpu_timer_begin(void)
@@ -519,6 +561,7 @@ static void gpu_timer_begin(void)
     if (slot < 0) { gpuq_head = -1; return; }    /* anillo lleno: este frame no se mide */
     if (!gpuq_ts[0][0]) glGenQueries(GPUQ_RING * GPUQ_TS_MAX, &gpuq_ts[0][0]);
     glBeginQuery(GL_TIME_ELAPSED, gpuq_id[slot]);
+    gpuq_fid[slot] = ++gpu_begin_count;
     glQueryCounter(gpuq_ts[slot][0], GL_TIMESTAMP);
     gpuq_ts_n[slot] = 1;
     gpu_cat_cur = GPUCAT_DIRECT;
@@ -564,6 +607,7 @@ static void gpu_timer_end(void)
             double ms;
             glGetQueryObjectui64v(gpuq_id[i], GL_QUERY_RESULT, &ns);
             ms = (double)ns / 1.0e6;
+            if (pcPerfOn()) perf_gpu_note(i, ms);
             {
                 int k;
                 uint64_t prev = 0;
@@ -585,6 +629,7 @@ static void gpu_timer_end(void)
         gpuq_state[i] = 0;
     }
     if (gpu_frames >= 120) {
+        if (!gpu_perf_only) {
         pcLog("PROFILE gpu scene: %.3f ms avg / %.3f ms max over %u frames | per frame: %.0f vertices, %.0f draws, %.0f GL batches | %.1f ns/vertex",
               gpu_sum_ms / gpu_frames, gpu_max_ms, gpu_frames, gpu_sum_verts / gpu_frames, gpu_sum_draws / gpu_frames,
               gpu_sum_batches / gpu_frames, gpu_sum_verts > 0.0 ? gpu_sum_ms * 1.0e6 / gpu_sum_verts : 0.0);
@@ -594,6 +639,7 @@ static void gpu_timer_end(void)
               gpu_cat_ms[GPUCAT_SHADOW] / gpu_frames, gpu_cat_ivl[GPUCAT_SHADOW] / gpu_frames,
               gpu_cat_ms[GPUCAT_RTT] / gpu_frames, gpu_cat_ms[GPUCAT_RTT_CLEAR] / gpu_frames, gpu_cat_ms[GPUCAT_RTT_BLIT] / gpu_frames,
               gpu_cat_ms[GPUCAT_RTT_ALPHA] / gpu_frames, gpu_cat_ivl[GPUCAT_RTT_ALPHA] / gpu_frames, gpu_blit_cpu_ms / gpu_frames, emit_cpu_ms / gpu_frames, (double)emit_cpu_calls / gpu_frames, gpu_cpu_span_sum / gpu_frames);
+        }
         memset(gpu_cat_ms, 0, sizeof(gpu_cat_ms)); memset(gpu_cat_ivl, 0, sizeof(gpu_cat_ivl)); gpu_cpu_span_sum = 0.0; gpu_blit_cpu_ms = 0.0; emit_cpu_ms = 0.0; emit_cpu_calls = 0;
         gpu_sum_ms = gpu_max_ms = gpu_sum_verts = gpu_sum_draws = gpu_sum_batches = 0.0;
         gpu_frames = 0;
@@ -608,12 +654,12 @@ void pcRendererBeginFrame(void)
     if (!ready) return;
     frame_number++;
     if (debug_magenta < 0) { const char* e = getenv("RECVX_CLEAR_DEBUG"); debug_magenta = (e && *e && *e != '0'); }
-    if (frame_number % 120 == 0) {
+    if (pcLogDebug() && frame_number % 120 == 0) {
         /* A frame with 0 draws means the problem is before the renderer; >0 means it is in the renderer. */
         pcLog("native renderer: last frame draws=%u (GL batches=%u) (2D/screen-space=%u) vertices=%u queued_blend=%u",
               stat_immediate, stat_batches, stat_screen_space, stat_vertices, stat_queued);
     }
-    if (frame_number % 120 == 0 && alpha_histogram_used) {
+    if (pcLogDebug() && frame_number % 120 == 0 && alpha_histogram_used) {
         char line[ALPHA_HISTOGRAM * 28 + 1];
         int k, len = 0;
         line[0] = 0;
@@ -1079,7 +1125,7 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
     typedef char pc_vertex_layout_check[(sizeof(PcNativeVertex) == sizeof(NativeGpuVertex)) ? 1 : -1];
     upload = (NativeGpuVertex*)vertices;
     stat_immediate++; stat_vertices += (unsigned)count; if (state && state->screen_space) stat_screen_space++;
-    if (((frame_number % 120 == 119 && stat_immediate <= 150) || (burst_remaining > 0 && burst_index < 2 && stat_immediate <= 2500)) && state) {
+    if (((pcLogDebug() && frame_number % 120 == 119 && stat_immediate <= 150) || (burst_remaining > 0 && burst_index < 2 && stat_immediate <= 2500)) && state) {
         const PcNativeVertex* last = &vertices[count - 1];
         pcLog("native draw #%u: topo=0x%x n=%d tex=%u(%gx%g) fn=%d ta=%d textured=%d blend=%d screen=%d depth=%d/%d scissor=%d v0=(%.1f,%.1f,%.3f) vN=(%.1f,%.1f) uv0=(%.1f,%.1f) uvN=(%.1f,%.1f) rgba=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f",
               stat_immediate, (unsigned)topology, count, state->texture, state->texture_width, state->texture_height,
@@ -1389,7 +1435,7 @@ static void flush_transparent(int two_pass)
             NativeQueuedDraw* item = &transparent_queue[i];
             draw_queued_item(item, ALPHA_PASS_OPAQUE);
             if (item->state.blend && item_may_be_translucent(item)) draw_queued_item(item, ALPHA_PASS_TRANSLUCENT);
-            else if (item->state.blend && item->state.textured && skipped_logs < 24) {
+            else if (pcLogDebug() && item->state.blend && item->state.textured && skipped_logs < 24) {
                 skipped_logs++;
                 pcLog("OT: mitad translucida OMITIDA tex=%u(%gx%g) ta=%d", item->state.texture, item->state.texture_width, item->state.texture_height, item->state.texture_alpha);
             }
@@ -1513,6 +1559,20 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
     gl_shadow_invalidate();
 }
 
+/* perf_log: texturas subidas (cantidad y KB de RGBA) desde la ultima llamada, y resolucion interna de render actual */
+void pcRendererPerfInfo(char* out, int size)
+{
+    snprintf(out, (size_t)size, "GL vendor: %s\nGL renderer: %s\nGL version: %s\nrender %dx%d  output %dx%d",
+             (const char*)glGetString(GL_VENDOR), (const char*)glGetString(GL_RENDERER), (const char*)glGetString(GL_VERSION),
+             render_width, render_height, output_width, output_height);
+}
+
+void pcRendererPerfTake(unsigned* uploads, unsigned* kb, int* rw, int* rh)
+{
+    *uploads = perf_tex_uploads; *kb = perf_tex_kb; *rw = render_width; *rh = render_height;
+    perf_tex_uploads = perf_tex_kb = 0; (void)perf_draw_calls;
+}
+
 void pcRendererShadowCompose(float x0, float y0, float x1, float y1, int shade)
 {
     batch_flush();
@@ -1562,7 +1622,7 @@ static void log_texture_alpha(const char* what, GLuint id, const unsigned char* 
 {
     static int logged;
     size_t i, n = (size_t)width * (size_t)height, zero = 0, partial = 0;
-    if (logged >= 900) return;
+    if (!pcLogDebug() || logged >= 900) return;   /* ademas evita recorrer todos los pixeles de cada textura subida */
     logged++;
     for (i = 0; i < n; i++) {
         unsigned char a = rgba[i * 4 + 3];
@@ -1584,10 +1644,37 @@ unsigned int pcRendererLoadTextureRGBA(const unsigned char* rgba, int width, int
     GLuint texture = 0;
     batch_flush();
     if (!ready || !rgba || width <= 0 || height <= 0) return 0;
+    while (glGetError() != 0) {}   /* errores anteriores de otro codigo: no se atribuyen a esta subida */
     glGenTextures(1, &texture);
     glBindTexture(GL_TEXTURE_2D, texture);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    perf_tex_uploads++; perf_tex_kb += (unsigned)(width * height / 256);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    {
+        /* Verificacion de la subida: si el driver falla (p. ej. memoria de video llena por otro programa) la textura queda sin datos y,
+         * cacheada, se veria vacia hasta cambiar de sala. Con error se descarta y se devuelve 0: el cargador no la guarda y el juego
+         * la vuelve a pedir en el siguiente frame. tex_verify=1 ademas lee la textura de vuelta y la compara (bloquea la GPU: opcional). */
+        static int verify = -1;
+        GLenum err = glGetError();
+        int bad = err != 0;
+        if (verify < 0) verify = pcIniGetInt("tex_verify", 0) != 0;
+        if (!bad && verify) {
+            unsigned char* back = (unsigned char*)malloc((size_t)width * (size_t)height * 4u);
+            if (back) {
+                glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, back);
+                if (glGetError() != 0 || memcmp(back, rgba, (size_t)width * (size_t)height * 4u) != 0) { bad = 1; err = 0xFFFF; }
+                free(back);
+            }
+        }
+        if (bad) {
+            char detail[96];
+            snprintf(detail, sizeof(detail), "glerr=0x%x %dx%d", (unsigned)err, width, height);
+            pcPerfEvent("texture_upload_failed", 0.0, detail);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glDeleteTextures(1, &texture);
+            return 0;
+        }
+    }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear ? GL_LINEAR : GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
@@ -1952,10 +2039,12 @@ int pcRendererUpdateTextureRGBA(unsigned int texture, const unsigned char* rgba,
     for (i = 0; i < native_texture_count; i++) {
         if (native_textures[i].id == (GLuint)texture) {
             if (native_textures[i].width != width || native_textures[i].height != height) {
+                perf_tex_uploads++; perf_tex_kb += (unsigned)(width * height / 256);
                 glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
                 native_textures[i].width = width;
                 native_textures[i].height = height;
             } else {
+                perf_tex_uploads++; perf_tex_kb += (unsigned)(width * height / 256);
                 glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
             }
             native_textures[i].translucent = rgba_has_partial_alpha(rgba, width, height);

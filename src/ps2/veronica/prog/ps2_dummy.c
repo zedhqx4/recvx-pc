@@ -207,7 +207,7 @@ static void pcPrimLog(const char* what, unsigned long prim, unsigned int num)
     static unsigned calls, drops;
     /* no "long long" / extern pcLog here: "long" is a 64-bit macro in game code under MSVC */
     unsigned int hi = (unsigned int)(prim >> 32), lo = (unsigned int)prim;
-    if (what == NULL) { if ((calls++ % 300) < 6) pcLog("Ps2AddPrim: prim=%08x%08x num=%u tex=%s", hi, lo, num, Ps2_now_tex ? "set" : "NULL"); }
+    if (what == NULL) { if (pcLogDebug() && (calls++ % 300) < 6) pcLog("Ps2AddPrim: prim=%08x%08x num=%u tex=%s", hi, lo, num, Ps2_now_tex ? "set" : "NULL"); }
     else if (drops++ < 40) pcLog("Ps2AddPrim DROP (%s): prim=%08x%08x num=%u", what, hi, lo, num);
 }
 
@@ -1193,7 +1193,7 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
     pcRendererCurrentTextureSize(&tex_width, &tex_height);
     {
         static unsigned int strips;
-        if (strips++ < 3 || strips % 20000 == 0)
+        if (pcLogDebug() && (strips++ < 3 || strips % 20000 == 0))
             pcLog("tiras 3D nativas (homogeneas): #%u n=%u prim=0x%x q0=%.5f xy0=(%.1f,%.1f)", strips, count,
                   (unsigned)(prim >> 47), rec[2], rec[8], rec[9]);
     }

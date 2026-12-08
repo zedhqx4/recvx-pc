@@ -20,6 +20,8 @@
 #include "pc_os.h"
 #include "pc_kernel.h"
 
+void pcLog(const char* fmt, ...);
+
 #define MAX_THREADS 64
 #define MAX_SEMAS   128
 #define MAX_ALARMS  64
@@ -43,9 +45,72 @@
  * the fast-forward key (pcFastForward, set by the platform layer) runs it 4 times faster. */
 int pcFastForward;
 
+/* vsync_lock: the virtual VBLANK follows the real one (see pcKernelSetDisplayLock) */
+static int    lock_k;          /* real vblanks per virtual vblank, 0 = free-running 59.94 Hz timer */
+static int    lock_ok;         /* 1 while the vblank wait behaves (blocks about one refresh) */
+static int    lock_phase;      /* real vblanks seen since the last virtual one */
+static int    lock_bad;        /* consecutive the vblank wait calls with an implausible duration */
+static double lock_hz;
+static unsigned lock_waits;
+/* perf_log statistics (cheap counters, always kept) */
+static unsigned perf_waits, perf_catchup;
+static double perf_wait_ms, perf_wait_max_ms, perf_late_max_ms, perf_last_tick;
+
+void pcKernelPerfTake(unsigned* waits, double* wait_ms, double* wait_max_ms, unsigned* catchup_ticks, double* late_max_ms, double* last_tick_time)
+{
+    *waits = perf_waits; *wait_ms = perf_wait_ms; *wait_max_ms = perf_wait_max_ms; *catchup_ticks = perf_catchup; *late_max_ms = perf_late_max_ms;
+    *last_tick_time = perf_last_tick;
+    perf_waits = perf_catchup = 0;
+    perf_wait_ms = perf_wait_max_ms = perf_late_max_ms = 0.0;
+}
+
+int pcKernelSetDisplayLock(double display_hz)
+{
+    int k;
+
+    lock_k = 0;
+    lock_ok = 0;
+    if (getenv("RECVX_SPEED") != NULL || display_hz < 20.0)
+    {
+        return 0;
+    }
+
+    k = (int)(display_hz / VBLANK_HZ + 0.5);
+    if (k < 1 || k > 4 || display_hz / (VBLANK_HZ * (double)k) < 0.97 || display_hz / (VBLANK_HZ * (double)k) > 1.03)
+    {
+        pcLog("vsync_lock: display %.4f Hz is not a multiple of 59.94 Hz, keeping the software timer", display_hz);
+        return 0;
+    }
+
+    if (!pcOsVblankInit())
+    {
+        pcLog("vsync_lock: no real-vblank source on this platform, keeping the software timer");
+        return 0;
+    }
+
+    lock_hz = display_hz;
+    lock_k = k;
+    lock_ok = 1;
+    lock_phase = 0;
+    lock_bad = 0;
+    pcLog("vsync_lock: virtual VBLANK follows the display: %.4f Hz, %d real vblank(s) per game vblank (period %.4f ms)", display_hz, k, 1000.0 * (double)k / display_hz);
+
+    return k;
+}
+
+static int lock_active(void)
+{
+    return lock_k > 0 && lock_ok && !pcFastForward;
+}
+
 static double vblank_period(void)
 {
     static double base;
+
+    if (lock_active())
+    {
+        return (double)lock_k / lock_hz;
+    }
 
     if (base == 0)
     {
@@ -178,10 +243,17 @@ static int run_interrupts(void)
         next_vblank = now;
     }
 
-    while (now >= next_vblank)
     {
-        next_vblank += vblank_period();
-        vblank_count++;
+        int ticks_now = 0;
+        while (now >= next_vblank)
+        {
+            const double late_ms = (now - next_vblank) * 1000.0;
+
+            if (ticks_now++ > 0) perf_catchup++;
+            if (late_ms > perf_late_max_ms) perf_late_max_ms = late_ms;
+            perf_last_tick = now;
+            next_vblank += vblank_period();
+            vblank_count++;
 
         if (intc_enabled[2])
         {
@@ -200,6 +272,7 @@ static int run_interrupts(void)
         }
 
         fired = 1;
+        }
     }
 
     for (i = 0; i < MAX_ALARMS; i++)
@@ -250,6 +323,58 @@ static void switch_to(int tid)
     (void)from;
 }
 
+/* Sleep until the next interrupt. With vsync_lock, when that interrupt is the VBLANK the wait is a REAL vertical blank (pcOsVblankWait) and the
+ * virtual VBLANK is re-anchored to it, so the game clock has the display's exact period and phase instead of drifting against it. */
+static void kernel_idle_wait(void)
+{
+    double now = pcOsTime();
+    double ne = next_event_time();
+
+    if (lock_active() && ne >= next_vblank && (next_vblank - now) < 1.5 * ((double)lock_k / lock_hz))
+    {
+        const double real_period = 1.0 / lock_hz;
+        const double t = pcOsVblankWait();
+        {
+            const double w = (pcOsTime() - now) * 1000.0;
+            perf_waits++; perf_wait_ms += w; if (w > perf_wait_max_ms) perf_wait_max_ms = w;
+        }
+
+        if (t >= 0.0)
+        {
+            const double dur = t - now;
+
+            lock_waits++;
+            if (dur < 0.25 * real_period || dur > 4.0 * real_period + 0.05)
+            {
+                /* did not block about one refresh (window hidden, composition off, long stall): after 5 in a row, give up the lock */
+                if (++lock_bad >= 5)
+                {
+                    lock_ok = 0;
+                    pcLog("vsync_lock: vblank wait returned after %.2f ms %d times in a row, back to the software timer", dur * 1000.0, lock_bad);
+                    next_vblank = t;
+                }
+            }
+            else
+            {
+                lock_bad = 0;
+            }
+
+            if (lock_ok && ++lock_phase >= lock_k)
+            {
+                lock_phase = 0;
+                next_vblank = t - 1e-6;   /* this wake-up IS a vertical blank: the virtual one fires now and the next is one period after it */
+            }
+
+            return;
+        }
+
+        lock_ok = 0;
+        pcLog("vsync_lock: vblank wait failed, back to the software timer");
+    }
+
+    pcOsSleep(ne - now);
+}
+
 /* Switch to the best ready thread; if nothing can run, wait for interrupts. */
 void pcKernelReschedule(void)
 {
@@ -275,7 +400,7 @@ void pcKernelReschedule(void)
         }
 
         /* every thread is blocked: sleep until the next interrupt */
-        pcOsSleep(next_event_time() - pcOsTime());
+        kernel_idle_wait();
     }
 }
 
@@ -314,7 +439,7 @@ void pcKernelBusyWait(void)
 
     if (!run_interrupts())
     {
-        pcOsSleep(next_event_time() - pcOsTime());
+        kernel_idle_wait();
         run_interrupts();
     }
 
