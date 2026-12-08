@@ -1061,14 +1061,13 @@ done:
     return;
 }
 
-/* Tiras 3D de los modelos (vu1DrawTriangleStrip*): registros VU1_PRIM_BUF de 12 floats que el juego ya dejo proyectados
- * (S,T,Q, kick, RGBA, X,Y,Z, F). Esta ruta NO empaqueta GIF ni usa punto fijo 12.4 ni flags ADC de recorte ni poligonos de
- * scissor: los vertices pasan como floats en pantalla homogenea (x*w, y*w, z*w, w con w = 1/Q) y la GPU recorta contra los
- * planos cercano/lejano y los lados. Lo que el juego decide se conserva: el kick por cara trasera (ulKick, tiras Single), las
- * politicas de OT y la profundidad de la GS (afin en Q, cuantizada a 16 bits en el fragmento). */
-/* Conversion de vertices: la CPU solo copia el registro crudo de la VU1 y el vertex shader (screen_space 3 del renderer) hace la
- * conversion a lo que ve la GS: punto fijo 12.4, Z de 16 bits, FTOI0 de color/niebla, S/Q en texels (ver pc/tools/test_gpu_vertex.c y
- * notas 0.9.146). Solo los sprites (topologia 6) siguen convirtiendo en la CPU (screen_space 2). */
+/* Tiras 3D de los modelos (vu1DrawTriangleStrip*): registros VU1_PRIM_BUF de 12 floats que la ruta del juego ya proyecto
+ * (S,T,Q, kick, RGBA, X,Y,Z,F). Con gc_pipeline=1, se conserva X/Y/Z en float y la GPU hace clipping homogeneo del frustum;
+ * se desactiva el ADC/scissor de PS2 en las rutas GPU. Con gc_pipeline=0, el filtro ADC y la ruta de profundidad GS se conservan.
+ * Las transformaciones VU1 y el ordenamiento OT siguen siendo los del port: no se ha reemplazado el XF completo de GameCube. */
+/* Conversion de vertices: el vertex shader screen_space 3 calcula la Z GX-like desde Q con gc_pipeline=1; con gc_pipeline=0
+ * reproduce la conversion GS (XY 12.4, Z16). Colores/niebla y S/Q siguen usando las convenciones de datos del port.
+ * Los sprites (topologia 6) continúan en la ruta CPU screen_space 2. */
 
 /* Perfil (debug=1 + profile_game=1): costes por separado de las tiras 3D. "convert" = CPU por vertice (bucle de conversion o de
  * copia + recorte ADC); "submit" = ensamblado + cola/lote + llamadas a GL hasta volver. El tiempo de GPU sale en
