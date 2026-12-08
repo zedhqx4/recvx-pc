@@ -1,4 +1,6 @@
-# Port de la matematica PS2 -> Dreamcast (float renderer)
+# Estado histórico: experimento Dreamcast-float (superado por PLAN_GAMECUBE.md)
+
+> Este documento describe la primera hipótesis de la rama. La dirección activa de `milestone/0.9.267-float` es ahora el experimento GameCube GX-like documentado en [PLAN_GAMECUBE.md](PLAN_GAMECUBE.md). Los datos Dreamcast siguen como investigación comparativa, pero ya no definen el objetivo de la rama.
 
 Rama de trabajo: `milestone/0.9.267-float`  
 Base inmutable: `milestone/0.9.267` (`f0757bf7d333a7cc9b83992588faa92dbadcd68d`)
