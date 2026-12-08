@@ -245,8 +245,6 @@ static unsigned perf_tex_uploads, perf_tex_kb, perf_draw_calls;
 static int gc_pipeline = 1;
 static int z_float = 0, z_quant = 0;
 
-int pcRendererGcPipelineEnabled(void) { return gc_pipeline != 0; }
-
 static GLuint compile_shader(GLenum type, const char* source)
 {
     GLuint shader = glCreateShader(type);
