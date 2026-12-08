@@ -164,11 +164,10 @@ static const char* vertex_shader =
     "    vTexCoord=aTexCoord*uTextureSize; vFog=floor(clamp(aFog,0.0,255.0))/255.0; vQ=aQ;\n"
     "    gl_Position=vec4(p.x/uTarget.x*2.0-1.0, 1.0-p.y/uTarget.y*2.0, depth*2.0-1.0, 1.0); return; }\n"
     "  vColor=aColor; vTexCoord=aTexCoord; vFog=aFog; vQ=aQ;\n"
-    /* uScreenSpace==2: posiciones ya proyectadas con w=1/Q. En gc_pipeline, Z proyectada queda sin clamp para que el
-     * clipping homogeneo pueda recortar vertices fuera de near/far; no se fuerza la geometria contra el plano. */
+    /* uScreenSpace==2: sprite CPU path. Keep the vertex Z prepared by the CPU (the GS sprite uses the
+     * second vertex's Z for the whole rectangle); Q remains independent for perspective-correct UVs. */
     "  if(uScreenSpace==2){ float w=1.0/aQ; vec2 n=vec2(aViewPosition.x/uTarget.x*2.0-1.0, 1.0-aViewPosition.y/uTarget.y*2.0);\n"
-    "    float depth=(uGcPipeline!=0)?(uFar/(uFar-uNear)-(uFar*uNear/(uFar-uNear))*aQ):aViewPosition.z;\n"
-    "    gl_Position=vec4(n*w,(depth*2.0-1.0)*w,w); return; }\n"
+    "    gl_Position=vec4(n*w,(aViewPosition.z*2.0-1.0)*w,w); return; }\n"
     "  if(uScreenSpace!=0){ vec2 n=vec2(aViewPosition.x/uTarget.x*2.0-1.0, 1.0-aViewPosition.y/uTarget.y*2.0);\n"
     "    gl_Position=vec4(n,aViewPosition.z*2.0-1.0,1.0); return; }\n"
     "  float z=aViewPosition.z;\n"
