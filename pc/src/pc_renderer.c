@@ -719,9 +719,22 @@ float pcRendererDepthFromViewZ(float z)
     return depth < 0.0f ? 0.0f : depth > 1.0f ? 1.0f : depth;
 }
 
-float pcRendererDepthFromGsZ(float gs_z)
+static float pcRendererDepthFromQ(float reciprocal_z)
 {
-    float depth = 1.0f - gs_z / GS_FAR;
+    const float near_value = 2.0f, far_value = 20000.0f;
+    float depth;
+    if (reciprocal_z <= 0.0f) depth = 1.0f;
+    else depth = (far_value / (far_value - near_value)) -
+                 ((far_value * near_value) / (far_value - near_value)) * reciprocal_z;
+    if (z_float) depth = 1.0f - depth;
+    return depth < 0.0f ? 0.0f : depth > 1.0f ? 1.0f : depth;
+}
+
+float pcRendererDepthFromGsZ(float gs_z, float reciprocal_z)
+{
+    float depth;
+    if (depth_from_q) return pcRendererDepthFromQ(reciprocal_z);
+    depth = 1.0f - gs_z / GS_FAR;
     return depth < 0.0f ? 0.0f : depth > 1.0f ? 1.0f : depth;
 }
 
