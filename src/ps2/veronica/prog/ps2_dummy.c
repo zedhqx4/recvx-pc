@@ -1040,7 +1040,7 @@ static void pcSubmitPrepared3D(unsigned long prim, const void* data, unsigned in
         gs_z[i] = (float)(int32_t)d[10] / 16.0f;
         vertices[i].x = (float)(int32_t)d[8] / 16.0f - 1728.0f;
         vertices[i].y = (float)(int32_t)d[9] / 16.0f - 1808.0f;
-        vertices[i].z = pcRendererDepthFromGsZ(gs_z[i], source[2]);
+        vertices[i].z = pcRendererDepthFromGsZQ(gs_z[i], source[2]);
         vertices[i].r = fminf(fmaxf(r / 255.0f, 0.0f), 1.0f);
         vertices[i].g = fminf(fmaxf(g / 255.0f, 0.0f), 1.0f);
         vertices[i].b = fminf(fmaxf(b / 255.0f, 0.0f), 1.0f);
@@ -1265,7 +1265,7 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
         /* Z de la GS con el MISMO fijado por vertice que el empaquetador original (0..65534): lo que quedaba mas cerca que el
          * plano cercano se dibujaba aplastado contra el, no recortado. Con el Z sin fijar (0.9.123-125) la GPU recortaba la
          * geometria cercana: escaleras de la pantalla de carga (z = -0.27) desaparecian. */
-        vertices[i].z = pcRendererDepthFromGsZ(zc, q);
+        vertices[i].z = pcRendererDepthFromGsZQ(zc, q);
         vertices[i].q = q;
         vertices[i].u = rec[0] / q * tex_width;         /* S = U*Q: con la interpolacion de la GPU ya no se divide por Q */
         vertices[i].v = rec[1] / q * tex_height;
