@@ -1061,13 +1061,12 @@ done:
     return;
 }
 
-/* Tiras 3D de los modelos (vu1DrawTriangleStrip*): registros VU1_PRIM_BUF de 12 floats que la ruta del juego ya proyecto
- * (S,T,Q, kick, RGBA, X,Y,Z,F). Con gc_pipeline=1, se conserva X/Y/Z en float y la GPU hace clipping homogeneo del frustum;
- * se desactiva el ADC/scissor de PS2 en las rutas GPU. Con gc_pipeline=0, el filtro ADC y la ruta de profundidad GS se conservan.
- * Las transformaciones VU1 y el ordenamiento OT siguen siendo los del port: no se ha reemplazado el XF completo de GameCube. */
-/* Conversion de vertices: el vertex shader screen_space 3 calcula la Z GX-like desde Q con gc_pipeline=1; con gc_pipeline=0
- * reproduce la conversion GS (XY 12.4, Z16). Colores/niebla y S/Q siguen usando las convenciones de datos del port.
- * Los sprites (topologia 6) continúan en la ruta CPU screen_space 2. */
+/* Tiras 3D de los modelos (vu1DrawTriangleStrip*): registros VU1_PRIM_BUF ya proyectados (S,T,Q,kick,RGBA,X,Y,Z,F).
+ * gc_pipeline=1 conserva XY/Z de vértice en float y proyecta Z desde Q con near/far GC; gc_pipeline=0 conserva la conversión
+ * de profundidad GS. En ambos modos se mantienen el historial ADC, los kicks y los polígonos scissor originales del VU1.
+ * El clipping homogéneo de GL sigue actuando como último límite, pero no reemplaza las decisiones de clipping del juego. */
+/* Los colores/niebla y S/Q mantienen las convenciones de datos del port. Los sprites (topología 6) continúan en la ruta
+ * CPU screen_space 2. La transformación y el clipping de VU1 no se han sustituido por el XF completo de GameCube. */
 
 /* Perfil (debug=1 + profile_game=1): costes por separado de las tiras 3D. "convert" = CPU por vertice (bucle de conversion o de
  * copia + recorte ADC); "submit" = ensamblado + cola/lote + llamadas a GL hasta volver. El tiempo de GPU sale en
