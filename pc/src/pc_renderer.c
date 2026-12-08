@@ -122,12 +122,11 @@ static void flush_pending_deletes(void);
 static unsigned stat_immediate, stat_queued, stat_vertices, stat_screen_space;
 static int debug_magenta = -1;
 
-/* CLAUDE-NOTE[N5][CORREGIDO]: vertex shader con problemas de clipping.
- *  - max(z, 0.00001) MUEVE los vertices con z<=0 en vez de recortarlos: un triangulo que cruza el plano de la
- *    camara cambia de forma. El recorte original (ScissorTriangle de la VU1) tampoco se ejecuta en la ruta nativa.
- *  - Correcto: no dividir aqui. clip.xy = (x*proj*aspect)*2/target + (offset*2/target - 1)*z ; clip.z lineal en z ;
- *    clip.w = z. La GPU recorta contra near/far sola.
- * CLAUDE-NOTE[N12]: la formula de proyeccion en si SI coincide con la de la VU1 (x*proj/z*aspect + offset). */
+/* Vertex shader: no dividir posiciones aqui. Para la ruta en espacio de vista se construyen coordenadas homogéneas
+ * (clip.x,clip.y,clip.z,w=z), y la GPU recorta el frustum; las rutinas VU1/EE siguen aplicando antes sus kicks,
+ * historial ADC y polígonos scissor originales. En gc_pipeline las rutas ya proyectadas usan Z(Q) GC sin clamp previo,
+ * de modo que near/far también se recorta en coordenadas homogéneas.
+ * CLAUDE-NOTE[N12]: la fórmula XY coincide con la proyección de la VU1 (x*proj/z*aspect + offset). */
 static const char* vertex_shader =
     "#version 330 core\n"
     "layout(location=0) in vec3 aViewPosition;\n"
