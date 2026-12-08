@@ -91,9 +91,6 @@ static float projection_value = 1.0f;
 static float aspect_w = 1.0f, aspect_h = 1.0f;
 static float offset_x, offset_y;
 extern int pcIniGetInt(const char* key, int def);
-/* PS2 projection constants allow CPU-converted sprites to use the same GC depth curve as raw model vertices. */
-extern float Ps2_zbuff_a;
-extern float Ps2_zbuff_b;
 static float near_clip = 1.0f, far_clip = 65535.0f;
 static float clear_color[4] = { 0, 0, 0, 1 };
 static int global_fog_enabled;
@@ -705,17 +702,11 @@ float pcRendererDepthFromViewZ(float z)
     return depth < 0.0f ? 0.0f : depth > 1.0f ? 1.0f : depth;
 }
 
-float pcRendererDepthFromGsZ(float gs_z)
+float pcRendererDepthFromGsZ(float gs_z, float reciprocal_z)
 {
     float depth;
-    if (gc_pipeline && fabsf(Ps2_zbuff_b) > 1e-12f) {
-        /* Reverse the original GS affine Z(Q) mapping, then evaluate it with the same GC
-         * near/far curve as raw VU1/EE vertices. Direct 1-Z/65535 conversion differs by
-         * about 2e-4 for near/far -2/-20000 and can pull CPU sprites/decal cards in front
-         * of surrounding 3D even when both carry the same source depth. */
-        const float q = (gs_z + Ps2_zbuff_a) / -Ps2_zbuff_b;
-        return pcRendererDepthFromReciprocalZ(q);
-    }
+    if (gc_pipeline)
+        return pcRendererDepthFromReciprocalZ(reciprocal_z);
     depth = 1.0f - gs_z / GS_FAR;
     return depth < 0.0f ? 0.0f : depth > 1.0f ? 1.0f : depth;
 }
