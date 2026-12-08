@@ -142,3 +142,6 @@ Para una regla "sangre siempre detras del cristal" solo en 3130 hace falta recon
 
 ## Cierre del cristal/sangre de 3130 (2026-12-08)
 PCSX2 reproduce el mismo salto: fiel a PS2, no se toca. Queda la huella `tag=` del volcado del OT (0.9.273, solo log) por si otra sala necesita una regla puntual.
+
+## 0.9.274 (optimizacion): la rafaga F8 vuelca las texturas del OT (solo diagnostico)
+El usuario no acepta "fiel a PS2" para el cristal/sangre de 3130: el cristal son 2 triangulos y TODA la sangre del efecto debe dibujarse detras. Para escribir la regla hay que saber que texturas son el cristal y cuales la sangre: ids y tamanos no sirven. La huella `tag=` del OT ahora usa el tamano real de GL (glGetTexLevelParameteriv; antes el logico, que en texturas de render escaladas podia desbordar el buffer) y, una vez por textura y rafaga, se escriben `recvx_burst_tex_<tag>_c.bmp` (color) y `_a.bmp` (alfa en gris). Siguiente: con esas imagenes y el log, regla "el cristal siempre despues de la sangre" por huella, limitada a esas texturas.

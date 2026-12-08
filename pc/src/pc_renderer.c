@@ -2189,19 +2189,36 @@ static int burst_tag_count;
 
 static unsigned long long burst_texture_tag(GLuint id, int w, int h)
 {
-    int i;
+    int i, rw = 0, rh = 0;
     unsigned char* px;
     unsigned long long hsh = 1469598103934665603ULL;
     size_t k, n;
+    (void)w; (void)h;   /* el tamano logico puede diferir del real (texturas de render escaladas): se pregunta a GL */
     for (i = 0; i < burst_tag_count; i++) if (burst_tags[i].id == id) return burst_tags[i].tag;
-    if (id == 0 || w <= 0 || h <= 0 || w > 4096 || h > 4096) return 0;
-    n = (size_t)w * (size_t)h * 4u;
-    px = (unsigned char*)malloc(n);
-    if (!px) return 0;
+    if (id == 0) return 0;
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, id);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &rw);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &rh);
+    if (rw <= 0 || rh <= 0 || rw > 4096 || rh > 4096) return 0;
+    n = (size_t)rw * (size_t)rh * 4u;
+    px = (unsigned char*)malloc(n);
+    if (!px) return 0;
     glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
     for (k = 0; k < n; k++) { hsh ^= px[k]; hsh *= 1099511628211ULL; }
+    /* volcado para identificar a ojo cada textura: color (_c) y alfa en gris (_a); filas de GL (de abajo arriba) como el BMP */
+    {
+        char name[96];
+        unsigned char* gray = (unsigned char*)malloc(n);
+        snprintf(name, sizeof(name), "recvx_burst_tex_%016llx_c.bmp", hsh);
+        write_bmp(name, px, rw, rh, 1);
+        if (gray) {
+            for (k = 0; k < (size_t)rw * (size_t)rh; k++) { gray[k * 4] = gray[k * 4 + 1] = gray[k * 4 + 2] = px[k * 4 + 3]; gray[k * 4 + 3] = 255; }
+            snprintf(name, sizeof(name), "recvx_burst_tex_%016llx_a.bmp", hsh);
+            write_bmp(name, gray, rw, rh, 1);
+            free(gray);
+        }
+    }
     free(px);
     if (burst_tag_count < BURST_TAG_N) { burst_tags[burst_tag_count].id = id; burst_tags[burst_tag_count].tag = hsh; burst_tag_count++; }
     return hsh;
