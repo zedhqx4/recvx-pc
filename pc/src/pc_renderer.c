@@ -1548,28 +1548,20 @@ static void flush_transparent(int two_pass)
         }
     }
     if (ot_kind_count > 0) {
-        /* Farola: el cristal de la linterna (kind 4) se parte en trozos con profundidades distintas y uno de ellos cae por delante de los halos
-         * (kind 5) en algunos frames, tapandolos. Todos los trozos del cristal se mandan justo detras del halo mas lejano, conservando su orden. */
-        float halo_min = 1e9f, hi = -1.0f;
+        /* Farola: el cristal de la linterna (kind 4) NO se mueve. Los halos (kind 5) se traen hacia delante, por encima de la pieza mas cercana
+         * del cristal, y comparten cubo: asi siempre se dibujan despues del cristal y entre ellos en el orden en que el juego los envio (sus dos
+         * texturas, c1544817 y ec2ad6da, se intercalaban distinto cada frame por los cubos de 16). Solo si hay cristal de linterna y halos. */
+        float halo_min = 1e9f, shell_max = -1.0f;
         for (i = 0; i < transparent_count; i++) {
             const NativeQueuedDraw* q = &transparent_queue[i];
             if (q->ot_kind == 5 && q->sort_depth < halo_min) halo_min = q->sort_depth;
-            else if (q->ot_kind == 4 && q->sort_depth > hi) hi = q->sort_depth;
+            else if (q->ot_kind == 4 && q->sort_depth > shell_max) shell_max = q->sort_depth;
         }
-        if (halo_min < 1e8f && halo_min >= 1.0f && hi >= halo_min) {
+        if (halo_min < 1e8f && shell_max >= 0.0f) {
+            const float key = halo_min > shell_max ? halo_min : shell_max + 1.0f;
             for (i = 0; i < transparent_count; i++) {
                 NativeQueuedDraw* q = &transparent_queue[i];
-                if (q->ot_kind == 4 && q->sort_depth >= halo_min)
-                    q->sort_depth = (halo_min - 1.0f) + 0.9f * (q->sort_depth - halo_min) / (hi - halo_min + 1.0f);
-            }
-        }
-        /* Los halos entre si: sus dos texturas (c1544817 y ec2ad6da) se intercalan por cubos de 16 y el orden entre ellas cambia de un frame a otro
-         * (HHhHH.. contra HHHHhh..). Con el cristal de la linterna en el OT, todos los halos comparten cubo y se dibujan en el orden en que el juego
-         * los envio, que es estable. */
-        if (halo_min < 1e8f && halo_min >= 1.0f && hi >= 0.0f) {
-            for (i = 0; i < transparent_count; i++) {
-                NativeQueuedDraw* q = &transparent_queue[i];
-                if (q->ot_kind == 5) q->sort_depth = halo_min;
+                if (q->ot_kind == 5) q->sort_depth = key;
             }
         }
     }

@@ -138,3 +138,6 @@ Log 970f1652, rafaga B (53/54 piezas): el cristal de la linterna `1992b0e84bf810
 
 ## 2026-12-09: 0.9.275 farola - orden estable entre los halos
 Log 95cea765 (42 frames de OT, k=4/5 presentes): la regla 0.9.274 funciona (el cristal `1992b0e8` siempre antes del halo mas lejano) pero el parpadeo sigue: las dos texturas de halo se intercalan distinto cada frame (secuencia H/h: `HHhHHhHH...` contra `HHHHhh...` en los frames 7, 13, 20, 27, 35 y 36), porque comparten rango de cubos de 16. Con cristal de linterna en el OT, todos los halos (kind 5) comparten ahora cubo y se dibujan en orden de envio. Volcado F8 con `seq=`. Sin validar en juego.
+
+## 2026-12-09: 0.9.276 farola - se mueve el halo, no el cristal
+El usuario aclara que lo que hay que traer hacia delante es el halo, no mandar el cristal de la linterna atras. Se deja el cristal intacto y los halos (c1544817, ec2ad6da) suben por encima de su pieza mas cercana y comparten cubo (orden de envio). Sin validar en juego.
