@@ -126,3 +126,6 @@ Tras el revert a 0.9.267 la rafaga volvia a volcar solo 2 frames. Se restauran `
 
 ## 2026-12-09: 0.9.271 ot_back_mode (prueba: cristal hacia delante)
 Pedido del usuario como prueba: en vez de mandar la sangre atras, traer el cristal delante. `ot_back_mode=2` (defecto en esta build de prueba) sube los trozos de cristal justo por encima de la sangre mas cercana; `ot_back_mode=1` es el comportamiento 0.9.269. En el frame del log 42fe03fd la sangre ya estaba detras (cubo max 152 < 153) y ninguno de los dos modos mueve nada.
+
+## 2026-12-09: 0.9.272 materiales de cristal en la familia del cristal
+Hallazgo del usuario: otros materiales de cristal se dibujan en el mismo rango que el cristal de la ventana y enmascaran la sangre a trozos ("cuadros"). En el log 42fe03fd: `c7dfbd61` (58 piezas, cubos 131-176) y `7c0b3979` (35, 184-237) se mezclan con el cristal (153-186) y la sangre (32-152): 29 piezas de la familia salian antes de la sangre y 72 despues. Ahora ambas son kind=1 por defecto, asi que todo el cristal queda siempre por encima de la sangre (modo 2) o la sangre por debajo de todo (modo 1). Sin validar en juego.

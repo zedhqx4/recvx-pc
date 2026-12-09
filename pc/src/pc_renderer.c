@@ -1227,7 +1227,9 @@ static void ot_back_init(void)
     ot_back_tags[0] = 0xaee2ac7530626de5ULL; ot_back_tag_kind[0] = 1;   /* cristal: cuadrado de la escena */
     ot_back_tags[1] = 0xb5cac401d9b9be7bULL; ot_back_tag_kind[1] = 1;   /* cristal: trozos del efecto */
     ot_back_tags[2] = 0xe127a6df55f376dbULL; ot_back_tag_kind[2] = 2;   /* sangre: atlas de salpicaduras */
-    ot_back_tag_count = 3;
+    ot_back_tags[3] = 0xc7dfbd61746da709ULL; ot_back_tag_kind[3] = 1;   /* materiales de cristal que se dibujan en el mismo rango que el cristal (paneles oscuros con rejilla) */
+    ot_back_tags[4] = 0x7c0b3979b80bd147ULL; ot_back_tag_kind[4] = 1;   /* idem: atlas de tiras de brillo */
+    ot_back_tag_count = 5;
     for (kind = 1; kind <= 2; kind++) {
         if (pcIniGet(kind == 1 ? "ot_glass_tags" : "ot_blood_tags", buf, (int)sizeof(buf)) > 0) {
             char* c = buf;
