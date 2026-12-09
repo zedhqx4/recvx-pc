@@ -129,3 +129,6 @@ Pedido del usuario como prueba: en vez de mandar la sangre atras, traer el crist
 
 ## 2026-12-09: 0.9.272 materiales de cristal en la familia del cristal
 Hallazgo del usuario: otros materiales de cristal se dibujan en el mismo rango que el cristal de la ventana y enmascaran la sangre a trozos ("cuadros"). En el log 42fe03fd: `c7dfbd61` (58 piezas, cubos 131-176) y `7c0b3979` (35, 184-237) se mezclan con el cristal (153-186) y la sangre (32-152): 29 piezas de la familia salian antes de la sangre y 72 despues. Ahora ambas son kind=1 por defecto, asi que todo el cristal queda siempre por encima de la sangre (modo 2) o la sangre por debajo de todo (modo 1). Sin validar en juego.
+
+## 2026-12-09: 0.9.273 materiales del zombi detras (kind 3)
+Correccion de 0.9.272: c7dfbd61 y 7c0b3979 NO son cristal. Todos los materiales translucidos con gris oscuro uniforme (rgba0 ~27-31: c7dfbd61, 7c0b3979, 55a7ca1b, bcf5a46f, fd250e03) son el zombi, que esta detras del cristal y de la sangre, pero el OT los mezcla con ellos (zombi 90-562, sangre 32-152, cristal 153-186 en el log 42fe03fd) y tapan la sangre a trozos. Ahora se mandan todos justo detras de la pieza mas lejana de cristal/sangre conservando su orden. ot_glass_tags/ot_blood_tags/ot_behind_tags. Sin validar en juego.

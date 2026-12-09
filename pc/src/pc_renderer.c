@@ -1227,11 +1227,15 @@ static void ot_back_init(void)
     ot_back_tags[0] = 0xaee2ac7530626de5ULL; ot_back_tag_kind[0] = 1;   /* cristal: cuadrado de la escena */
     ot_back_tags[1] = 0xb5cac401d9b9be7bULL; ot_back_tag_kind[1] = 1;   /* cristal: trozos del efecto */
     ot_back_tags[2] = 0xe127a6df55f376dbULL; ot_back_tag_kind[2] = 2;   /* sangre: atlas de salpicaduras */
-    ot_back_tags[3] = 0xc7dfbd61746da709ULL; ot_back_tag_kind[3] = 1;   /* materiales de cristal que se dibujan en el mismo rango que el cristal (paneles oscuros con rejilla) */
-    ot_back_tags[4] = 0x7c0b3979b80bd147ULL; ot_back_tag_kind[4] = 1;   /* idem: atlas de tiras de brillo */
-    ot_back_tag_count = 5;
-    for (kind = 1; kind <= 2; kind++) {
-        if (pcIniGet(kind == 1 ? "ot_glass_tags" : "ot_blood_tags", buf, (int)sizeof(buf)) > 0) {
+    /* kind 3 = materiales translucidos del zombi (todos con el mismo gris oscuro de iluminacion), que estan DETRAS del cristal y de la sangre */
+    ot_back_tags[3] = 0xc7dfbd61746da709ULL; ot_back_tag_kind[3] = 3;
+    ot_back_tags[4] = 0x7c0b3979b80bd147ULL; ot_back_tag_kind[4] = 3;
+    ot_back_tags[5] = 0x55a7ca1b5a734a09ULL; ot_back_tag_kind[5] = 3;
+    ot_back_tags[6] = 0xbcf5a46f5b8027e3ULL; ot_back_tag_kind[6] = 3;
+    ot_back_tags[7] = 0xfd250e034dac3d1fULL; ot_back_tag_kind[7] = 3;
+    ot_back_tag_count = 8;
+    for (kind = 1; kind <= 3; kind++) {
+        if (pcIniGet(kind == 1 ? "ot_glass_tags" : kind == 2 ? "ot_blood_tags" : "ot_behind_tags", buf, (int)sizeof(buf)) > 0) {
             char* c = buf;
             while (*c && ot_back_tag_count < OT_BACK_MAX_TAGS) {
                 char* e;
@@ -1518,6 +1522,24 @@ static void flush_transparent(int two_pass)
                 NativeQueuedDraw* q = &transparent_queue[i];
                 if (q->ot_kind == 2 && q->sort_depth >= glass_min)
                     q->sort_depth = (glass_min - 1.0f) + 0.9f * (q->sort_depth - lo) / (hi - lo + 1.0f);
+            }
+        }
+    }
+    if (ot_kind_count > 0) {
+        /* Materiales del zombi (kind 3): estan detras del cristal y de la sangre, pero el OT los mezcla con ellos (cubos 90-560 contra sangre 32-152),
+         * asi que unos trozos del zombi tapan la sangre y otros no. Se mandan TODOS justo detras de la pieza mas lejana de cristal o sangre,
+         * con parte fraccionaria que conserva el orden entre ellos. Solo si hay cristal o sangre en este OT. */
+        float front_min = 1e9f, lo = 1e9f, hi = -1.0f;
+        for (i = 0; i < transparent_count; i++) {
+            const NativeQueuedDraw* q = &transparent_queue[i];
+            if ((q->ot_kind == 1 || q->ot_kind == 2) && q->sort_depth < front_min) front_min = q->sort_depth;
+            else if (q->ot_kind == 3) { if (q->sort_depth < lo) lo = q->sort_depth; if (q->sort_depth > hi) hi = q->sort_depth; }
+        }
+        if (front_min < 1e8f && front_min >= 1.0f && hi >= front_min) {
+            for (i = 0; i < transparent_count; i++) {
+                NativeQueuedDraw* q = &transparent_queue[i];
+                if (q->ot_kind == 3 && q->sort_depth >= front_min)
+                    q->sort_depth = (front_min - 1.0f) + 0.9f * (q->sort_depth - front_min) / (hi - front_min + 1.0f);
             }
         }
     }
