@@ -120,3 +120,6 @@ Sobre 0.9.267 limpia (el resto de intentos 0.9.268-0.9.280 esta en `backup/optim
 
 ## 2026-12-09: 0.9.269 ot_back corregido
 0.9.268 bajaba TODA la sangre la misma cantidad (blood_max - glass_min + 1) con tope en 0: las piezas de sangre alejadas quedaban hundidas detras de todo, incluido el zombi, y perdian su orden. Ahora solo se mueven las piezas de sangre que estan en el cubo del cristal o delante; se pegan justo detras (cubo glass_min-1) con parte fraccionaria que conserva su orden entre ellas. Las que ya estaban detras no se tocan. Sin validar en juego.
+
+## 2026-12-09: 0.9.270 opciones de la rafaga F8 restauradas
+Tras el revert a 0.9.267 la rafaga volvia a volcar solo 2 frames. Se restauran `burst_log_frames` (2, max 240), `burst_every` (1) y `burst_ot_only` (0), solo diagnostico. Log 42fe03fd (0.9.269, 164 piezas en el OT): la sangre (k=2) esta en los cubos 32-152 y el cristal desde el 153, asi que ot_back no movio nada en ese frame.
