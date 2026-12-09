@@ -117,3 +117,6 @@ Rendimiento (vsync_lock, perf_log, log=0 por defecto, subida de texturas verific
 
 ## 2026-12-08: 0.9.268 ot_back (sangre detras del cristal, sala 3130)
 Sobre 0.9.267 limpia (el resto de intentos 0.9.268-0.9.280 esta en `backup/optimizacion-0.9.280`). SOLO se mueve la sangre (atlas `e127a6df55f376db`) hacia atras en la clave de orden del OT; el cristal (`aee2ac75...`, `b5cac401...`) no se toca, solo es referencia. En un OT con cristal, toda la sangre baja junta hasta quedar por debajo del trozo de cristal mas atras; sin cristal no se mueve. INI `ot_back` (1), `ot_glass_tags`, `ot_blood_tags`. Volcado F8 con `tag=`/`k=`. Sin compilar en MSVC (solo gcc -fsyntax-only). Pendiente de validar por el usuario en 3130 y otras salas; no trata el salto pelo de Claire vs `aee2ac`.
+
+## 2026-12-09: 0.9.269 ot_back corregido
+0.9.268 bajaba TODA la sangre la misma cantidad (blood_max - glass_min + 1) con tope en 0: las piezas de sangre alejadas quedaban hundidas detras de todo, incluido el zombi, y perdian su orden. Ahora solo se mueven las piezas de sangre que estan en el cubo del cristal o delante; se pegan justo detras (cubo glass_min-1) con parte fraccionaria que conserva su orden entre ellas. Las que ya estaban detras no se tocan. Sin validar en juego.

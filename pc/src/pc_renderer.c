@@ -1480,10 +1480,18 @@ static void flush_transparent(int two_pass)
             else if (q->ot_kind == 2 && q->sort_depth > blood_max) blood_max = q->sort_depth;
         }
         if (glass_min < 1e8f && glass_min >= 1.0f && blood_max >= glass_min) {
-            const float down = blood_max - (glass_min - 1.0f);
+            /* Solo se tocan las piezas de sangre que caen en el cubo del cristal o por delante; las que ya estan detras se quedan como estan.
+             * Las movidas se pegan justo detras del cristal (cubo glass_min-1), con una parte fraccionaria que conserva su orden de profundidad:
+             * no se hunden mas de lo necesario, asi que siguen dibujandose delante de todo lo que estaba detras del cristal (el zombi). */
+            float lo = 1e9f, hi = -1.0f;
+            for (i = 0; i < transparent_count; i++) {
+                const NativeQueuedDraw* q = &transparent_queue[i];
+                if (q->ot_kind == 2 && q->sort_depth >= glass_min) { if (q->sort_depth < lo) lo = q->sort_depth; if (q->sort_depth > hi) hi = q->sort_depth; }
+            }
             for (i = 0; i < transparent_count; i++) {
                 NativeQueuedDraw* q = &transparent_queue[i];
-                if (q->ot_kind == 2) { q->sort_depth -= down; if (q->sort_depth < 0.0f) q->sort_depth = 0.0f; }
+                if (q->ot_kind == 2 && q->sort_depth >= glass_min)
+                    q->sort_depth = (glass_min - 1.0f) + 0.9f * (q->sort_depth - lo) / (hi - lo + 1.0f);
             }
         }
     }
