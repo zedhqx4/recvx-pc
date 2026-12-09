@@ -103,16 +103,22 @@ static int depth_override_write = -1;
 static int burst_remaining, burst_index;   /* captura en rafaga (F8), ver pcRendererCaptureBurst */
 static int burst_wait, burst_every = 1;    /* INI burst_every: solo se guarda/loguea 1 de cada N frames de la rafaga (burst_wait = frames a saltar) */
 static int burst_ot_only = 0;              /* INI burst_ot_only=1: la rafaga F8 solo vuelca el OT (no los draws inmediatos): log ~10 veces menor */
-/* Cristal de la sala 3130 (INI ot_glass_fix, defecto 0: 0.9.275 la clave fija 7000 dejaba detras del cristal particulas que no son sangre): el panel son 2 triangulos que el clipper del juego parte en 7 trozos; cada trozo se
- * ordena en el OT con su propia Z media y queda intercalado con la sangre del efecto, que cambia de lado de un frame al siguiente (la PS2 hace
- * lo mismo). Aqui los trozos de esa textura (reconocida por el contenido: huella FNV-1a de su RGBA 256x256) se ordenan siempre DESPUES de
- * toda la sangre y antes de lo que esta casi pegado a la camara: clave fija OT_GLASS_SZ (la sangre del efecto llega a sz ~5600 y lo mas
- * cercano, ~9000). Solo afecta a esa textura. */
-#define OT_GLASS_TAG 0xb5cac401d9b9be7bULL
-#define OT_GLASS_SZ 7000.0f
-static int ot_glass_fix = 0;
-static GLuint glass_ids[8];
-static int glass_id_count;
+/* Empujar hacia atras una pieza translucida (INI ot_back, defecto 1). Sala 3130, captura 5bd8ad48: un cuadrado translucido de 128x128 (gris,
+ * alfa ~0.5; textura aee2ac7530626de5) queda a la MISMA profundidad que el pelo de Claire (sz 3215.75 contra 3204-3231 de las piezas del pelo
+ * f3ebb5.., b3e39d.., e2169e..) y, segun de que lado de la frontera de cubo de 16 caiga, el OT lo dibuja antes o despues del pelo: el pelo salta
+ * de delante a detras del cuadrado entre un frame y el siguiente (pares 129->130 y 189->190; PS2 hace lo mismo). Como en el arreglo de decals,
+ * la pieza se EMPUJA hacia atras en la direccion de la vista lo justo (ot_back_pct por ciento de su w, defecto 3) para que su clave quede siempre
+ * por debajo de la del pelo. Solo cambia la clave de orden del OT: no mueve la posicion en pantalla ni el Z del dibujo. Medido sobre el log:
+ * en 191 de 202 frames queda antes de todo el pelo y la unica otra textura que cruza es e127a6 (otra capa del cristal). Las texturas se
+ * reconocen por su contenido (huella FNV-1a del RGBA = tag= del volcado F8); ot_back_tags=hex,hex anade mas. */
+static int ot_back = 1;
+static float ot_back_pct = 3.0f;
+#define OT_BACK_MAX_TAGS 16
+static unsigned long long ot_back_tags[OT_BACK_MAX_TAGS];
+static int ot_back_tag_count;
+#define OT_BACK_IDS 32
+static GLuint back_ids[OT_BACK_IDS];
+static int back_id_count;
 
 /* Histeresis del cubo del OT (INI ot_hyst, defecto 0: opt-in, reduce ~30% de los cruces cercanos medidos en 5bd8ad48, no los elimina). El cubo es (int)sz >> 4: una pieza cuya sz cruza una frontera de 16 por un redondeo
  * (p. ej. 3215.75 -> 3216.25) cambia de cubo, y como dentro de un cubo manda el orden de envio, salta de delante a detras de sus vecinas y
@@ -421,7 +427,29 @@ int pcRendererInit(int width, int height)
 
     model_precise = pcIniGetInt("model_precise", 0) != 0;
     burst_ot_only = pcIniGetInt("burst_ot_only", 0) != 0;
-    ot_glass_fix = pcIniGetInt("ot_glass_fix", 0) != 0;
+    ot_back = pcIniGetInt("ot_back", 1) != 0;
+    {
+        char buf[256];
+        static const unsigned long long defaults[] = { 0xaee2ac7530626de5ULL };
+        int k;
+        ot_back_tag_count = 0;
+        for (k = 0; k < 1; k++) ot_back_tags[ot_back_tag_count++] = defaults[k];
+        if (pcIniGet("ot_back_pct", buf, (int)sizeof(buf)) > 0) {
+            const float u = (float)atof(buf);
+            if (u > 0.0f && u <= 50.0f) ot_back_pct = u;
+        }
+        if (pcIniGet("ot_back_tags", buf, (int)sizeof(buf)) > 0) {
+            char* c = buf;
+            while (*c && ot_back_tag_count < OT_BACK_MAX_TAGS) {
+                char* e;
+                unsigned long long v = strtoull(c, &e, 16);
+                if (e == c) break;
+                if (v) ot_back_tags[ot_back_tag_count++] = v;
+                c = e;
+                while (*c == ',' || *c == ' ' || *c == ';') c++;
+            }
+        }
+    }
     ot_hyst = pcIniGetInt("ot_hyst", 0) != 0;
     burst_every = pcIniGetInt("burst_every", 1);
     if (burst_every < 1) burst_every = 1;
@@ -1256,6 +1284,17 @@ static void queue_transparent(const PcNativeVertex* vertices, int count, const P
         if (sz > 65534.0f) sz = 65534.0f;
         depth = (float)((int)sz >> (state->ot_coarse ? 12 : 4));
         if (depth > 4095.0f) depth = 4095.0f;
+        if (back_id_count > 0 && !state->ot_coarse && depth < 4095.0f && sz > 2.0f) {
+            int g;
+            for (g = 0; g < back_id_count; g++)
+                if (back_ids[g] == state->texture) {
+                    /* sz = 65537/w + 1: w mayor = mas lejos; se aleja la pieza ot_back_pct por ciento de su w en la direccion de la vista */
+                    const float w = 65537.0f / (sz - 1.0f);
+                    sz = 65537.0f / (w * (1.0f + ot_back_pct * 0.01f)) + 1.0f;
+                    depth = (float)((int)sz >> 4);
+                    break;
+                }
+        }
         item->sort_z = sz;
         if (ot_hyst && !state->ot_coarse && depth < 4095.0f && transparent_count < OT_HYST_MAX) {
             const int idx = transparent_count;
@@ -1269,11 +1308,6 @@ static void queue_transparent(const PcNativeVertex* vertices, int count, const P
             }
             hyst_cur[idx].tex = state->texture; hyst_cur[idx].n = count; hyst_cur[idx].sz = sz; hyst_cur[idx].bucket = (int)depth;
             hyst_cur_n = idx + 1;
-        }
-        if (glass_id_count > 0 && !state->ot_coarse && depth < 4095.0f) {
-            int g;
-            for (g = 0; g < glass_id_count; g++)
-                if (glass_ids[g] == state->texture) { depth = (float)((int)OT_GLASS_SZ >> 4); break; }
         }
     }
     (void)i;
@@ -1742,11 +1776,13 @@ unsigned int pcRendererLoadTextureRGBA(const unsigned char* rgba, int width, int
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     remember_texture(texture, width, height, rgba_has_partial_alpha(rgba, width, height));
-    if (ot_glass_fix && width == 256 && height == 256 && glass_id_count < 8) {
+    if (ot_back && back_id_count < OT_BACK_IDS && (long)width * (long)height <= 16384L) {
         unsigned long long hsh = 1469598103934665603ULL;
         size_t k, n = (size_t)width * (size_t)height * 4u;
+        int t;
         for (k = 0; k < n; k++) { hsh ^= rgba[k]; hsh *= 1099511628211ULL; }
-        if (hsh == OT_GLASS_TAG) glass_ids[glass_id_count++] = texture;
+        for (t = 0; t < ot_back_tag_count; t++)
+            if (ot_back_tags[t] == hsh) { back_ids[back_id_count++] = texture; break; }
     }
     log_texture_alpha("load", texture, rgba, width, height);
     return texture;
@@ -2144,8 +2180,8 @@ void pcRendererDeleteTexture(unsigned int texture)
     GLuint t = (GLuint)texture;
     int i;
     batch_flush();
-    for (i = 0; i < glass_id_count; i++)
-        if (glass_ids[i] == t) { glass_ids[i] = glass_ids[--glass_id_count]; break; }
+    for (i = 0; i < back_id_count; i++)
+        if (back_ids[i] == t) { back_ids[i] = back_ids[--back_id_count]; break; }
     if (t) {
         if (pending_delete_count == pending_delete_capacity) {
             int cap = pending_delete_capacity ? pending_delete_capacity * 2 : 64;
