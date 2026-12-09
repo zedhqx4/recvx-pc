@@ -113,6 +113,21 @@ static int burst_ot_only = 0;              /* INI burst_ot_only=1: la rafaga F8 
 static int ot_glass_fix = 0;
 static GLuint glass_ids[8];
 static int glass_id_count;
+
+/* Histeresis del cubo del OT (INI ot_hyst, defecto 0: opt-in, reduce ~30% de los cruces cercanos medidos en 5bd8ad48, no los elimina). El cubo es (int)sz >> 4: una pieza cuya sz cruza una frontera de 16 por un redondeo
+ * (p. ej. 3215.75 -> 3216.25) cambia de cubo, y como dentro de un cubo manda el orden de envio, salta de delante a detras de sus vecinas y
+ * al frame siguiente vuelve (sala 3130, pares 129->130 y 189->190 de la captura 5bd8ad48). Cada pieza se identifica por su indice de envio
+ * dentro del frame (estable entre frames), su textura y su numero de vertices: si en el frame anterior estaba en el cubo P y su sz sigue a
+ * menos de OT_HYST_MARGIN unidades de ese cubo, se queda en P. El orden sigue siendo el del juego (cubos + orden de envio); solo se evita
+ * el vaiven en la frontera: un cruce real de profundidad cambia el orden una sola vez. */
+#define OT_HYST_MAX 1024
+#define OT_HYST_MARGIN 16.0f
+typedef struct { GLuint tex; int n; float sz; int bucket; } OtHyst;
+static int ot_hyst = 0;
+static OtHyst hyst_a[OT_HYST_MAX], hyst_b[OT_HYST_MAX];
+static OtHyst* hyst_cur = hyst_a;
+static OtHyst* hyst_prev = hyst_b;
+static int hyst_cur_n, hyst_prev_n;
 static int burst_log_frames = 2;           /* INI burst_log_frames (defecto 2): cuantos frames de la rafaga F8 vuelcan los draws detallados al log */
 
 /* diagnostico para codigo del juego: hay una rafaga F8 en sus dos primeros frames */
@@ -407,6 +422,7 @@ int pcRendererInit(int width, int height)
     model_precise = pcIniGetInt("model_precise", 0) != 0;
     burst_ot_only = pcIniGetInt("burst_ot_only", 0) != 0;
     ot_glass_fix = pcIniGetInt("ot_glass_fix", 0) != 0;
+    ot_hyst = pcIniGetInt("ot_hyst", 0) != 0;
     burst_every = pcIniGetInt("burst_every", 1);
     if (burst_every < 1) burst_every = 1;
     if (burst_every > 120) burst_every = 120;
@@ -1241,6 +1257,19 @@ static void queue_transparent(const PcNativeVertex* vertices, int count, const P
         depth = (float)((int)sz >> (state->ot_coarse ? 12 : 4));
         if (depth > 4095.0f) depth = 4095.0f;
         item->sort_z = sz;
+        if (ot_hyst && !state->ot_coarse && depth < 4095.0f && transparent_count < OT_HYST_MAX) {
+            const int idx = transparent_count;
+            if (idx < hyst_prev_n) {
+                const OtHyst* pv = &hyst_prev[idx];
+                if (pv->tex == state->texture && pv->n == count && fabsf(pv->sz - sz) < 64.0f && (int)depth != pv->bucket) {
+                    const float lo = (float)pv->bucket * 16.0f, hi = lo + 16.0f;
+                    const float dist = sz < lo ? lo - sz : (sz >= hi ? sz - hi : 0.0f);
+                    if (dist < OT_HYST_MARGIN) depth = (float)pv->bucket;
+                }
+            }
+            hyst_cur[idx].tex = state->texture; hyst_cur[idx].n = count; hyst_cur[idx].sz = sz; hyst_cur[idx].bucket = (int)depth;
+            hyst_cur_n = idx + 1;
+        }
         if (glass_id_count > 0 && !state->ot_coarse && depth < 4095.0f) {
             int g;
             for (g = 0; g < glass_id_count; g++)
@@ -1480,6 +1509,10 @@ static void flush_transparent(int two_pass)
     }
     restore_frame_state(&live);
     transparent_count = 0;
+    {   /* el cubo de cada pieza de este OT pasa a ser la referencia del siguiente */
+        OtHyst* t = hyst_prev; hyst_prev = hyst_cur; hyst_cur = t;
+        hyst_prev_n = hyst_cur_n; hyst_cur_n = 0;
+    }
     active_target = saved_target;
     gpu_mark(GPUCAT_DIRECT);
 }
