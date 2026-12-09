@@ -59,8 +59,6 @@
 #endif
 #ifndef GL_RGBA8
 #define GL_RGBA8 0x8058
-#define GL_TEXTURE_WIDTH 0x1000
-#define GL_TEXTURE_HEIGHT 0x1001
 #endif
 
 #ifndef GL_NUM_EXTENSIONS
@@ -137,7 +135,6 @@ typedef ptrdiff_t GLintptr;
     X(void, glPixelStorei, (GLenum p, GLint v)) \
     X(GLenum, glGetError, (void)) \
     X(void, glGetTexImage, (GLenum target, GLint level, GLenum format, GLenum type, void* pixels)) \
-    X(void, glGetTexLevelParameteriv, (GLenum target, GLint level, GLenum pname, GLint* params)) \
     X(void, glGetIntegerv, (GLenum pname, GLint* data)) \
     X(const GLubyte*, glGetString, (GLenum name)) \
     X(void, glGenQueries, (GLsizei n, GLuint* ids)) \
@@ -214,7 +211,6 @@ PC_GL_FUNCS(PC_GL_DECLARE)
 #define glPixelStorei pc_glPixelStorei
 #define glGetError pc_glGetError
 #define glGetTexImage pc_glGetTexImage
-#define glGetTexLevelParameteriv pc_glGetTexLevelParameteriv
 #define glGetIntegerv pc_glGetIntegerv
 #define glGetString pc_glGetString
 #define glGenQueries pc_glGenQueries

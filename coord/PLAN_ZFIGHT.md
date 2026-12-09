@@ -88,9 +88,3 @@ sin tocar, en la rama `zfight-experimentos` (commit a1743100) por si hace falta 
 - RESOLUCION (usuario, 2026-12-07): el recorte/dientes del splat de la sala 3130 vienen MAL de origen en la PS2 real (probado en consola; la captura de YouTube que aporta tambien lo muestra).
   Es comportamiento fiel del original, no un bug del port. Se deja como esta, sin cambios de codigo. Las burst 0-7 (log f0fe9e63) muestran la secuencia: la sangre aparece en burst 6 y el recorte en burst 7.
   Nota: DC/GC (vertices float, sin redondeo GS) lo dibujan limpio; si algun dia se quiere, seria un arreglo opt-in en la linea de `model_precise`, pero no se toca ahora.
-
-### Sala 3130: orden cristal/sangre (cierre, 0.9.272)
-`ot_exact` (orden por Z exacta) no arreglo el salto y rompio el brillo de la farola; retirado. El salto viene de la `sz` propia del juego (ot_z) que cruza la del cristal; fiel a PS2, sin cambios.
-
-### Sala 3130: salto cristal/sangre - CERRADO como fiel a PS2 (usuario, 2026-12-08)
-Verificado por el usuario en PCSX2: la pieza salta igual entre frames. Causa: el clipper del juego parte el cristal en 7 poligonos (n=5,5,8,9,10,11,15; sz 2434-2998 en el log 9bbfd22e) y la sangre (sz 2826-2941) queda intercalada entre ellos; la camara mueve el sz de cada trozo unas unidades por frame y el orden cambia (burst 95->96: cristal n=11 2928.8 -> 2932.7 contra triangulos de sangre en 2926.7/2930.0/2935.0). Descartado: cubos de 16 (`ot_exact`, retirado en 0.9.272), reglas por textura, logica del OT (la clave es la del empaquetador original) y el clipper (validado 0 diferencias contra los micros). Sin cambios de codigo. Defectos sin cambios.

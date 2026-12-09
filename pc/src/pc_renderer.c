@@ -52,8 +52,6 @@ typedef struct {
     NativeFrameState frame;
     PcNativeDrawState state;
     float sort_depth;
-    float sort_z;              /* GS Z sin cuantizar (sz), solo para el volcado de la rafaga */
-    int ot_kind;               /* ot_back: 0 normal, 1 cristal, 2 sangre */
     GLenum topology;
     unsigned long long sequence;
 } NativeQueuedDraw;
@@ -102,46 +100,9 @@ static GLuint current_texture;
 static int depth_override_test = -1;
 static int depth_override_write = -1;
 static int burst_remaining, burst_index;   /* captura en rafaga (F8), ver pcRendererCaptureBurst */
-static int burst_wait, burst_every = 1;    /* INI burst_every: solo se guarda/loguea 1 de cada N frames de la rafaga (burst_wait = frames a saltar) */
-static int burst_ot_only = 0;              /* INI burst_ot_only=1: la rafaga F8 solo vuelca el OT (no los draws inmediatos): log ~10 veces menor */
-/* Sangre detras del cristal (INI ot_back, defecto 1). Sala 3130: el efecto de sangre (atlas de salpicaduras e127a6df55f376db) son decals que
- * caen a pocas unidades de profundidad del cristal de la ventana (cuadrado 128x128 aee2ac7530626de5 en la escena, trozos b5cac401d9b9be7b durante
- * el efecto) y del pelo de Claire (f3ebb5.., b3e39d.., e2169e..). El OT ordena por cubos de 16 y, dentro del cubo, por orden de envio: segun de
- * que lado de la frontera caiga cada pieza, la sangre sale delante o detras del cristal y el pelo delante o detras del cristal, y cambia de un frame
- * al siguiente (capturas 41-42, 129-130, 189-190; PS2 hace lo mismo). Como en el arreglo de decals, se mueve la sangre en profundidad hacia atras
- * lo justo, y solo en la CLAVE del OT (no cambia la posicion en pantalla ni el Z del dibujo):
- *  - cristal (kind 1): NO se mueve; solo sirve de referencia;
- *  - sangre (kind 2): en cada OT, si hay cristal, todas las piezas de sangre bajan JUNTAS los cubos necesarios para quedar por debajo del cristal
- *    mas atras (se conserva su orden relativo). Sin cristal en el OT, la sangre no se toca (p. ej. la cinematica de la puerta).
- * Las texturas se reconocen por su contenido (huella FNV-1a del RGBA = tag= del volcado F8). INI: ot_glass_tags / ot_blood_tags = hex,hex anaden. */
-static int ot_back = 1;
-#define OT_BACK_MAX_TAGS 24
-static unsigned long long ot_back_tags[OT_BACK_MAX_TAGS];
-static int ot_back_tag_kind[OT_BACK_MAX_TAGS];
-static int ot_back_tag_count;
-#define OT_BACK_IDS 48
-static GLuint back_ids[OT_BACK_IDS];
-static int back_id_kind[OT_BACK_IDS];
-static int back_id_count;
-
-/* Histeresis del cubo del OT (INI ot_hyst, defecto 0: opt-in, reduce ~30% de los cruces cercanos medidos en 5bd8ad48, no los elimina). El cubo es (int)sz >> 4: una pieza cuya sz cruza una frontera de 16 por un redondeo
- * (p. ej. 3215.75 -> 3216.25) cambia de cubo, y como dentro de un cubo manda el orden de envio, salta de delante a detras de sus vecinas y
- * al frame siguiente vuelve (sala 3130, pares 129->130 y 189->190 de la captura 5bd8ad48). Cada pieza se identifica por su indice de envio
- * dentro del frame (estable entre frames), su textura y su numero de vertices: si en el frame anterior estaba en el cubo P y su sz sigue a
- * menos de OT_HYST_MARGIN unidades de ese cubo, se queda en P. El orden sigue siendo el del juego (cubos + orden de envio); solo se evita
- * el vaiven en la frontera: un cruce real de profundidad cambia el orden una sola vez. */
-#define OT_HYST_MAX 1024
-#define OT_HYST_MARGIN 16.0f
-typedef struct { GLuint tex; int n; float sz; int bucket; } OtHyst;
-static int ot_hyst = 0;
-static OtHyst hyst_a[OT_HYST_MAX], hyst_b[OT_HYST_MAX];
-static OtHyst* hyst_cur = hyst_a;
-static OtHyst* hyst_prev = hyst_b;
-static int hyst_cur_n, hyst_prev_n;
-static int burst_log_frames = 2;           /* INI burst_log_frames (defecto 2): cuantos frames de la rafaga F8 vuelcan los draws detallados al log */
 
 /* diagnostico para codigo del juego: hay una rafaga F8 en sus dos primeros frames */
-int pcRendererBurstDiag(void) { return burst_remaining > 0 && burst_index < burst_log_frames && burst_wait == 0; }
+int pcRendererBurstDiag(void) { return burst_remaining > 0 && burst_index < 2; }
 
 /* Prueba de alfa por fragmento de la pasada del OT en curso (TEST_1 de Ps2ZbuffOffI / Ps2ZbuffOff2):
  *   ALPHA_PASS_ALL          sin filtro
@@ -430,37 +391,6 @@ int pcRendererInit(int width, int height)
     offset_y = (float)height * 0.5f;
 
     model_precise = pcIniGetInt("model_precise", 0) != 0;
-    burst_ot_only = pcIniGetInt("burst_ot_only", 0) != 0;
-    ot_back = pcIniGetInt("ot_back", 1) != 0;
-    {
-        char buf[256];
-        static const unsigned long long glass_default[] = { 0xaee2ac7530626de5ULL, 0xb5cac401d9b9be7bULL };
-        static const unsigned long long blood_default[] = { 0xe127a6df55f376dbULL };
-        int k, kind;
-        ot_back_tag_count = 0;
-        for (k = 0; k < 2; k++) { ot_back_tags[ot_back_tag_count] = glass_default[k]; ot_back_tag_kind[ot_back_tag_count++] = 1; }
-        ot_back_tags[ot_back_tag_count] = blood_default[0]; ot_back_tag_kind[ot_back_tag_count++] = 2;
-        for (kind = 1; kind <= 2; kind++) {
-            if (pcIniGet(kind == 1 ? "ot_glass_tags" : "ot_blood_tags", buf, (int)sizeof(buf)) > 0) {
-                char* c = buf;
-                while (*c && ot_back_tag_count < OT_BACK_MAX_TAGS) {
-                    char* e;
-                    unsigned long long v = strtoull(c, &e, 16);
-                    if (e == c) break;
-                    if (v) { ot_back_tags[ot_back_tag_count] = v; ot_back_tag_kind[ot_back_tag_count++] = kind; }
-                    c = e;
-                    while (*c == ',' || *c == ' ' || *c == ';') c++;
-                }
-            }
-        }
-    }
-    ot_hyst = pcIniGetInt("ot_hyst", 0) != 0;
-    burst_every = pcIniGetInt("burst_every", 1);
-    if (burst_every < 1) burst_every = 1;
-    if (burst_every > 120) burst_every = 120;
-    burst_log_frames = pcIniGetInt("burst_log_frames", 2);
-    if (burst_log_frames < 1) burst_log_frames = 1;
-    if (burst_log_frames > 240) burst_log_frames = 240;
     pcLog("native renderer: model_precise=%d", model_precise);
     line_quads = pcIniGetInt("line_quads", 0) != 0;
     pcLog("native renderer: line_quads=%d", line_quads);
@@ -1195,7 +1125,7 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
     typedef char pc_vertex_layout_check[(sizeof(PcNativeVertex) == sizeof(NativeGpuVertex)) ? 1 : -1];
     upload = (NativeGpuVertex*)vertices;
     stat_immediate++; stat_vertices += (unsigned)count; if (state && state->screen_space) stat_screen_space++;
-    if (((pcLogDebug() && frame_number % 120 == 119 && stat_immediate <= 150) || (burst_remaining > 0 && !burst_ot_only && burst_index < burst_log_frames && burst_wait == 0 && stat_immediate <= 2500)) && state) {
+    if (((pcLogDebug() && frame_number % 120 == 119 && stat_immediate <= 150) || (burst_remaining > 0 && burst_index < 2 && stat_immediate <= 2500)) && state) {
         const PcNativeVertex* last = &vertices[count - 1];
         pcLog("native draw #%u: topo=0x%x n=%d tex=%u(%gx%g) fn=%d ta=%d textured=%d blend=%d screen=%d depth=%d/%d scissor=%d v0=(%.1f,%.1f,%.3f) vN=(%.1f,%.1f) uv0=(%.1f,%.1f) uvN=(%.1f,%.1f) rgba=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f",
               stat_immediate, (unsigned)topology, count, state->texture, state->texture_width, state->texture_height,
@@ -1211,7 +1141,7 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
             pcLog("      fog: fge=%d global=%d color=(%.2f,%.2f,%.2f) F=[%.0f..%.0f]", state->fog, global_fog_enabled, global_fog_color[0],
                   global_fog_color[1], global_fog_color[2], fmin * 255.0f, fmax * 255.0f);
         }
-        if (burst_remaining > 0 && !burst_ot_only && !state->textured && count == 15 && burst_index < burst_log_frames && burst_wait == 0) {   /* diagnostico: tiras sin textura de 5 triangulos */
+        if (burst_remaining > 0 && !state->textured && count == 15 && burst_index < 2) {   /* diagnostico: tiras sin textura de 5 triangulos */
             static int dumped_strips;
             int k;
             if (dumped_strips < 30) {
@@ -1288,28 +1218,6 @@ static void queue_transparent(const PcNativeVertex* vertices, int count, const P
         if (sz > 65534.0f) sz = 65534.0f;
         depth = (float)((int)sz >> (state->ot_coarse ? 12 : 4));
         if (depth > 4095.0f) depth = 4095.0f;
-        if (back_id_count > 0 && !state->ot_coarse && depth < 4095.0f && sz > 2.0f) {
-            int g;
-            for (g = 0; g < back_id_count; g++)
-                if (back_ids[g] == state->texture) {
-                    item->ot_kind = back_id_kind[g];
-                    break;
-                }
-        }
-        item->sort_z = sz;
-        if (ot_hyst && !state->ot_coarse && depth < 4095.0f && transparent_count < OT_HYST_MAX) {
-            const int idx = transparent_count;
-            if (idx < hyst_prev_n) {
-                const OtHyst* pv = &hyst_prev[idx];
-                if (pv->tex == state->texture && pv->n == count && fabsf(pv->sz - sz) < 64.0f && (int)depth != pv->bucket) {
-                    const float lo = (float)pv->bucket * 16.0f, hi = lo + 16.0f;
-                    const float dist = sz < lo ? lo - sz : (sz >= hi ? sz - hi : 0.0f);
-                    if (dist < OT_HYST_MARGIN) depth = (float)pv->bucket;
-                }
-            }
-            hyst_cur[idx].tex = state->texture; hyst_cur[idx].n = count; hyst_cur[idx].sz = sz; hyst_cur[idx].bucket = (int)depth;
-            hyst_cur_n = idx + 1;
-        }
     }
     (void)i;
     item->sort_depth = depth;
@@ -1319,7 +1227,6 @@ static void queue_transparent(const PcNativeVertex* vertices, int count, const P
 /* CLAUDE-NOTE[N8]: sort_depth mezcla espacios distintos: z de vista (unidades de mundo, 3D por VU1) contra profundidad
  * 0..1 (screen-space: 2D z=0.5 y 3D preparado). Los 2D translucidos siempre caen "delante" de los 3D y entre ambos grupos
  * el orden relativo no significa nada. Convertir todo a un unico espacio antes de ordenar. */
-static unsigned long long burst_texture_tag(GLuint id, int w, int h);
 static int compare_transparent(const void* a, const void* b)
 {
     const NativeQueuedDraw* x = (const NativeQueuedDraw*)a;
@@ -1480,23 +1387,6 @@ static void flush_transparent(int two_pass)
     queue_prev_item = NULL;   /* el OT se agrupa por contexto (draw_queued_item); el lote se vacia al final */
     active_target = TARGET_SCREEN;   /* el OT siempre dibuja en la pantalla, nunca en la mascara de sombras */
     capture_frame_state(&live);
-    if (ot_back && back_id_count > 0) {
-        /* sangre detras del cristal: ver ot_back arriba */
-        float glass_min = 1e9f, blood_max = -1.0f;
-        for (i = 0; i < transparent_count; i++) {
-            const NativeQueuedDraw* q = &transparent_queue[i];
-            if (q->sort_depth >= 4095.0f) continue;
-            if (q->ot_kind == 1 && q->sort_depth < glass_min) glass_min = q->sort_depth;
-            else if (q->ot_kind == 2 && q->sort_depth > blood_max) blood_max = q->sort_depth;
-        }
-        if (glass_min < 1e8f && glass_min >= 1.0f && blood_max >= glass_min) {
-            const float down = blood_max - (glass_min - 1.0f);
-            for (i = 0; i < transparent_count; i++) {
-                NativeQueuedDraw* q = &transparent_queue[i];
-                if (q->ot_kind == 2 && q->sort_depth < 4095.0f) { q->sort_depth -= down; if (q->sort_depth < 0.0f) q->sort_depth = 0.0f; }
-            }
-        }
-    }
     qsort(transparent_queue, (size_t)transparent_count, sizeof(*transparent_queue), compare_transparent);
 
     if (two_pass && ot_flush_logs < 8) {
@@ -1512,12 +1402,12 @@ static void flush_transparent(int two_pass)
     }
 
     /* Durante una rafaga (F8) se vuelca el OT completo de los 2 primeros frames: sirve para ver que particulas/paneles hay */
-    if (burst_remaining > 0 && burst_index < burst_log_frames && burst_wait == 0) {
+    if (burst_remaining > 0 && burst_index < 2) {
         pcLog("native OT burst frame %d (%s): %d queued draws", burst_index, two_pass ? "two-pass" : "one-pass", transparent_count);
         for (i = 0; i < transparent_count && i < 220; i++) {
             const NativeQueuedDraw* q = &transparent_queue[i];
-            pcLog("  OT[%d]: bucket=%.0f tag=%016llx k=%d sz=%.2f seq=%u topo=0x%x n=%d tex=%u(%gx%g) tx=%d ta=%d fn=%d xy0=(%.1f,%.1f) z0=%.4f rgba0=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f dep=%d/%d",
-                  i, q->sort_depth, burst_texture_tag((GLuint)q->state.texture, (int)q->state.texture_width, (int)q->state.texture_height), q->ot_kind, q->sort_z, (unsigned)q->sequence, (unsigned)q->topology, q->count, q->state.texture, q->state.texture_width, q->state.texture_height,
+            pcLog("  OT[%d]: bucket=%.0f topo=0x%x n=%d tex=%u(%gx%g) tx=%d ta=%d fn=%d xy0=(%.1f,%.1f) z0=%.4f rgba0=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f dep=%d/%d",
+                  i, q->sort_depth, (unsigned)q->topology, q->count, q->state.texture, q->state.texture_width, q->state.texture_height,
                   q->state.textured, q->state.texture_alpha, q->state.texture_function, q->vertices[0].x, q->vertices[0].y, q->vertices[0].z,
                   q->vertices[0].r, q->vertices[0].g, q->vertices[0].b, q->vertices[0].a,
                   (unsigned)q->frame.blend.equation, (unsigned)q->frame.blend.src, (unsigned)q->frame.blend.dst, q->frame.blend.fix,
@@ -1561,10 +1451,6 @@ static void flush_transparent(int two_pass)
     }
     restore_frame_state(&live);
     transparent_count = 0;
-    {   /* el cubo de cada pieza de este OT pasa a ser la referencia del siguiente */
-        OtHyst* t = hyst_prev; hyst_prev = hyst_cur; hyst_cur = t;
-        hyst_prev_n = hyst_cur_n; hyst_cur_n = 0;
-    }
     active_target = saved_target;
     gpu_mark(GPUCAT_DIRECT);
 }
@@ -1794,14 +1680,6 @@ unsigned int pcRendererLoadTextureRGBA(const unsigned char* rgba, int width, int
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     remember_texture(texture, width, height, rgba_has_partial_alpha(rgba, width, height));
-    if (ot_back && back_id_count < OT_BACK_IDS && (long)width * (long)height <= 65536L) {
-        unsigned long long hsh = 1469598103934665603ULL;
-        size_t k, n = (size_t)width * (size_t)height * 4u;
-        int t;
-        for (k = 0; k < n; k++) { hsh ^= rgba[k]; hsh *= 1099511628211ULL; }
-        for (t = 0; t < ot_back_tag_count; t++)
-            if (ot_back_tags[t] == hsh) { back_id_kind[back_id_count] = ot_back_tag_kind[t]; back_ids[back_id_count++] = texture; break; }
-    }
     log_texture_alpha("load", texture, rgba, width, height);
     return texture;
 }
@@ -2198,8 +2076,6 @@ void pcRendererDeleteTexture(unsigned int texture)
     GLuint t = (GLuint)texture;
     int i;
     batch_flush();
-    for (i = 0; i < back_id_count; i++)
-        if (back_ids[i] == t) { back_ids[i] = back_ids[back_id_count - 1]; back_id_kind[i] = back_id_kind[back_id_count - 1]; back_id_count--; break; }
     if (t) {
         if (pending_delete_count == pending_delete_capacity) {
             int cap = pending_delete_capacity ? pending_delete_capacity * 2 : 64;
@@ -2292,55 +2168,10 @@ static int write_bmp(const char* name, const unsigned char* px, int width, int h
 
 /* Captura en rafaga (tecla F8): los N frames consecutivos siguientes se guardan como recvx_burst_K.bmp a media resolucion, para
  * ver artefactos que duran un solo frame (una captura de pantalla normal no los pilla). */
-/* Diagnostico de la rafaga F8: huella (FNV-1a 64) del contenido RGBA de una textura, para reconocerla entre ejecuciones
- * (los ids de textura cambian de una carga a otra). Solo se calcula al volcar el OT de la rafaga; una vez por textura y rafaga. */
-#define BURST_TAG_N 512
-static struct { GLuint id; unsigned long long tag; } burst_tags[BURST_TAG_N];
-static int burst_tag_count;
-
-static unsigned long long burst_texture_tag(GLuint id, int w, int h)
-{
-    int i, rw = 0, rh = 0;
-    unsigned char* px;
-    unsigned long long hsh = 1469598103934665603ULL;
-    size_t k, n;
-    (void)w; (void)h;   /* el tamano logico puede diferir del real (texturas de render escaladas): se pregunta a GL */
-    for (i = 0; i < burst_tag_count; i++) if (burst_tags[i].id == id) return burst_tags[i].tag;
-    if (id == 0) return 0;
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, id);
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &rw);
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &rh);
-    if (rw <= 0 || rh <= 0 || rw > 4096 || rh > 4096) return 0;
-    n = (size_t)rw * (size_t)rh * 4u;
-    px = (unsigned char*)malloc(n);
-    if (!px) return 0;
-    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
-    for (k = 0; k < n; k++) { hsh ^= px[k]; hsh *= 1099511628211ULL; }
-    /* volcado para identificar a ojo cada textura: color (_c) y alfa en gris (_a); filas de GL (de abajo arriba) como el BMP */
-    {
-        char name[96];
-        unsigned char* gray = (unsigned char*)malloc(n);
-        snprintf(name, sizeof(name), "recvx_burst_tex_%016llx_c.bmp", hsh);
-        write_bmp(name, px, rw, rh, 1);
-        if (gray) {
-            for (k = 0; k < (size_t)rw * (size_t)rh; k++) { gray[k * 4] = gray[k * 4 + 1] = gray[k * 4 + 2] = px[k * 4 + 3]; gray[k * 4 + 3] = 255; }
-            snprintf(name, sizeof(name), "recvx_burst_tex_%016llx_a.bmp", hsh);
-            write_bmp(name, gray, rw, rh, 1);
-            free(gray);
-        }
-    }
-    free(px);
-    if (burst_tag_count < BURST_TAG_N) { burst_tags[burst_tag_count].id = id; burst_tags[burst_tag_count].tag = hsh; burst_tag_count++; }
-    return hsh;
-}
-
 void pcRendererCaptureBurst(int frames)
 {
-    burst_tag_count = 0;
     burst_remaining = frames > 0 ? frames : 0;
     burst_index = 0;
-    burst_wait = 0;
     pcLog("native renderer: burst capture of %d frames requested", burst_remaining);
 }
 
@@ -2362,7 +2193,6 @@ static void debug_dump_frame(void)
         frame_dump_enabled = env != NULL;
     }
     if (burst_remaining <= 0 && (!frame_dump_enabled || frame_number % 120u != 119u)) return;
-    if (burst_remaining > 0 && burst_wait > 0) { burst_wait--; return; }   /* burst_every: este frame de la rafaga se salta */
     n = (size_t)render_width * (size_t)render_height;
     px = (unsigned char*)malloc(n * 4);
     if (!px) return;
@@ -2377,7 +2207,6 @@ static void debug_dump_frame(void)
                   burst_index, (unsigned long long)frame_number, stat_immediate, stat_queued, name);
         burst_index++;
         burst_remaining--;
-        burst_wait = burst_every - 1;
         free(px);
         return;
     }
