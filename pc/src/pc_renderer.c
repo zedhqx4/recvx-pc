@@ -250,6 +250,11 @@ static unsigned perf_tex_uploads, perf_tex_kb, perf_draw_calls;
  * Historial: probado antes de model_precise: z_quant=0 quitaba los puntos blancos de los bordes pero exponia el ruido de vertices (z-fight);
  * ver rama zfight-experimentos y coord/PLAN_ZFIGHT.md. */
 static int z_float = 0, z_quant = 1;
+/* INI cpu_depth_precise=1 (opt-in): los draws que se preparan en la CPU (sprites y tiras con mezcla, ps2_dummy.c) ponen la Z de cada vertice
+ * desde la Q SIN truncar (ni al entero de la GS ni a 1/16). model_precise/z_quant solo afectan a los modelos que van por el vertex shader; estos
+ * draws quedaban con la Z cuantizada aunque tuvieras model_precise=1 y z_quant=0. El orden del OT sigue usando la Z entera original. */
+static int cpu_depth_precise = 0;
+int pcRendererCpuDepthPrecise(void) { return cpu_depth_precise; }
 
 static GLuint compile_shader(GLenum type, const char* source)
 {
@@ -408,6 +413,8 @@ int pcRendererInit(int width, int height)
     program = create_program();
     z_float = pcIniGetInt("z_float", 0) != 0;
     z_quant = pcIniGetInt("z_quant", 1) != 0;
+    cpu_depth_precise = pcIniGetInt("cpu_depth_precise", 0) != 0;
+    pcLog("native renderer: cpu_depth_precise=%d", cpu_depth_precise);
     pcLog("native renderer: z_float=%d z_quant=%d", z_float, z_quant);
     gs_int_mod = pcIniGetInt("gs_int_mod", 0) != 0;
     gs_int_fog = pcIniGetInt("gs_int_fog", 0) != 0;
