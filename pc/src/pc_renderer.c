@@ -110,12 +110,11 @@ static int burst_ot_only = 0;              /* INI burst_ot_only=1: la rafaga F8 
  * que lado de la frontera caiga cada pieza, la sangre sale delante o detras del cristal y el pelo delante o detras del cristal, y cambia de un frame
  * al siguiente (capturas 41-42, 129-130, 189-190; PS2 hace lo mismo). Como en el arreglo de decals, se mueve la sangre en profundidad hacia atras
  * lo justo, y solo en la CLAVE del OT (no cambia la posicion en pantalla ni el Z del dibujo):
- *  - cristal (kind 1): se empuja ot_back_pct por ciento de su w (defecto 3) hacia atras, para que quede siempre antes que el pelo;
+ *  - cristal (kind 1): NO se mueve; solo sirve de referencia;
  *  - sangre (kind 2): en cada OT, si hay cristal, todas las piezas de sangre bajan JUNTAS los cubos necesarios para quedar por debajo del cristal
  *    mas atras (se conserva su orden relativo). Sin cristal en el OT, la sangre no se toca (p. ej. la cinematica de la puerta).
  * Las texturas se reconocen por su contenido (huella FNV-1a del RGBA = tag= del volcado F8). INI: ot_glass_tags / ot_blood_tags = hex,hex anaden. */
 static int ot_back = 1;
-static float ot_back_pct = 3.0f;
 #define OT_BACK_MAX_TAGS 24
 static unsigned long long ot_back_tags[OT_BACK_MAX_TAGS];
 static int ot_back_tag_kind[OT_BACK_MAX_TAGS];
@@ -441,10 +440,6 @@ int pcRendererInit(int width, int height)
         ot_back_tag_count = 0;
         for (k = 0; k < 2; k++) { ot_back_tags[ot_back_tag_count] = glass_default[k]; ot_back_tag_kind[ot_back_tag_count++] = 1; }
         ot_back_tags[ot_back_tag_count] = blood_default[0]; ot_back_tag_kind[ot_back_tag_count++] = 2;
-        if (pcIniGet("ot_back_pct", buf, (int)sizeof(buf)) > 0) {
-            const float u = (float)atof(buf);
-            if (u > 0.0f && u <= 50.0f) ot_back_pct = u;
-        }
         for (kind = 1; kind <= 2; kind++) {
             if (pcIniGet(kind == 1 ? "ot_glass_tags" : "ot_blood_tags", buf, (int)sizeof(buf)) > 0) {
                 char* c = buf;
@@ -1298,12 +1293,6 @@ static void queue_transparent(const PcNativeVertex* vertices, int count, const P
             for (g = 0; g < back_id_count; g++)
                 if (back_ids[g] == state->texture) {
                     item->ot_kind = back_id_kind[g];
-                    if (back_id_kind[g] == 1) {
-                        /* sz = 65537/w + 1: w mayor = mas lejos; el cristal se aleja ot_back_pct por ciento de su w en la direccion de la vista */
-                        const float w = 65537.0f / (sz - 1.0f);
-                        sz = 65537.0f / (w * (1.0f + ot_back_pct * 0.01f)) + 1.0f;
-                        depth = (float)((int)sz >> 4);
-                    }
                     break;
                 }
         }
