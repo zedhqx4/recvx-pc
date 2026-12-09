@@ -52,6 +52,7 @@ typedef struct {
     NativeFrameState frame;
     PcNativeDrawState state;
     float sort_depth;
+    int ot_kind;               /* ot_back: 0 normal, 1 cristal (referencia), 2 sangre */
     GLenum topology;
     unsigned long long sequence;
 } NativeQueuedDraw;
@@ -1184,6 +1185,84 @@ static void restore_frame_state(const NativeFrameState* f)
     depth_override_test = f->depth_test; depth_override_write = f->depth_write;
 }
 
+/* ---- Sangre detras del cristal (INI ot_back, defecto 1) -----------------------------------------------------------------------
+ * Sala 3130, efecto de sangre sobre la ventana: la sangre son decals (atlas de salpicaduras e127a6df55f376db) pegados al cristal (cuadrado
+ * aee2ac7530626de5 en la escena, trozos b5cac401d9b9be7b durante el efecto): su profundidad cae a pocas unidades de la del cristal. El OT
+ * ordena por cubos de 16 y, dentro del cubo, por orden de envio, asi que segun de que lado de la frontera caiga cada pieza la sangre sale
+ * delante o detras del cristal, y cambia de un frame al siguiente (en PS2 tambien). Se mueve SOLO la sangre, hacia atras (alejandose de la
+ * camara, el lado contrario a la cara visible del plano), lo justo para que quede siempre por debajo del cristal: en cada OT que contenga
+ * cristal, todas las piezas de sangre bajan JUNTAS los cubos necesarios (se conserva su orden relativo). El cristal no se toca. Solo cambia la
+ * clave de orden del OT: no cambia la posicion en pantalla ni el Z del dibujo. Sin cristal en el OT la sangre no se mueve.
+ * Las texturas se reconocen por su contenido (huella FNV-1a de su RGBA al subirla). INI: ot_glass_tags / ot_blood_tags = hex,hex anaden mas. */
+#define OT_BACK_MAX_TAGS 24
+#define OT_BACK_IDS 48
+#define OT_HASH_TABLE 512
+static int ot_back_ready, ot_back_on;
+static unsigned long long ot_back_tags[OT_BACK_MAX_TAGS];
+static int ot_back_tag_kind[OT_BACK_MAX_TAGS];
+static int ot_back_tag_count;
+static GLuint ot_kind_ids[OT_BACK_IDS];
+static int ot_kind_of[OT_BACK_IDS];
+static int ot_kind_count;
+static struct { GLuint id; unsigned long long hash; } ot_hash_tab[OT_HASH_TABLE];
+static int ot_hash_count;
+
+static void ot_back_init(void)
+{
+    char buf[256];
+    int kind;
+    ot_back_ready = 1;
+    ot_back_on = pcIniGetInt("ot_back", 1) != 0;
+    ot_back_tags[0] = 0xaee2ac7530626de5ULL; ot_back_tag_kind[0] = 1;   /* cristal: cuadrado de la escena */
+    ot_back_tags[1] = 0xb5cac401d9b9be7bULL; ot_back_tag_kind[1] = 1;   /* cristal: trozos del efecto */
+    ot_back_tags[2] = 0xe127a6df55f376dbULL; ot_back_tag_kind[2] = 2;   /* sangre: atlas de salpicaduras */
+    ot_back_tag_count = 3;
+    for (kind = 1; kind <= 2; kind++) {
+        if (pcIniGet(kind == 1 ? "ot_glass_tags" : "ot_blood_tags", buf, (int)sizeof(buf)) > 0) {
+            char* c = buf;
+            while (*c && ot_back_tag_count < OT_BACK_MAX_TAGS) {
+                char* e;
+                const unsigned long long v = strtoull(c, &e, 16);
+                if (e == c) break;
+                if (v) { ot_back_tags[ot_back_tag_count] = v; ot_back_tag_kind[ot_back_tag_count++] = kind; }
+                c = e;
+                while (*c == ',' || *c == ' ' || *c == ';') c++;
+            }
+        }
+    }
+}
+
+/* Al subir una textura (<= 256x256): huella del contenido; si es de cristal o sangre se recuerda su id. */
+static void ot_back_register_texture(GLuint id, const unsigned char* rgba, int width, int height)
+{
+    unsigned long long hsh = 1469598103934665603ULL;
+    size_t k, n;
+    int t;
+    if (!ot_back_ready) ot_back_init();
+    if (!ot_back_on || !rgba || (long)width * (long)height > 65536L) return;
+    n = (size_t)width * (size_t)height * 4u;
+    for (k = 0; k < n; k++) { hsh ^= rgba[k]; hsh *= 1099511628211ULL; }
+    if (ot_hash_count < OT_HASH_TABLE) { ot_hash_tab[ot_hash_count].id = id; ot_hash_tab[ot_hash_count++].hash = hsh; }
+    for (t = 0; t < ot_back_tag_count; t++)
+        if (ot_back_tags[t] == hsh && ot_kind_count < OT_BACK_IDS) { ot_kind_ids[ot_kind_count] = id; ot_kind_of[ot_kind_count++] = ot_back_tag_kind[t]; break; }
+}
+
+static void ot_back_forget_texture(GLuint id)
+{
+    int i;
+    for (i = 0; i < ot_kind_count; i++)
+        if (ot_kind_ids[i] == id) { ot_kind_ids[i] = ot_kind_ids[ot_kind_count - 1]; ot_kind_of[i] = ot_kind_of[ot_kind_count - 1]; ot_kind_count--; break; }
+    for (i = 0; i < ot_hash_count; i++)
+        if (ot_hash_tab[i].id == id) { ot_hash_tab[i] = ot_hash_tab[ot_hash_count - 1]; ot_hash_count--; break; }
+}
+
+static unsigned long long ot_texture_hash(GLuint id)   /* solo para el volcado de la rafaga F8 */
+{
+    int i;
+    for (i = 0; i < ot_hash_count; i++) if (ot_hash_tab[i].id == id) return ot_hash_tab[i].hash;
+    return 0;
+}
+
 static void queue_transparent(const PcNativeVertex* vertices, int count, const PcNativeDrawState* state, GLenum topology)
 {
     NativeQueuedDraw* item;
@@ -1221,6 +1300,11 @@ static void queue_transparent(const PcNativeVertex* vertices, int count, const P
     }
     (void)i;
     item->sort_depth = depth;
+    if (ot_kind_count > 0 && !state->ot_coarse && depth < 4095.0f) {
+        int g;
+        for (g = 0; g < ot_kind_count; g++)
+            if (ot_kind_ids[g] == state->texture) { item->ot_kind = ot_kind_of[g]; break; }
+    }
     transparent_count++;
 }
 
@@ -1387,6 +1471,22 @@ static void flush_transparent(int two_pass)
     queue_prev_item = NULL;   /* el OT se agrupa por contexto (draw_queued_item); el lote se vacia al final */
     active_target = TARGET_SCREEN;   /* el OT siempre dibuja en la pantalla, nunca en la mascara de sombras */
     capture_frame_state(&live);
+    if (ot_kind_count > 0) {
+        /* sangre detras del cristal (ver ot_back): el cristal no se mueve, la sangre baja junta por debajo del trozo de cristal mas atras */
+        float glass_min = 1e9f, blood_max = -1.0f;
+        for (i = 0; i < transparent_count; i++) {
+            const NativeQueuedDraw* q = &transparent_queue[i];
+            if (q->ot_kind == 1 && q->sort_depth < glass_min) glass_min = q->sort_depth;
+            else if (q->ot_kind == 2 && q->sort_depth > blood_max) blood_max = q->sort_depth;
+        }
+        if (glass_min < 1e8f && glass_min >= 1.0f && blood_max >= glass_min) {
+            const float down = blood_max - (glass_min - 1.0f);
+            for (i = 0; i < transparent_count; i++) {
+                NativeQueuedDraw* q = &transparent_queue[i];
+                if (q->ot_kind == 2) { q->sort_depth -= down; if (q->sort_depth < 0.0f) q->sort_depth = 0.0f; }
+            }
+        }
+    }
     qsort(transparent_queue, (size_t)transparent_count, sizeof(*transparent_queue), compare_transparent);
 
     if (two_pass && ot_flush_logs < 8) {
@@ -1406,12 +1506,12 @@ static void flush_transparent(int two_pass)
         pcLog("native OT burst frame %d (%s): %d queued draws", burst_index, two_pass ? "two-pass" : "one-pass", transparent_count);
         for (i = 0; i < transparent_count && i < 220; i++) {
             const NativeQueuedDraw* q = &transparent_queue[i];
-            pcLog("  OT[%d]: bucket=%.0f topo=0x%x n=%d tex=%u(%gx%g) tx=%d ta=%d fn=%d xy0=(%.1f,%.1f) z0=%.4f rgba0=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f dep=%d/%d",
+            pcLog("  OT[%d]: bucket=%.0f topo=0x%x n=%d tex=%u(%gx%g) tx=%d ta=%d fn=%d xy0=(%.1f,%.1f) z0=%.4f rgba0=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f dep=%d/%d tag=%016llx k=%d",
                   i, q->sort_depth, (unsigned)q->topology, q->count, q->state.texture, q->state.texture_width, q->state.texture_height,
                   q->state.textured, q->state.texture_alpha, q->state.texture_function, q->vertices[0].x, q->vertices[0].y, q->vertices[0].z,
                   q->vertices[0].r, q->vertices[0].g, q->vertices[0].b, q->vertices[0].a,
                   (unsigned)q->frame.blend.equation, (unsigned)q->frame.blend.src, (unsigned)q->frame.blend.dst, q->frame.blend.fix,
-                  q->state.depth_test, q->state.depth_write);
+                  q->state.depth_test, q->state.depth_write, ot_texture_hash(q->state.texture), q->ot_kind);
             if (q->count <= 8 && i < 60) {
                 int k;
                 for (k = 0; k < q->count; k++)
@@ -1680,6 +1780,7 @@ unsigned int pcRendererLoadTextureRGBA(const unsigned char* rgba, int width, int
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     remember_texture(texture, width, height, rgba_has_partial_alpha(rgba, width, height));
+    ot_back_register_texture(texture, rgba, width, height);
     log_texture_alpha("load", texture, rgba, width, height);
     return texture;
 }
@@ -2076,6 +2177,7 @@ void pcRendererDeleteTexture(unsigned int texture)
     GLuint t = (GLuint)texture;
     int i;
     batch_flush();
+    ot_back_forget_texture(t);
     if (t) {
         if (pending_delete_count == pending_delete_capacity) {
             int cap = pending_delete_capacity ? pending_delete_capacity * 2 : 64;
