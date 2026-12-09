@@ -1207,7 +1207,7 @@ static void restore_frame_state(const NativeFrameState* f)
 #define OT_BACK_MAX_TAGS 24
 #define OT_BACK_IDS 48
 #define OT_HASH_TABLE 512
-static int ot_back_ready, ot_back_on;
+static int ot_back_ready, ot_back_on, ot_back_mode = 1;   /* modo 1: la sangre va detras del cristal; modo 2 (prueba): el cristal va delante de la sangre */
 static unsigned long long ot_back_tags[OT_BACK_MAX_TAGS];
 static int ot_back_tag_kind[OT_BACK_MAX_TAGS];
 static int ot_back_tag_count;
@@ -1223,6 +1223,7 @@ static void ot_back_init(void)
     int kind;
     ot_back_ready = 1;
     ot_back_on = pcIniGetInt("ot_back", 1) != 0;
+    ot_back_mode = pcIniGetInt("ot_back_mode", 2) == 1 ? 1 : 2;
     ot_back_tags[0] = 0xaee2ac7530626de5ULL; ot_back_tag_kind[0] = 1;   /* cristal: cuadrado de la escena */
     ot_back_tags[1] = 0xb5cac401d9b9be7bULL; ot_back_tag_kind[1] = 1;   /* cristal: trozos del efecto */
     ot_back_tags[2] = 0xe127a6df55f376dbULL; ot_back_tag_kind[2] = 2;   /* sangre: atlas de salpicaduras */
@@ -1489,7 +1490,20 @@ static void flush_transparent(int two_pass)
             if (q->ot_kind == 1 && q->sort_depth < glass_min) glass_min = q->sort_depth;
             else if (q->ot_kind == 2 && q->sort_depth > blood_max) blood_max = q->sort_depth;
         }
-        if (glass_min < 1e8f && glass_min >= 1.0f && blood_max >= glass_min) {
+        if (ot_back_mode == 2 && glass_min < 1e8f && blood_max >= glass_min) {
+            /* Modo 2 (prueba): la sangre no se toca y el cristal se trae hacia delante, justo por encima de la sangre mas cercana (cubo blood_max+1),
+             * con parte fraccionaria que conserva el orden entre los trozos del cristal. Los trozos que ya estaban por delante no cambian. */
+            float lo = 1e9f, hi = -1.0f;
+            for (i = 0; i < transparent_count; i++) {
+                const NativeQueuedDraw* q = &transparent_queue[i];
+                if (q->ot_kind == 1 && q->sort_depth <= blood_max) { if (q->sort_depth < lo) lo = q->sort_depth; if (q->sort_depth > hi) hi = q->sort_depth; }
+            }
+            for (i = 0; i < transparent_count; i++) {
+                NativeQueuedDraw* q = &transparent_queue[i];
+                if (q->ot_kind == 1 && q->sort_depth <= blood_max)
+                    q->sort_depth = (blood_max + 1.0f) + 0.9f * (q->sort_depth - lo) / (hi - lo + 1.0f);
+            }
+        } else if (ot_back_mode == 1 && glass_min < 1e8f && glass_min >= 1.0f && blood_max >= glass_min) {
             /* Solo se tocan las piezas de sangre que caen en el cubo del cristal o por delante; las que ya estan detras se quedan como estan.
              * Las movidas se pegan justo detras del cristal (cubo glass_min-1), con una parte fraccionaria que conserva su orden de profundidad:
              * no se hunden mas de lo necesario, asi que siguen dibujandose delante de todo lo que estaba detras del cristal (el zombi). */

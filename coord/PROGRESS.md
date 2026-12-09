@@ -123,3 +123,6 @@ Sobre 0.9.267 limpia (el resto de intentos 0.9.268-0.9.280 esta en `backup/optim
 
 ## 2026-12-09: 0.9.270 opciones de la rafaga F8 restauradas
 Tras el revert a 0.9.267 la rafaga volvia a volcar solo 2 frames. Se restauran `burst_log_frames` (2, max 240), `burst_every` (1) y `burst_ot_only` (0), solo diagnostico. Log 42fe03fd (0.9.269, 164 piezas en el OT): la sangre (k=2) esta en los cubos 32-152 y el cristal desde el 153, asi que ot_back no movio nada en ese frame.
+
+## 2026-12-09: 0.9.271 ot_back_mode (prueba: cristal hacia delante)
+Pedido del usuario como prueba: en vez de mandar la sangre atras, traer el cristal delante. `ot_back_mode=2` (defecto en esta build de prueba) sube los trozos de cristal justo por encima de la sangre mas cercana; `ot_back_mode=1` es el comportamiento 0.9.269. En el frame del log 42fe03fd la sangre ya estaba detras (cubo max 152 < 153) y ninguno de los dos modos mueve nada.
