@@ -1563,6 +1563,15 @@ static void flush_transparent(int two_pass)
                     q->sort_depth = (halo_min - 1.0f) + 0.9f * (q->sort_depth - halo_min) / (hi - halo_min + 1.0f);
             }
         }
+        /* Los halos entre si: sus dos texturas (c1544817 y ec2ad6da) se intercalan por cubos de 16 y el orden entre ellas cambia de un frame a otro
+         * (HHhHH.. contra HHHHhh..). Con el cristal de la linterna en el OT, todos los halos comparten cubo y se dibujan en el orden en que el juego
+         * los envio, que es estable. */
+        if (halo_min < 1e8f && halo_min >= 1.0f && hi >= 0.0f) {
+            for (i = 0; i < transparent_count; i++) {
+                NativeQueuedDraw* q = &transparent_queue[i];
+                if (q->ot_kind == 5) q->sort_depth = halo_min;
+            }
+        }
     }
     qsort(transparent_queue, (size_t)transparent_count, sizeof(*transparent_queue), compare_transparent);
 
@@ -1583,12 +1592,12 @@ static void flush_transparent(int two_pass)
         pcLog("native OT burst frame %d (%s): %d queued draws", burst_index, two_pass ? "two-pass" : "one-pass", transparent_count);
         for (i = 0; i < transparent_count && i < 220; i++) {
             const NativeQueuedDraw* q = &transparent_queue[i];
-            pcLog("  OT[%d]: bucket=%.0f topo=0x%x n=%d tex=%u(%gx%g) tx=%d ta=%d fn=%d xy0=(%.1f,%.1f) z0=%.4f rgba0=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f dep=%d/%d tag=%016llx k=%d",
+            pcLog("  OT[%d]: bucket=%.0f topo=0x%x n=%d tex=%u(%gx%g) tx=%d ta=%d fn=%d xy0=(%.1f,%.1f) z0=%.4f rgba0=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f dep=%d/%d tag=%016llx k=%d seq=%u",
                   i, q->sort_depth, (unsigned)q->topology, q->count, q->state.texture, q->state.texture_width, q->state.texture_height,
                   q->state.textured, q->state.texture_alpha, q->state.texture_function, q->vertices[0].x, q->vertices[0].y, q->vertices[0].z,
                   q->vertices[0].r, q->vertices[0].g, q->vertices[0].b, q->vertices[0].a,
                   (unsigned)q->frame.blend.equation, (unsigned)q->frame.blend.src, (unsigned)q->frame.blend.dst, q->frame.blend.fix,
-                  q->state.depth_test, q->state.depth_write, ot_texture_hash(q->state.texture), q->ot_kind);
+                  q->state.depth_test, q->state.depth_write, ot_texture_hash(q->state.texture), q->ot_kind, (unsigned)q->sequence);
             if (q->count <= 8 && i < 60) {
                 int k;
                 for (k = 0; k < q->count; k++)

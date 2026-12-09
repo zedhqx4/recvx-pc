@@ -135,3 +135,6 @@ Correccion de 0.9.272: c7dfbd61 y 7c0b3979 NO son cristal. Todos los materiales 
 
 ## 2026-12-09: 0.9.274 farola del jardin (parpadeo del halo)
 Log 970f1652, rafaga B (53/54 piezas): el cristal de la linterna `1992b0e84bf81053` (256x256) aparece en 1 pieza (cubo 279, entre los halos 268-281) en los frames 1-3 y en 2 piezas (279 y 295, esta ultima DESPUES de todos los halos) desde el frame 4; ese cambio es el parpadeo. Regla: las piezas del cristal de la linterna (kind 4) se dibujan siempre justo antes del halo mas lejano (`c1544817bce3cc1b`, `ec2ad6daa8089129`, kind 5), conservando su orden. Solo actua si hay cristal y halo en el mismo OT. Sin validar en juego; la burst A (66 piezas) no parpadeaba pero su cristal tambien pasa a ir antes de los halos.
+
+## 2026-12-09: 0.9.275 farola - orden estable entre los halos
+Log 95cea765 (42 frames de OT, k=4/5 presentes): la regla 0.9.274 funciona (el cristal `1992b0e8` siempre antes del halo mas lejano) pero el parpadeo sigue: las dos texturas de halo se intercalan distinto cada frame (secuencia H/h: `HHhHHhHH...` contra `HHHHhh...` en los frames 7, 13, 20, 27, 35 y 36), porque comparten rango de cubos de 16. Con cristal de linterna en el OT, todos los halos (kind 5) comparten ahora cubo y se dibujan en orden de envio. Volcado F8 con `seq=`. Sin validar en juego.
