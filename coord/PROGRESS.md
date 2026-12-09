@@ -115,29 +115,10 @@ Otras conclusiones: GPU no limita (GL_TIME_ELAPSED p50 1.3-2.6 ms a 1920x1440; e
 ## 2026-12-07: 0.9.267 validada por el usuario -> milestone/0.9.267
 Rendimiento (vsync_lock, perf_log, log=0 por defecto, subida de texturas verificada) ya en `optimizacion`; 3 grabaciones sin fallos de textura (0 eventos texture_upload_failed/unstable), ritmo 99.96 % de frames con 2 vblanks de juego. Pendientes: 90 frames >45 ms sin localizar por escena, decidir `vsync_lock=1` por defecto en Windows, subidas masivas de texturas (frames de 57-177 ms en cargas de 16+ texturas), splat de 3130 (fiel a PS2, sin cambio), postproceso de salida tipo CRT, sombras en `experimental/shadows-blending`.
 
-## 2026-12-08: 0.9.268 ot_back (sangre detras del cristal, sala 3130)
-Sobre 0.9.267 limpia (el resto de intentos 0.9.268-0.9.280 esta en `backup/optimizacion-0.9.280`). SOLO se mueve la sangre (atlas `e127a6df55f376db`) hacia atras en la clave de orden del OT; el cristal (`aee2ac75...`, `b5cac401...`) no se toca, solo es referencia. En un OT con cristal, toda la sangre baja junta hasta quedar por debajo del trozo de cristal mas atras; sin cristal no se mueve. INI `ot_back` (1), `ot_glass_tags`, `ot_blood_tags`. Volcado F8 con `tag=`/`k=`. Sin compilar en MSVC (solo gcc -fsyntax-only). Pendiente de validar por el usuario en 3130 y otras salas; no trata el salto pelo de Claire vs `aee2ac`.
-
-## 2026-12-09: 0.9.269 ot_back corregido
-0.9.268 bajaba TODA la sangre la misma cantidad (blood_max - glass_min + 1) con tope en 0: las piezas de sangre alejadas quedaban hundidas detras de todo, incluido el zombi, y perdian su orden. Ahora solo se mueven las piezas de sangre que estan en el cubo del cristal o delante; se pegan justo detras (cubo glass_min-1) con parte fraccionaria que conserva su orden entre ellas. Las que ya estaban detras no se tocan. Sin validar en juego.
-
-## 2026-12-09: 0.9.270 opciones de la rafaga F8 restauradas
-Tras el revert a 0.9.267 la rafaga volvia a volcar solo 2 frames. Se restauran `burst_log_frames` (2, max 240), `burst_every` (1) y `burst_ot_only` (0), solo diagnostico. Log 42fe03fd (0.9.269, 164 piezas en el OT): la sangre (k=2) esta en los cubos 32-152 y el cristal desde el 153, asi que ot_back no movio nada en ese frame.
-
-## 2026-12-09: 0.9.271 ot_back_mode (prueba: cristal hacia delante)
-Pedido del usuario como prueba: en vez de mandar la sangre atras, traer el cristal delante. `ot_back_mode=2` (defecto en esta build de prueba) sube los trozos de cristal justo por encima de la sangre mas cercana; `ot_back_mode=1` es el comportamiento 0.9.269. En el frame del log 42fe03fd la sangre ya estaba detras (cubo max 152 < 153) y ninguno de los dos modos mueve nada.
-
-## 2026-12-09: 0.9.272 materiales de cristal en la familia del cristal
-Hallazgo del usuario: otros materiales de cristal se dibujan en el mismo rango que el cristal de la ventana y enmascaran la sangre a trozos ("cuadros"). En el log 42fe03fd: `c7dfbd61` (58 piezas, cubos 131-176) y `7c0b3979` (35, 184-237) se mezclan con el cristal (153-186) y la sangre (32-152): 29 piezas de la familia salian antes de la sangre y 72 despues. Ahora ambas son kind=1 por defecto, asi que todo el cristal queda siempre por encima de la sangre (modo 2) o la sangre por debajo de todo (modo 1). Sin validar en juego.
-
-## 2026-12-09: 0.9.273 materiales del zombi detras (kind 3)
-Correccion de 0.9.272: c7dfbd61 y 7c0b3979 NO son cristal. Todos los materiales translucidos con gris oscuro uniforme (rgba0 ~27-31: c7dfbd61, 7c0b3979, 55a7ca1b, bcf5a46f, fd250e03) son el zombi, que esta detras del cristal y de la sangre, pero el OT los mezcla con ellos (zombi 90-562, sangre 32-152, cristal 153-186 en el log 42fe03fd) y tapan la sangre a trozos. Ahora se mandan todos justo detras de la pieza mas lejana de cristal/sangre conservando su orden. ot_glass_tags/ot_blood_tags/ot_behind_tags. Sin validar en juego.
-
-## 2026-12-09: 0.9.274 farola del jardin (parpadeo del halo)
-Log 970f1652, rafaga B (53/54 piezas): el cristal de la linterna `1992b0e84bf81053` (256x256) aparece en 1 pieza (cubo 279, entre los halos 268-281) en los frames 1-3 y en 2 piezas (279 y 295, esta ultima DESPUES de todos los halos) desde el frame 4; ese cambio es el parpadeo. Regla: las piezas del cristal de la linterna (kind 4) se dibujan siempre justo antes del halo mas lejano (`c1544817bce3cc1b`, `ec2ad6daa8089129`, kind 5), conservando su orden. Solo actua si hay cristal y halo en el mismo OT. Sin validar en juego; la burst A (66 piezas) no parpadeaba pero su cristal tambien pasa a ir antes de los halos.
-
-## 2026-12-09: 0.9.275 farola - orden estable entre los halos
-Log 95cea765 (42 frames de OT, k=4/5 presentes): la regla 0.9.274 funciona (el cristal `1992b0e8` siempre antes del halo mas lejano) pero el parpadeo sigue: las dos texturas de halo se intercalan distinto cada frame (secuencia H/h: `HHhHHhHH...` contra `HHHHhh...` en los frames 7, 13, 20, 27, 35 y 36), porque comparten rango de cubos de 16. Con cristal de linterna en el OT, todos los halos (kind 5) comparten ahora cubo y se dibujan en orden de envio. Volcado F8 con `seq=`. Sin validar en juego.
-
-## 2026-12-09: 0.9.276 farola - se mueve el halo, no el cristal
-El usuario aclara que lo que hay que traer hacia delante es el halo, no mandar el cristal de la linterna atras. Se deja el cristal intacto y los halos (c1544817, ec2ad6da) suben por encima de su pieza mas cercana y comparten cubo (orden de envio). Sin validar en juego.
+## 2026-12-09: 0.9.277 milestone - orden de capas translucidas (ventana 3130 y farola)
+Validado por el usuario ("sin fallo"). Todo en `pc_renderer.c`, solo clave de orden del OT, texturas reconocidas por contenido (INI `ot_back`, defecto 1; `ot_glass_tags`, `ot_blood_tags`, `ot_behind_tags`):
+- Sala 3130 (sangre sobre la ventana): el cristal (`aee2ac75...`, `b5cac401...`) sube justo por encima de la sangre mas cercana (`e127a6df...`, no se toca); los materiales translucidos del zombi (`c7dfbd61`, `7c0b3979`, `55a7ca1b`, `bcf5a46f`, `fd250e03`) van detras de todo el cristal/sangre.
+- Farola del jardin: los halos (`c1544817...`, `ec2ad6da...`) suben por encima del cristal de la linterna (`1992b0e8...`, no se toca) y comparten cubo (orden de envio).
+- Volcado de la rafaga F8: `tag=`, `k=`, `seq=` por pieza; opciones `burst_log_frames` (2, max 240), `burst_every`, `burst_ot_only`.
+- Descartado (no repetir): ordenar por Z exacta (`ot_exact`, rompe el halo de la farola), clave fija 7000 para el cristal (rompia particulas), histeresis de cubos, empujar la sangre hacia atras (`ot_back_mode=1`, tapaba la sangre con el zombi), mover el cristal hacia atras. Todo ello sigue en `backup/optimizacion-0.9.280`.
+- Pendiente: probar otras salas con sangre/ventanas/luces; el salto pelo de Claire vs cuadrado `aee2ac75` (129->130 y 189->190) no se trata; rendimiento (frames lentos, `vsync_lock`).

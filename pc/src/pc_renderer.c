@@ -1195,19 +1195,20 @@ static void restore_frame_state(const NativeFrameState* f)
     depth_override_test = f->depth_test; depth_override_write = f->depth_write;
 }
 
-/* ---- Sangre detras del cristal (INI ot_back, defecto 1) -----------------------------------------------------------------------
- * Sala 3130, efecto de sangre sobre la ventana: la sangre son decals (atlas de salpicaduras e127a6df55f376db) pegados al cristal (cuadrado
- * aee2ac7530626de5 en la escena, trozos b5cac401d9b9be7b durante el efecto): su profundidad cae a pocas unidades de la del cristal. El OT
- * ordena por cubos de 16 y, dentro del cubo, por orden de envio, asi que segun de que lado de la frontera caiga cada pieza la sangre sale
- * delante o detras del cristal, y cambia de un frame al siguiente (en PS2 tambien). Se mueve SOLO la sangre, hacia atras (alejandose de la
- * camara, el lado contrario a la cara visible del plano), lo justo para que quede siempre por debajo del cristal: en cada OT que contenga
- * cristal, todas las piezas de sangre bajan JUNTAS los cubos necesarios (se conserva su orden relativo). El cristal no se toca. Solo cambia la
- * clave de orden del OT: no cambia la posicion en pantalla ni el Z del dibujo. Sin cristal en el OT la sangre no se mueve.
- * Las texturas se reconocen por su contenido (huella FNV-1a de su RGBA al subirla). INI: ot_glass_tags / ot_blood_tags = hex,hex anaden mas. */
+/* ---- Orden de capas translucidas por contenido de textura (INI ot_back, defecto 1) -------------------------------------------
+ * El OT ordena por cubos de 16 y, dentro del cubo, por orden de envio; capas translucidas casi a la misma profundidad cambian de orden de un frame
+ * al siguiente (en PS2 tambien). Aqui solo se corrige el orden de unas texturas conocidas, reconocidas por su contenido (huella FNV-1a de su RGBA
+ * al subirla). Todo cambia unicamente la clave de orden del OT, nunca la posicion en pantalla ni el Z del dibujo, y solo actua si las texturas
+ * implicadas estan a la vez en el mismo OT:
+ *  - Sala 3130 (sangre sobre la ventana): kind 1 = cristal, kind 2 = sangre (atlas e127a6df55f376db). El cristal se trae por delante de la
+ *    sangre mas cercana (orden entre sus trozos conservado); la sangre no se toca. INI ot_glass_tags / ot_blood_tags = hex,hex anaden mas.
+ *  - kind 3 = materiales translucidos del zombi: se mandan detras de la pieza mas lejana de cristal o sangre (orden entre ellos conservado).
+ *    INI ot_behind_tags.
+ *  - Farola del jardin: kind 4 = cristal de la linterna (no se mueve), kind 5 = halos de luz: suben por encima del cristal y comparten cubo. */
 #define OT_BACK_MAX_TAGS 24
 #define OT_BACK_IDS 48
 #define OT_HASH_TABLE 512
-static int ot_back_ready, ot_back_on, ot_back_mode = 1;   /* modo 1: la sangre va detras del cristal; modo 2 (prueba): el cristal va delante de la sangre */
+static int ot_back_ready, ot_back_on;
 static unsigned long long ot_back_tags[OT_BACK_MAX_TAGS];
 static int ot_back_tag_kind[OT_BACK_MAX_TAGS];
 static int ot_back_tag_count;
@@ -1223,7 +1224,6 @@ static void ot_back_init(void)
     int kind;
     ot_back_ready = 1;
     ot_back_on = pcIniGetInt("ot_back", 1) != 0;
-    ot_back_mode = pcIniGetInt("ot_back_mode", 2) == 1 ? 1 : 2;
     ot_back_tags[0] = 0xaee2ac7530626de5ULL; ot_back_tag_kind[0] = 1;   /* cristal: cuadrado de la escena */
     ot_back_tags[1] = 0xb5cac401d9b9be7bULL; ot_back_tag_kind[1] = 1;   /* cristal: trozos del efecto */
     ot_back_tags[2] = 0xe127a6df55f376dbULL; ot_back_tag_kind[2] = 2;   /* sangre: atlas de salpicaduras */
@@ -1493,16 +1493,15 @@ static void flush_transparent(int two_pass)
     active_target = TARGET_SCREEN;   /* el OT siempre dibuja en la pantalla, nunca en la mascara de sombras */
     capture_frame_state(&live);
     if (ot_kind_count > 0) {
-        /* sangre detras del cristal (ver ot_back): el cristal no se mueve, la sangre baja junta por debajo del trozo de cristal mas atras */
+        /* cristal de la ventana por delante de la sangre (ver ot_back): la sangre no se toca y los trozos de cristal que quedan detras de la sangre
+         * mas cercana suben justo por encima de ella (cubo blood_max+1), con parte fraccionaria que conserva el orden entre ellos */
         float glass_min = 1e9f, blood_max = -1.0f;
         for (i = 0; i < transparent_count; i++) {
             const NativeQueuedDraw* q = &transparent_queue[i];
             if (q->ot_kind == 1 && q->sort_depth < glass_min) glass_min = q->sort_depth;
             else if (q->ot_kind == 2 && q->sort_depth > blood_max) blood_max = q->sort_depth;
         }
-        if (ot_back_mode == 2 && glass_min < 1e8f && blood_max >= glass_min) {
-            /* Modo 2 (prueba): la sangre no se toca y el cristal se trae hacia delante, justo por encima de la sangre mas cercana (cubo blood_max+1),
-             * con parte fraccionaria que conserva el orden entre los trozos del cristal. Los trozos que ya estaban por delante no cambian. */
+        if (glass_min < 1e8f && blood_max >= glass_min) {
             float lo = 1e9f, hi = -1.0f;
             for (i = 0; i < transparent_count; i++) {
                 const NativeQueuedDraw* q = &transparent_queue[i];
@@ -1512,20 +1511,6 @@ static void flush_transparent(int two_pass)
                 NativeQueuedDraw* q = &transparent_queue[i];
                 if (q->ot_kind == 1 && q->sort_depth <= blood_max)
                     q->sort_depth = (blood_max + 1.0f) + 0.9f * (q->sort_depth - lo) / (hi - lo + 1.0f);
-            }
-        } else if (ot_back_mode == 1 && glass_min < 1e8f && glass_min >= 1.0f && blood_max >= glass_min) {
-            /* Solo se tocan las piezas de sangre que caen en el cubo del cristal o por delante; las que ya estan detras se quedan como estan.
-             * Las movidas se pegan justo detras del cristal (cubo glass_min-1), con una parte fraccionaria que conserva su orden de profundidad:
-             * no se hunden mas de lo necesario, asi que siguen dibujandose delante de todo lo que estaba detras del cristal (el zombi). */
-            float lo = 1e9f, hi = -1.0f;
-            for (i = 0; i < transparent_count; i++) {
-                const NativeQueuedDraw* q = &transparent_queue[i];
-                if (q->ot_kind == 2 && q->sort_depth >= glass_min) { if (q->sort_depth < lo) lo = q->sort_depth; if (q->sort_depth > hi) hi = q->sort_depth; }
-            }
-            for (i = 0; i < transparent_count; i++) {
-                NativeQueuedDraw* q = &transparent_queue[i];
-                if (q->ot_kind == 2 && q->sort_depth >= glass_min)
-                    q->sort_depth = (glass_min - 1.0f) + 0.9f * (q->sort_depth - lo) / (hi - lo + 1.0f);
             }
         }
     }
