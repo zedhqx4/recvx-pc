@@ -1233,8 +1233,12 @@ static void ot_back_init(void)
     ot_back_tags[5] = 0x55a7ca1b5a734a09ULL; ot_back_tag_kind[5] = 3;
     ot_back_tags[6] = 0xbcf5a46f5b8027e3ULL; ot_back_tag_kind[6] = 3;
     ot_back_tags[7] = 0xfd250e034dac3d1fULL; ot_back_tag_kind[7] = 3;
-    ot_back_tag_count = 8;
-    for (kind = 1; kind <= 3; kind++) {
+    /* farola del jardin: cristal de la linterna (kind 4) y halos de luz (kind 5). Los halos deben dibujarse SIEMPRE despues del cristal */
+    ot_back_tags[8] = 0x1992b0e84bf81053ULL; ot_back_tag_kind[8] = 4;
+    ot_back_tags[9] = 0xc1544817bce3cc1bULL; ot_back_tag_kind[9] = 5;
+    ot_back_tags[10] = 0xec2ad6daa8089129ULL; ot_back_tag_kind[10] = 5;
+    ot_back_tag_count = 11;
+    for (kind = 1; kind <= 3; kind++) {   /* (los kinds 4 y 5, farola, no tienen lista en el INI) */
         if (pcIniGet(kind == 1 ? "ot_glass_tags" : kind == 2 ? "ot_blood_tags" : "ot_behind_tags", buf, (int)sizeof(buf)) > 0) {
             char* c = buf;
             while (*c && ot_back_tag_count < OT_BACK_MAX_TAGS) {
@@ -1540,6 +1544,23 @@ static void flush_transparent(int two_pass)
                 NativeQueuedDraw* q = &transparent_queue[i];
                 if (q->ot_kind == 3 && q->sort_depth >= front_min)
                     q->sort_depth = (front_min - 1.0f) + 0.9f * (q->sort_depth - front_min) / (hi - front_min + 1.0f);
+            }
+        }
+    }
+    if (ot_kind_count > 0) {
+        /* Farola: el cristal de la linterna (kind 4) se parte en trozos con profundidades distintas y uno de ellos cae por delante de los halos
+         * (kind 5) en algunos frames, tapandolos. Todos los trozos del cristal se mandan justo detras del halo mas lejano, conservando su orden. */
+        float halo_min = 1e9f, hi = -1.0f;
+        for (i = 0; i < transparent_count; i++) {
+            const NativeQueuedDraw* q = &transparent_queue[i];
+            if (q->ot_kind == 5 && q->sort_depth < halo_min) halo_min = q->sort_depth;
+            else if (q->ot_kind == 4 && q->sort_depth > hi) hi = q->sort_depth;
+        }
+        if (halo_min < 1e8f && halo_min >= 1.0f && hi >= halo_min) {
+            for (i = 0; i < transparent_count; i++) {
+                NativeQueuedDraw* q = &transparent_queue[i];
+                if (q->ot_kind == 4 && q->sort_depth >= halo_min)
+                    q->sort_depth = (halo_min - 1.0f) + 0.9f * (q->sort_depth - halo_min) / (hi - halo_min + 1.0f);
             }
         }
     }

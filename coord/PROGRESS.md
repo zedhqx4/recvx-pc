@@ -132,3 +132,6 @@ Hallazgo del usuario: otros materiales de cristal se dibujan en el mismo rango q
 
 ## 2026-12-09: 0.9.273 materiales del zombi detras (kind 3)
 Correccion de 0.9.272: c7dfbd61 y 7c0b3979 NO son cristal. Todos los materiales translucidos con gris oscuro uniforme (rgba0 ~27-31: c7dfbd61, 7c0b3979, 55a7ca1b, bcf5a46f, fd250e03) son el zombi, que esta detras del cristal y de la sangre, pero el OT los mezcla con ellos (zombi 90-562, sangre 32-152, cristal 153-186 en el log 42fe03fd) y tapan la sangre a trozos. Ahora se mandan todos justo detras de la pieza mas lejana de cristal/sangre conservando su orden. ot_glass_tags/ot_blood_tags/ot_behind_tags. Sin validar en juego.
+
+## 2026-12-09: 0.9.274 farola del jardin (parpadeo del halo)
+Log 970f1652, rafaga B (53/54 piezas): el cristal de la linterna `1992b0e84bf81053` (256x256) aparece en 1 pieza (cubo 279, entre los halos 268-281) en los frames 1-3 y en 2 piezas (279 y 295, esta ultima DESPUES de todos los halos) desde el frame 4; ese cambio es el parpadeo. Regla: las piezas del cristal de la linterna (kind 4) se dibujan siempre justo antes del halo mas lejano (`c1544817bce3cc1b`, `ec2ad6daa8089129`, kind 5), conservando su orden. Solo actua si hay cristal y halo en el mismo OT. Sin validar en juego; la burst A (66 piezas) no parpadeaba pero su cristal tambien pasa a ir antes de los halos.
