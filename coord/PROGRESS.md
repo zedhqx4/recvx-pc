@@ -114,3 +114,7 @@ Otras conclusiones: GPU no limita (GL_TIME_ELAPSED p50 1.3-2.6 ms a 1920x1440; e
 
 ## 2026-12-07: 0.9.267 validada por el usuario -> milestone/0.9.267
 Rendimiento (vsync_lock, perf_log, log=0 por defecto, subida de texturas verificada) ya en `optimizacion`; 3 grabaciones sin fallos de textura (0 eventos texture_upload_failed/unstable), ritmo 99.96 % de frames con 2 vblanks de juego. Pendientes: 90 frames >45 ms sin localizar por escena, decidir `vsync_lock=1` por defecto en Windows, subidas masivas de texturas (frames de 57-177 ms en cargas de 16+ texturas), splat de 3130 (fiel a PS2, sin cambio), postproceso de salida tipo CRT, sombras en `experimental/shadows-blending`.
+
+## 2026-12-09: debug/gc-bisect (desde milestone/0.9.267-float)
+Biseccion del banding del pasillo: con gc_pipeline=1 se puede apagar cada pieza con su INI (defecto 1): gcp_vs (formula Z desde Q en el vertex shader de modelos),
+gcp_fs (gl_FragDepth=gl_FragCoord.z), gcp_cpu (Z desde Q en draws CPU), gcp_view (2D por prioridad en 2/20000), gcp_uf (uNear/uFar del shader en 2/20000; tambien afecta a la formula de gcp_vs).
