@@ -396,6 +396,11 @@ static int create_targets(int width, int height)
     if (status != GL_FRAMEBUFFER_COMPLETE) {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         pcLog("native renderer: framebuffer incomplete (0x%04x)", (unsigned int)status);
+        if (color_buffer_bits == 16) {   /* la GPU no admite RGBA16F como destino: se reintenta con RGBA8 */
+            color_buffer_bits = 8;
+            pcLog("native renderer: color_buffer_bits=16 no disponible, se usa RGBA8");
+            return create_targets(width, height);
+        }
         return 0;
     }
 
