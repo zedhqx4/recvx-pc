@@ -128,3 +128,8 @@ Con `model_precise=1`, `z_float=1`, `z_quant=0` el banding de los pasillos oscur
 
 ## 2026-12-09: 0.9.279 zspace_log (diagnostico del banding)
 Hallazgos: (1) `cpu_depth_precise=1` no corrige el banding. (2) En `milestone/0.9.267-float` `gc_pipeline=0` con z_float=1/z_quant=0/model_precise=1 conserva el banding y `gc_pipeline=1` lo quita (usuario). (3) La Z de la GS 3D sale de `CalcPs2ZbuffAB` con el near/far de cada vista (`njClipZ`: -1/-65535 por defecto, -2/-20000 en juego, otros), asi que para la vista -2/-20000 el mapeo PS2 y el de GC son casi identicos (offset ~2e-4): el rango por si solo no lo explica. (4) La niebla F por vertice sale de una tabla de 128 entradas (`njCalcFogPower`, estilo DC). Pendiente: prueba A (z_float=0, z_quant=0, model_precise=1) y prueba B (`zspace_log` en el pasillo).
+
+## 2026-12-09: 0.9.280 depth_near (prueba, apagada)
+- Pruebas A-D: z_float 0/1 y cpu_depth_precise 0/1, todas con banding. Descartados: tipo de buffer, Z16 y Z de sprites/tiras.
+- ZSPACE: el pasillo (ultimo cuarto visitado) usa near=-1/far=-20000 (a=-3.277); la vista normal es -2. Con GC (2/20000 fijo) la pendiente de profundidad es el doble en ese cuarto.
+- `depth_near=2` fuerza near=2 en la formula GS de los modelos de shader. Si quita el banding, la causa es esa pendiente; si no, queda el recorte previo de sz a 0..65534.
