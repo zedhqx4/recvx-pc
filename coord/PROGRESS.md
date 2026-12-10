@@ -150,3 +150,8 @@ Hallazgos: (1) `cpu_depth_precise=1` no corrige el banding. (2) En `milestone/0.
 ## 2026-12-10: 0.9.284 color_buffer_bits (prueba, apagada)
 - Usuario: depth_q_models=1 con z_float=0 y z_quant=0 quita el banding; con z_float=1 o z_quant=1 vuelve. (PS2 y DC lo muestran, GC no.)
 - Prueba pedida: depth_q_models=0 y buffer de color de la escena a 16 bits (`color_buffer_bits=16`, RGBA16F). Si no cambia, se vuelve a depth_q_models=1.
+
+## 2026-12-10: 0.9.285 present_dither / present_ntsc (pruebas, apagadas)
+- Pase de shader de presentacion en lugar del blit: Bayer 8x8 (`present_dither`) y conversion NTSC->sRGB (`present_ntsc`, matrices de colorspace-tools.h). Solo con motion blur apagado.
+- Sin tocar Z ni Q. El dither solo tiene sentido con `color_buffer_bits=16`; sobre un buffer de 8 bits los escalones ya estan en la fuente.
+- Nota de licencia: el codigo NTSC viene de un shader GPL v2+ de libretro; revisar compatibilidad con la licencia del repo antes de un release.

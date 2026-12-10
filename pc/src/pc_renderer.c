@@ -359,6 +359,9 @@ static void batch_flush(void);   /* agrupacion de draws inmediatos, mas abajo */
 /* INI color_buffer_bits=16 (opt-in, defecto 8): el buffer de color de la ESCENA se crea RGBA16F en vez de RGBA8, para que las capas acumulen sin
  * redondear a 8 bits. La salida a la ventana sigue siendo de 8 bits. Prueba para el banding de los pasillos oscuros. */
 static int color_buffer_bits = 8;
+/* Presentacion final (ver present_post mas abajo): present_dither, present_dither_amp (%), present_ntsc, present_ntsc_pct (%). */
+static int present_dither = 0, present_ntsc = 0;
+static float present_dither_amp = 1.0f, present_ntsc_mix = 1.0f;
 
 static int create_targets(int width, int height)
 {
@@ -437,6 +440,14 @@ int pcRendererInit(int width, int height)
     offset_x = (float)width * 0.5f;
     offset_y = (float)height * 0.5f;
 
+    present_dither = pcIniGetInt("present_dither", 0) != 0;
+    present_dither_amp = (float)pcIniGetInt("present_dither_amp", 100) / 100.0f;
+    present_ntsc = pcIniGetInt("present_ntsc", 0) != 0;
+    present_ntsc_mix = (float)pcIniGetInt("present_ntsc_pct", 100) / 100.0f;
+    if (present_ntsc_mix < 0.0f) present_ntsc_mix = 0.0f;
+    if (present_ntsc_mix > 1.0f) present_ntsc_mix = 1.0f;
+    if (present_dither) pcLog("native renderer: present_dither=1 amp=%.2f (Bayer 8x8, prueba)", present_dither_amp);
+    if (present_ntsc) pcLog("native renderer: present_ntsc=1 mezcla=%.2f (prueba)", present_ntsc_mix);
     color_buffer_bits = (pcIniGetInt("color_buffer_bits", 8) == 16) ? 16 : 8;
     if (color_buffer_bits == 16) pcLog("native renderer: color_buffer_bits=16 (escena en RGBA16F, prueba)");
     model_precise = pcIniGetInt("model_precise", 0) != 0;
@@ -2552,6 +2563,74 @@ static GLuint blur_apply(void)
     return blur_fbo[out];
 }
 
+/* INI present_dither=1 (opt-in, defecto 0): la imagen final se presenta con un pase de shader en vez de glBlitFramebuffer y se le suma un
+ * dither ordenado Bayer 8x8 en pixeles de la ventana, de +-(amplitud/2) niveles de 8 bits (present_dither_amp, en %, defecto 100). El mapeo es el
+ * mismo del blit (LINEAR, sin voltear). Solo sirve de algo con color_buffer_bits=16: sobre un buffer de 8 bits los escalones ya estan en la fuente.
+ * Con blur de movimiento activo se usa el blit.
+ * INI present_ntsc=1 (opt-in): antes del dither, convierte los colores de NTSC (primarios y blanco D65, gamma 2.2) a sRGB (gamma 2.4), mezclado al
+ * present_ntsc_pct % (defecto 100). Es el shader "ntsc-colors" de libretro (colorspace-tools.h, de Asmodean/PsxFX y SimoneT, GPL v2+): las matrices y
+ * la secuencia NTSC() -> XYZtoSRGB() -> DecodeGamma(2.4) son las del original. */
+static GLuint post_program, post_vao;
+static GLint post_u_org, post_u_vp, post_u_amp, post_u_ntsc;
+
+static int post_prepare(void)
+{
+    static const char* vs_src =
+        "#version 330 core\n"
+        "void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
+    static const char* fs_src =
+        "#version 330 core\nuniform sampler2D uSrc; uniform vec2 uOrg; uniform vec2 uVp; uniform float uAmp; uniform float uNtsc; out vec4 o;\n"
+        "vec3 decodeGamma(vec3 c, float g){ c=clamp(c,0.0,1.0); vec3 lo=c*12.92; vec3 hi=1.055*pow(c,vec3(1.0/g))-0.055;\n"
+        "  return vec3(c.r<=0.00313066844250063?lo.r:hi.r, c.g<=0.00313066844250063?lo.g:hi.g, c.b<=0.00313066844250063?lo.b:hi.b); }\n"
+        "vec3 ntscToSrgb(vec3 c){\n"
+        "  const mat3x3 toXyz=mat3x3(0.6068909,0.1735011,0.2003480, 0.2989164,0.5865990,0.1144845, 0.0000000,0.0660957,1.1162243);\n"
+        "  const mat3x3 toSrgb=mat3x3(3.2404542,-1.5371385,-0.4985314, -0.9692660,1.8760108,0.0415560, 0.0556434,-0.2040259,1.0572252);\n"
+        "  vec3 v=pow(max(c,vec3(0.0)),vec3(2.2)); vec3 xyz=v*toXyz; return decodeGamma(xyz*toSrgb,2.4); }\n"
+        "float bayer8(ivec2 p){ int x=p.x&7, y=p.y&7, a=x^y;\n"
+        "  int v=((a&1)<<5)|((y&1)<<4)|((a&2)<<2)|((y&2)<<1)|((a&4)>>1)|((y&4)>>2); return (float(v)+0.5)/64.0; }\n"
+        "void main(){ vec2 uv=(gl_FragCoord.xy-uOrg)/uVp; vec3 c=texture(uSrc,uv).rgb;\n"
+        "  if(uNtsc>0.0) c=mix(c,ntscToSrgb(c),uNtsc);\n"
+        "  c+=(bayer8(ivec2(gl_FragCoord.xy))-0.5)*uAmp/255.0; o=vec4(c,1.0); }\n";
+    if (!post_program) {
+        GLuint vs = compile_shader(GL_VERTEX_SHADER, vs_src), fs = compile_shader(GL_FRAGMENT_SHADER, fs_src);
+        GLint ok = 0;
+        if (!vs || !fs) return 0;
+        post_program = glCreateProgram();
+        glAttachShader(post_program, vs);
+        glAttachShader(post_program, fs);
+        glLinkProgram(post_program);
+        glGetProgramiv(post_program, GL_LINK_STATUS, &ok);
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        if (!ok) { glDeleteProgram(post_program); post_program = 0; pcLog("native renderer: present post: link failed, se usa glBlitFramebuffer"); return 0; }
+        glUseProgram(post_program);
+        glUniform1i(glGetUniformLocation(post_program, "uSrc"), 0);
+        post_u_org = glGetUniformLocation(post_program, "uOrg");
+        post_u_vp = glGetUniformLocation(post_program, "uVp");
+        post_u_amp = glGetUniformLocation(post_program, "uAmp");
+        post_u_ntsc = glGetUniformLocation(post_program, "uNtsc");
+        glGenVertexArrays(1, &post_vao);
+    }
+    return post_program != 0;
+}
+
+static int present_post(int x, int y, int vw, int vh)
+{
+    if (!post_prepare() || vw <= 0 || vh <= 0) return 0;
+    glViewport(x, y, vw, vh);
+    glUseProgram(post_program);
+    glUniform2f(post_u_org, (float)x, (float)y);
+    glUniform2f(post_u_vp, (float)vw, (float)vh);
+    glUniform1f(post_u_amp, present_dither ? present_dither_amp : 0.0f);
+    glUniform1f(post_u_ntsc, present_ntsc ? present_ntsc_mix : 0.0f);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, color_target);
+    glBindVertexArray(post_vao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+    return 1;
+}
+
 void pcRendererPresent(void)
 {
     batch_flush();
@@ -2672,8 +2751,9 @@ void pcRendererPresent(void)
     }
     x = (ww - vw) / 2;
     y = (wh - vh) / 2;
-    glBlitFramebuffer(0, 0, render_width, render_height,
-                      x, y, x + vw, y + vh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    if (!((present_dither || present_ntsc) && present_source == framebuffer && present_post(x, y, vw, vh)))
+        glBlitFramebuffer(0, 0, render_width, render_height,
+                          x, y, x + vw, y + vh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     gl_shadow_invalidate();
 }
