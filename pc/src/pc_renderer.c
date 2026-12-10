@@ -140,7 +140,7 @@ static const char* vertex_shader =
     "layout(location=3) in float aFog;\n"
     "layout(location=4) in float aQ;\n"
     "uniform vec2 uTarget; uniform float uProjection; uniform vec2 uAspect; uniform vec2 uOffset;\n"
-    "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize; uniform int uModelPrecise; uniform int uDepthNoClamp;\n"
+    "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize; uniform int uModelPrecise; uniform int uDepthQ;\n"
     /* La GS interpola color y niebla linealmente en pantalla (sin correccion de perspectiva); solo ST lleva Q */
     "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ;\n"
     "void main(){\n"
@@ -150,9 +150,8 @@ static const char* vertex_shader =
     "  if(uScreenSpace==3){\n"
     "    float q=aQ; if(q>-1e-9&&q<1e-9)q=1e-9;\n"
     "    float sz=-uZbuf.x+q*-uZbuf.y;\n"
-    "    float szc=(uDepthNoClamp!=0)?sz:clamp(sz,0.0,65534.0);\n"
-    "    float zc=(uModelPrecise!=0)?szc:floor(szc);\n"
-    "    float depth=(uDepthNoClamp!=0)?(1.0-zc/65535.0):clamp(1.0-zc/65535.0,0.0,1.0);\n"
+    "    float zc=(uModelPrecise!=0)?clamp(sz,0.0,65534.0):floor(clamp(sz,0.0,65534.0));\n"
+    "    float depth=(uDepthQ!=0)?(1.0001000100-2.0002000200*q):clamp(1.0-zc/65535.0,0.0,1.0);\n"
     "    vec2 p=((uModelPrecise!=0)?aViewPosition.xy:floor(aViewPosition.xy*16.0)/16.0)-vec2(1728.0,1808.0);\n"
     "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
     "    vColor=vec4(c.rgb/255.0,min(c.a/128.0,1.0));\n"
@@ -163,9 +162,9 @@ static const char* vertex_shader =
      * (FTOI4 trunca hacia cero), Z de la GS = (int)(sz*16)/16 con sz = -a - b*Q entre 0 y 65534, color y niebla FTOI0 saturados, S,T en
      * texels. A diferencia del 3, la posicion NO es homogenea (w=1): la GS interpola Z en pantalla y la division S/Q va en el fragmento. */
     "  if(uScreenSpace==4){\n"
-    "    float sz=(uDepthNoClamp!=0)?(-uZbuf.x+aQ*-uZbuf.y):clamp(-uZbuf.x+aQ*-uZbuf.y,0.0,65534.0);\n"
+    "    float sz=clamp(-uZbuf.x+aQ*-uZbuf.y,0.0,65534.0);\n"
     "    float gz=(uModelPrecise!=0)?sz:trunc(sz*16.0)/16.0;\n"
-    "    float depth=(uDepthNoClamp!=0)?(1.0-gz/65535.0):clamp(1.0-gz/65535.0,0.0,1.0);\n"
+    "    float depth=(uDepthQ!=0)?(1.0001000100-2.0002000200*aQ):clamp(1.0-gz/65535.0,0.0,1.0);\n"
     "    vec2 p=((uModelPrecise!=0)?aViewPosition.xy:trunc(aViewPosition.xy*16.0)/16.0)-vec2(1728.0,1808.0);\n"
     "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
     "    vColor=vec4(clamp(c.rgb/255.0,0.0,1.0),clamp(c.a/128.0,0.0,1.0));\n"
@@ -255,26 +254,10 @@ static int z_float = 0, z_quant = 1;
  * desde la Q SIN truncar (ni al entero de la GS ni a 1/16). model_precise/z_quant solo afectan a los modelos que van por el vertex shader; estos
  * draws quedaban con la Z cuantizada aunque tuvieras model_precise=1 y z_quant=0. El orden del OT sigue usando la Z entera original. */
 static int cpu_depth_precise = 0;
-/* INI depth_near=N (opt-in, 0 = apagado): solo en los draws de modelos de shader (screen_space 3 y 4), reemplaza el near de la vista del juego
- * por N en la formula de profundidad de la GS (conserva el far). Es una prueba para el banding del pasillo (vista near=1/far=20000, que con GameCube
- * usa near=2). Solo cambia la Z escrita en el buffer; no toca el orden del OT ni la posicion en pantalla. */
-static float depth_near_override = 0.0f;
-/* INI depth_noclamp=1 (opt-in): en los modelos de shader (screen_space 3 y 4) la Z no se satura a 0..65534 ni la profundidad a 0..1 antes del
- * recorte; la GPU recorta homogeneamente contra near/far, como hace gc_pipeline. Los vertices fuera de rango dejan de aplastarse al borde. */
-static int depth_noclamp = 0;
-/* INI depth_view_gc=1 (opt-in): la profundidad de los elementos 2D por prioridad (njDraw*2D, ps2_dummy.c) usa near=2/far=20000 en vez de 1/65535,
- * el mismo espacio que usa gc_pipeline para todo. Junto con depth_near=2 deja modelos y 2D en un solo espacio de profundidad. */
-static int depth_view_gc = 0;
-static void depth_near_apply(float *a, float *b)
-{
-    float f, n2;
-    if (depth_near_override <= 0.0f || *a == 0.0f) return;
-    f = -*b / *a;                       /* far (negativo en el juego) */
-    n2 = -depth_near_override;
-    if (f - n2 == 0.0f) return;
-    *a = -65536.0f * n2 / (f - n2);
-    *b = 65536.0f * n2 * f / (f - n2);
-}
+/* INI depth_q_models=1 (opt-in): los modelos de shader (screen_space 3 y 4) calculan la profundidad con la formula de GameCube desde Q
+ * (near=2, far=20000, sin saturar antes del recorte) en vez de la afin de la GS. Con z_float=0 y z_quant=0. Quita el banding de los pasillos oscuros
+ * (biseccion en debug/gc-bisect: lo causan gcp_vs y gcp_uf; la diferencia con la formula GS en esa vista es un desplazamiento de 2e-4 y la saturacion). */
+static int depth_q_models = 0;
 /* INI zspace_log=N (solo diagnostico, defecto 0): cada N frames escribe en el log los pares (a,b) de Z de la GS con que se dibujo ese frame,
  * por tipo de draw, con el near/far del juego que implican (Ps2_zbuff_a/b salen de njClipZ de cada vista). Sirve para ver si las capas de una
  * escena se dibujan en espacios de profundidad distintos. No cambia el render. */
@@ -467,12 +450,9 @@ int pcRendererInit(int width, int height)
     zspace_every = pcIniGetInt("zspace_log", 0);
     if (zspace_every < 0) zspace_every = 0;
     pcLog("native renderer: cpu_depth_precise=%d", cpu_depth_precise);
-    depth_view_gc = pcIniGetInt("depth_view_gc", 0) != 0;
-    if (depth_view_gc) pcLog("native renderer: depth_view_gc=1 (prueba, 2D por prioridad en 2/20000)");
-    depth_noclamp = pcIniGetInt("depth_noclamp", 0) != 0;
-    if (depth_noclamp) pcLog("native renderer: depth_noclamp=1 (prueba, modelos de shader)");
-    depth_near_override = (float)pcIniGetInt("depth_near", 0);
-    if (depth_near_override > 0.0f) pcLog("native renderer: depth_near=%.1f (prueba, solo modelos de shader)", depth_near_override);
+    depth_q_models = pcIniGetInt("depth_q_models", 0) != 0;
+    if (depth_q_models && (z_float || z_quant)) { pcLog("native renderer: depth_q_models=1 necesita z_float=0 y z_quant=0; se ignora"); depth_q_models = 0; }
+    if (depth_q_models) pcLog("native renderer: depth_q_models=1 (profundidad GC desde Q en modelos)");
     pcLog("native renderer: z_float=%d z_quant=%d", z_float, z_quant);
     gs_int_mod = pcIniGetInt("gs_int_mod", 0) != 0;
     gs_int_fog = pcIniGetInt("gs_int_fog", 0) != 0;
@@ -480,7 +460,7 @@ int pcRendererInit(int width, int height)
     if (program) {
         glUseProgram(program);
         glUniform1i(glGetUniformLocation(program, "uModelPrecise"), model_precise);
-        glUniform1i(glGetUniformLocation(program, "uDepthNoClamp"), depth_noclamp);
+        glUniform1i(glGetUniformLocation(program, "uDepthQ"), depth_q_models);
         glUniform1i(glGetUniformLocation(program, "uGsIntMod"), gs_int_mod);
         glUniform1i(glGetUniformLocation(program, "uGsIntFog"), gs_int_fog);
         glUniform1i(glGetUniformLocation(program, "uZFloat"), z_float);
@@ -771,11 +751,10 @@ void pcRendererBeginFrame(void)
 float pcRendererDepthFromViewZ(float z)
 {
     float depth;
-    const float n = depth_view_gc ? 2.0f : GS_NEAR;
-    const float f = depth_view_gc ? 20000.0f : GS_FAR;
-    if (z <= n) return 0.0f;
-    if (z >= f) return 1.0f;
-    depth = (f / (f - n)) - ((f * n) / (f - n)) / z;
+    if (z <= GS_NEAR) return 0.0f;
+    if (z >= GS_FAR) return 1.0f;
+    depth = (GS_FAR / (GS_FAR - GS_NEAR)) -
+            ((GS_FAR * GS_NEAR) / (GS_FAR - GS_NEAR)) / z;
     return depth < 0.0f ? 0.0f : depth > 1.0f ? 1.0f : depth;
 }
 
@@ -1070,7 +1049,6 @@ static void apply_state(const PcNativeDrawState* st)
         n.texture_perspective = st->texture_perspective != 0;
         n.alpha_pass = alpha_pass;
         n.zbuf[0] = st->zbuff_a; n.zbuf[1] = st->zbuff_b;
-        if (st->screen_space == 3 || st->screen_space == 4) depth_near_apply(&n.zbuf[0], &n.zbuf[1]);
         zspace_note(st->screen_space, st->zbuff_a, st->zbuff_b);
         n.uv_clamp_on = st->uv_clamp != 0;
         n.ui_premul = st->linear_filter != 0 ? st->ui_premul_filter : 0;

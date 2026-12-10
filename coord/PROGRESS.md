@@ -141,3 +141,8 @@ Hallazgos: (1) `cpu_depth_precise=1` no corrige el banding. (2) En `milestone/0.
 ## 2026-12-09: 0.9.282 depth_view_gc (prueba, apagada)
 - `depth_noclamp=1` tampoco quito el banding (0.9.281). En el pasillo solo hay draws screen_space 3 (138), 4 (8) y 1 (1, 2D por prioridad con depth_view en 1/65535).
 - `depth_view_gc=1` + `depth_near=2` unifica modelos y 2D en 2/20000, como gc_pipeline.
+
+## 2026-12-09: 0.9.283 depth_q_models (corrige el banding del pasillo, opt-in)
+- Biseccion en debug/gc-bisect (gc_pipeline=1): el banding vuelve con gcp_vs=0 y con gcp_uf=0 (ambos tocan la formula de profundidad de los modelos). No vuelve con gcp_fs, gcp_cpu ni gcp_view.
+- La formula GC desde Q (2/20000) y la GS con near=2 solo difieren en un desplazamiento constante de 2e-4 y en la saturacion previa; no se sabe cual de las dos cosas importa.
+- `depth_q_models=1` reproduce la formula GC exacta en los modelos de shader. Se retiran las pruebas negativas depth_near, depth_noclamp y depth_view_gc.
