@@ -133,3 +133,7 @@ Hallazgos: (1) `cpu_depth_precise=1` no corrige el banding. (2) En `milestone/0.
 - Pruebas A-D: z_float 0/1 y cpu_depth_precise 0/1, todas con banding. Descartados: tipo de buffer, Z16 y Z de sprites/tiras.
 - ZSPACE: el pasillo (ultimo cuarto visitado) usa near=-1/far=-20000 (a=-3.277); la vista normal es -2. Con GC (2/20000 fijo) la pendiente de profundidad es el doble en ese cuarto.
 - `depth_near=2` fuerza near=2 en la formula GS de los modelos de shader. Si quita el banding, la causa es esa pendiente; si no, queda el recorte previo de sz a 0..65534.
+
+## 2026-12-09: 0.9.281 depth_noclamp (prueba, apagada)
+- `depth_near=2` (0.9.280) no quito el banding: la pendiente de profundidad no es la causa.
+- `depth_noclamp=1`: sin saturar sz ni depth antes del recorte en los modelos de shader (lo que hace gc_pipeline).

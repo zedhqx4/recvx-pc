@@ -140,7 +140,7 @@ static const char* vertex_shader =
     "layout(location=3) in float aFog;\n"
     "layout(location=4) in float aQ;\n"
     "uniform vec2 uTarget; uniform float uProjection; uniform vec2 uAspect; uniform vec2 uOffset;\n"
-    "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize; uniform int uModelPrecise;\n"
+    "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize; uniform int uModelPrecise; uniform int uDepthNoClamp;\n"
     /* La GS interpola color y niebla linealmente en pantalla (sin correccion de perspectiva); solo ST lleva Q */
     "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ;\n"
     "void main(){\n"
@@ -150,8 +150,9 @@ static const char* vertex_shader =
     "  if(uScreenSpace==3){\n"
     "    float q=aQ; if(q>-1e-9&&q<1e-9)q=1e-9;\n"
     "    float sz=-uZbuf.x+q*-uZbuf.y;\n"
-    "    float zc=(uModelPrecise!=0)?clamp(sz,0.0,65534.0):floor(clamp(sz,0.0,65534.0));\n"
-    "    float depth=clamp(1.0-zc/65535.0,0.0,1.0);\n"
+    "    float szc=(uDepthNoClamp!=0)?sz:clamp(sz,0.0,65534.0);\n"
+    "    float zc=(uModelPrecise!=0)?szc:floor(szc);\n"
+    "    float depth=(uDepthNoClamp!=0)?(1.0-zc/65535.0):clamp(1.0-zc/65535.0,0.0,1.0);\n"
     "    vec2 p=((uModelPrecise!=0)?aViewPosition.xy:floor(aViewPosition.xy*16.0)/16.0)-vec2(1728.0,1808.0);\n"
     "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
     "    vColor=vec4(c.rgb/255.0,min(c.a/128.0,1.0));\n"
@@ -162,9 +163,9 @@ static const char* vertex_shader =
      * (FTOI4 trunca hacia cero), Z de la GS = (int)(sz*16)/16 con sz = -a - b*Q entre 0 y 65534, color y niebla FTOI0 saturados, S,T en
      * texels. A diferencia del 3, la posicion NO es homogenea (w=1): la GS interpola Z en pantalla y la division S/Q va en el fragmento. */
     "  if(uScreenSpace==4){\n"
-    "    float sz=clamp(-uZbuf.x+aQ*-uZbuf.y,0.0,65534.0);\n"
+    "    float sz=(uDepthNoClamp!=0)?(-uZbuf.x+aQ*-uZbuf.y):clamp(-uZbuf.x+aQ*-uZbuf.y,0.0,65534.0);\n"
     "    float gz=(uModelPrecise!=0)?sz:trunc(sz*16.0)/16.0;\n"
-    "    float depth=clamp(1.0-gz/65535.0,0.0,1.0);\n"
+    "    float depth=(uDepthNoClamp!=0)?(1.0-gz/65535.0):clamp(1.0-gz/65535.0,0.0,1.0);\n"
     "    vec2 p=((uModelPrecise!=0)?aViewPosition.xy:trunc(aViewPosition.xy*16.0)/16.0)-vec2(1728.0,1808.0);\n"
     "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
     "    vColor=vec4(clamp(c.rgb/255.0,0.0,1.0),clamp(c.a/128.0,0.0,1.0));\n"
@@ -258,6 +259,9 @@ static int cpu_depth_precise = 0;
  * por N en la formula de profundidad de la GS (conserva el far). Es una prueba para el banding del pasillo (vista near=1/far=20000, que con GameCube
  * usa near=2). Solo cambia la Z escrita en el buffer; no toca el orden del OT ni la posicion en pantalla. */
 static float depth_near_override = 0.0f;
+/* INI depth_noclamp=1 (opt-in): en los modelos de shader (screen_space 3 y 4) la Z no se satura a 0..65534 ni la profundidad a 0..1 antes del
+ * recorte; la GPU recorta homogeneamente contra near/far, como hace gc_pipeline. Los vertices fuera de rango dejan de aplastarse al borde. */
+static int depth_noclamp = 0;
 static void depth_near_apply(float *a, float *b)
 {
     float f, n2;
@@ -460,6 +464,8 @@ int pcRendererInit(int width, int height)
     zspace_every = pcIniGetInt("zspace_log", 0);
     if (zspace_every < 0) zspace_every = 0;
     pcLog("native renderer: cpu_depth_precise=%d", cpu_depth_precise);
+    depth_noclamp = pcIniGetInt("depth_noclamp", 0) != 0;
+    if (depth_noclamp) pcLog("native renderer: depth_noclamp=1 (prueba, modelos de shader)");
     depth_near_override = (float)pcIniGetInt("depth_near", 0);
     if (depth_near_override > 0.0f) pcLog("native renderer: depth_near=%.1f (prueba, solo modelos de shader)", depth_near_override);
     pcLog("native renderer: z_float=%d z_quant=%d", z_float, z_quant);
@@ -469,6 +475,7 @@ int pcRendererInit(int width, int height)
     if (program) {
         glUseProgram(program);
         glUniform1i(glGetUniformLocation(program, "uModelPrecise"), model_precise);
+        glUniform1i(glGetUniformLocation(program, "uDepthNoClamp"), depth_noclamp);
         glUniform1i(glGetUniformLocation(program, "uGsIntMod"), gs_int_mod);
         glUniform1i(glGetUniformLocation(program, "uGsIntFog"), gs_int_fog);
         glUniform1i(glGetUniformLocation(program, "uZFloat"), z_float);
