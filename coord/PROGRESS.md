@@ -155,3 +155,8 @@ Hallazgos: (1) `cpu_depth_precise=1` no corrige el banding. (2) En `milestone/0.
 - Pase de shader de presentacion en lugar del blit: Bayer 8x8 (`present_dither`) y conversion NTSC->sRGB (`present_ntsc`, matrices de colorspace-tools.h). Solo con motion blur apagado.
 - Sin tocar Z ni Q. El dither solo tiene sentido con `color_buffer_bits=16`; sobre un buffer de 8 bits los escalones ya estan en la fuente.
 - Nota de licencia: el codigo NTSC viene de un shader GPL v2+ de libretro; revisar compatibilidad con la licencia del repo antes de un release.
+
+## 2026-12-10: 0.9.286 se retira depth_q_models
+- `color_buffer_bits=16` (RGBA16F) ya mejora el banding del pasillo y con `present_dither=1` desaparece. El usuario vio un defecto visual con depth_q_models=1; se retira.
+- El banding se debia a redondeos de 8 bits acumulados entre capas, no solo a la formula de profundidad (hipotesis: la formula GC cambiaba cuantas pasadas se aplican).
+- Pendiente: medir el coste de RGBA16F en la GTX 1050 Ti. `color_buffer_bits=10` no existe (solo 8 o 16).
