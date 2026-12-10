@@ -59,6 +59,8 @@
 #endif
 #ifndef GL_RGBA8
 #define GL_RGBA8 0x8058
+#define GL_RGBA16F 0x881A
+#define GL_HALF_FLOAT 0x140B
 #endif
 
 #ifndef GL_NUM_EXTENSIONS

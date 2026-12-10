@@ -146,3 +146,7 @@ Hallazgos: (1) `cpu_depth_precise=1` no corrige el banding. (2) En `milestone/0.
 - Biseccion en debug/gc-bisect (gc_pipeline=1): el banding vuelve con gcp_vs=0 y con gcp_uf=0 (ambos tocan la formula de profundidad de los modelos). No vuelve con gcp_fs, gcp_cpu ni gcp_view.
 - La formula GC desde Q (2/20000) y la GS con near=2 solo difieren en un desplazamiento constante de 2e-4 y en la saturacion previa; no se sabe cual de las dos cosas importa.
 - `depth_q_models=1` reproduce la formula GC exacta en los modelos de shader. Se retiran las pruebas negativas depth_near, depth_noclamp y depth_view_gc.
+
+## 2026-12-10: 0.9.284 color_buffer_bits (prueba, apagada)
+- Usuario: depth_q_models=1 con z_float=0 y z_quant=0 quita el banding; con z_float=1 o z_quant=1 vuelve. (PS2 y DC lo muestran, GC no.)
+- Prueba pedida: depth_q_models=0 y buffer de color de la escena a 16 bits (`color_buffer_bits=16`, RGBA16F). Si no cambia, se vuelve a depth_q_models=1.

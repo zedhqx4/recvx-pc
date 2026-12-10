@@ -356,6 +356,10 @@ static unsigned stat_batches;
 static void batch_flush(void);   /* agrupacion de draws inmediatos, mas abajo */
 
 
+/* INI color_buffer_bits=16 (opt-in, defecto 8): el buffer de color de la ESCENA se crea RGBA16F en vez de RGBA8, para que las capas acumulen sin
+ * redondear a 8 bits. La salida a la ventana sigue siendo de 8 bits. Prueba para el banding de los pasillos oscuros. */
+static int color_buffer_bits = 8;
+
 static int create_targets(int width, int height)
 {
     GLenum status;
@@ -371,7 +375,8 @@ static int create_targets(int width, int height)
 
     glGenTextures(1, &color_target);
     glBindTexture(GL_TEXTURE_2D, color_target);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    if (color_buffer_bits == 16) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_HALF_FLOAT, NULL);
+    else glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -432,6 +437,8 @@ int pcRendererInit(int width, int height)
     offset_x = (float)width * 0.5f;
     offset_y = (float)height * 0.5f;
 
+    color_buffer_bits = (pcIniGetInt("color_buffer_bits", 8) == 16) ? 16 : 8;
+    if (color_buffer_bits == 16) pcLog("native renderer: color_buffer_bits=16 (escena en RGBA16F, prueba)");
     model_precise = pcIniGetInt("model_precise", 0) != 0;
     burst_ot_only = pcIniGetInt("burst_ot_only", 0) != 0;
     burst_every = pcIniGetInt("burst_every", 1);
