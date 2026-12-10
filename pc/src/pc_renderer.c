@@ -254,6 +254,35 @@ static int z_float = 0, z_quant = 1;
  * desde la Q SIN truncar (ni al entero de la GS ni a 1/16). model_precise/z_quant solo afectan a los modelos que van por el vertex shader; estos
  * draws quedaban con la Z cuantizada aunque tuvieras model_precise=1 y z_quant=0. El orden del OT sigue usando la Z entera original. */
 static int cpu_depth_precise = 0;
+/* INI zspace_log=N (solo diagnostico, defecto 0): cada N frames escribe en el log los pares (a,b) de Z de la GS con que se dibujo ese frame,
+ * por tipo de draw, con el near/far del juego que implican (Ps2_zbuff_a/b salen de njClipZ de cada vista). Sirve para ver si las capas de una
+ * escena se dibujan en espacios de profundidad distintos. No cambia el render. */
+#define ZSPACE_MAX 12
+static int zspace_every, zspace_frame, zspace_count;
+static struct { int ss; float a, b; unsigned n; } zspace_tab[ZSPACE_MAX];
+static void zspace_note(int ss, float a, float b)
+{
+    int i;
+    if (zspace_every <= 0 || (zspace_frame % zspace_every) != 0) return;
+    for (i = 0; i < zspace_count; i++)
+        if (zspace_tab[i].ss == ss && zspace_tab[i].a == a && zspace_tab[i].b == b) { zspace_tab[i].n++; return; }
+    if (zspace_count < ZSPACE_MAX) { zspace_tab[zspace_count].ss = ss; zspace_tab[zspace_count].a = a; zspace_tab[zspace_count].b = b; zspace_tab[zspace_count++].n = 1; }
+}
+static void zspace_dump(void)
+{
+    int i;
+    if (zspace_every > 0 && (zspace_frame % zspace_every) == 0) {
+        for (i = 0; i < zspace_count; i++) {
+            const float a = zspace_tab[i].a, b = zspace_tab[i].b;
+            const float f = a != 0.0f ? -b / a : 0.0f;
+            const float n = (a - 65536.0f) != 0.0f ? a * f / (a - 65536.0f) : 0.0f;
+            pcLog("ZSPACE f=%d screen_space=%d draws=%u a=%.4f b=%.4f -> near=%.3f far=%.1f", zspace_frame, zspace_tab[i].ss, zspace_tab[i].n, a, b, n, f);
+        }
+        if (zspace_count == 0) pcLog("ZSPACE f=%d sin draws", zspace_frame);
+    }
+    zspace_count = 0;
+    zspace_frame++;
+}
 int pcRendererCpuDepthPrecise(void) { return cpu_depth_precise; }
 
 static GLuint compile_shader(GLenum type, const char* source)
@@ -414,6 +443,8 @@ int pcRendererInit(int width, int height)
     z_float = pcIniGetInt("z_float", 0) != 0;
     z_quant = pcIniGetInt("z_quant", 1) != 0;
     cpu_depth_precise = pcIniGetInt("cpu_depth_precise", 0) != 0;
+    zspace_every = pcIniGetInt("zspace_log", 0);
+    if (zspace_every < 0) zspace_every = 0;
     pcLog("native renderer: cpu_depth_precise=%d", cpu_depth_precise);
     pcLog("native renderer: z_float=%d z_quant=%d", z_float, z_quant);
     gs_int_mod = pcIniGetInt("gs_int_mod", 0) != 0;
@@ -1010,6 +1041,7 @@ static void apply_state(const PcNativeDrawState* st)
         n.texture_perspective = st->texture_perspective != 0;
         n.alpha_pass = alpha_pass;
         n.zbuf[0] = st->zbuff_a; n.zbuf[1] = st->zbuff_b;
+        zspace_note(st->screen_space, st->zbuff_a, st->zbuff_b);
         n.uv_clamp_on = st->uv_clamp != 0;
         n.ui_premul = st->linear_filter != 0 ? st->ui_premul_filter : 0;
         if (n.uv_clamp_on) memcpy(n.uv_clamp, st->uv_clamp_rect, sizeof(n.uv_clamp));
@@ -2508,6 +2540,7 @@ static GLuint blur_apply(void)
 void pcRendererPresent(void)
 {
     batch_flush();
+    zspace_dump();
     gl_shadow_invalidate();
     /* Native GDI overlays are composed into the same framebuffer before the final blit. */
     {
