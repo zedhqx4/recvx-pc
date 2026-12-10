@@ -254,6 +254,20 @@ static int z_float = 0, z_quant = 1;
  * desde la Q SIN truncar (ni al entero de la GS ni a 1/16). model_precise/z_quant solo afectan a los modelos que van por el vertex shader; estos
  * draws quedaban con la Z cuantizada aunque tuvieras model_precise=1 y z_quant=0. El orden del OT sigue usando la Z entera original. */
 static int cpu_depth_precise = 0;
+/* INI depth_near=N (opt-in, 0 = apagado): solo en los draws de modelos de shader (screen_space 3 y 4), reemplaza el near de la vista del juego
+ * por N en la formula de profundidad de la GS (conserva el far). Es una prueba para el banding del pasillo (vista near=1/far=20000, que con GameCube
+ * usa near=2). Solo cambia la Z escrita en el buffer; no toca el orden del OT ni la posicion en pantalla. */
+static float depth_near_override = 0.0f;
+static void depth_near_apply(float *a, float *b)
+{
+    float f, n2;
+    if (depth_near_override <= 0.0f || *a == 0.0f) return;
+    f = -*b / *a;                       /* far (negativo en el juego) */
+    n2 = -depth_near_override;
+    if (f - n2 == 0.0f) return;
+    *a = -65536.0f * n2 / (f - n2);
+    *b = 65536.0f * n2 * f / (f - n2);
+}
 /* INI zspace_log=N (solo diagnostico, defecto 0): cada N frames escribe en el log los pares (a,b) de Z de la GS con que se dibujo ese frame,
  * por tipo de draw, con el near/far del juego que implican (Ps2_zbuff_a/b salen de njClipZ de cada vista). Sirve para ver si las capas de una
  * escena se dibujan en espacios de profundidad distintos. No cambia el render. */
@@ -446,6 +460,8 @@ int pcRendererInit(int width, int height)
     zspace_every = pcIniGetInt("zspace_log", 0);
     if (zspace_every < 0) zspace_every = 0;
     pcLog("native renderer: cpu_depth_precise=%d", cpu_depth_precise);
+    depth_near_override = (float)pcIniGetInt("depth_near", 0);
+    if (depth_near_override > 0.0f) pcLog("native renderer: depth_near=%.1f (prueba, solo modelos de shader)", depth_near_override);
     pcLog("native renderer: z_float=%d z_quant=%d", z_float, z_quant);
     gs_int_mod = pcIniGetInt("gs_int_mod", 0) != 0;
     gs_int_fog = pcIniGetInt("gs_int_fog", 0) != 0;
@@ -1041,6 +1057,7 @@ static void apply_state(const PcNativeDrawState* st)
         n.texture_perspective = st->texture_perspective != 0;
         n.alpha_pass = alpha_pass;
         n.zbuf[0] = st->zbuff_a; n.zbuf[1] = st->zbuff_b;
+        if (st->screen_space == 3 || st->screen_space == 4) depth_near_apply(&n.zbuf[0], &n.zbuf[1]);
         zspace_note(st->screen_space, st->zbuff_a, st->zbuff_b);
         n.uv_clamp_on = st->uv_clamp != 0;
         n.ui_premul = st->linear_filter != 0 ? st->ui_premul_filter : 0;
