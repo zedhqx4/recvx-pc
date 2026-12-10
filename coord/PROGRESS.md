@@ -137,3 +137,7 @@ Hallazgos: (1) `cpu_depth_precise=1` no corrige el banding. (2) En `milestone/0.
 ## 2026-12-09: 0.9.281 depth_noclamp (prueba, apagada)
 - `depth_near=2` (0.9.280) no quito el banding: la pendiente de profundidad no es la causa.
 - `depth_noclamp=1`: sin saturar sz ni depth antes del recorte en los modelos de shader (lo que hace gc_pipeline).
+
+## 2026-12-09: 0.9.282 depth_view_gc (prueba, apagada)
+- `depth_noclamp=1` tampoco quito el banding (0.9.281). En el pasillo solo hay draws screen_space 3 (138), 4 (8) y 1 (1, 2D por prioridad con depth_view en 1/65535).
+- `depth_view_gc=1` + `depth_near=2` unifica modelos y 2D en 2/20000, como gc_pipeline.

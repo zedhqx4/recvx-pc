@@ -262,6 +262,9 @@ static float depth_near_override = 0.0f;
 /* INI depth_noclamp=1 (opt-in): en los modelos de shader (screen_space 3 y 4) la Z no se satura a 0..65534 ni la profundidad a 0..1 antes del
  * recorte; la GPU recorta homogeneamente contra near/far, como hace gc_pipeline. Los vertices fuera de rango dejan de aplastarse al borde. */
 static int depth_noclamp = 0;
+/* INI depth_view_gc=1 (opt-in): la profundidad de los elementos 2D por prioridad (njDraw*2D, ps2_dummy.c) usa near=2/far=20000 en vez de 1/65535,
+ * el mismo espacio que usa gc_pipeline para todo. Junto con depth_near=2 deja modelos y 2D en un solo espacio de profundidad. */
+static int depth_view_gc = 0;
 static void depth_near_apply(float *a, float *b)
 {
     float f, n2;
@@ -464,6 +467,8 @@ int pcRendererInit(int width, int height)
     zspace_every = pcIniGetInt("zspace_log", 0);
     if (zspace_every < 0) zspace_every = 0;
     pcLog("native renderer: cpu_depth_precise=%d", cpu_depth_precise);
+    depth_view_gc = pcIniGetInt("depth_view_gc", 0) != 0;
+    if (depth_view_gc) pcLog("native renderer: depth_view_gc=1 (prueba, 2D por prioridad en 2/20000)");
     depth_noclamp = pcIniGetInt("depth_noclamp", 0) != 0;
     if (depth_noclamp) pcLog("native renderer: depth_noclamp=1 (prueba, modelos de shader)");
     depth_near_override = (float)pcIniGetInt("depth_near", 0);
@@ -766,10 +771,11 @@ void pcRendererBeginFrame(void)
 float pcRendererDepthFromViewZ(float z)
 {
     float depth;
-    if (z <= GS_NEAR) return 0.0f;
-    if (z >= GS_FAR) return 1.0f;
-    depth = (GS_FAR / (GS_FAR - GS_NEAR)) -
-            ((GS_FAR * GS_NEAR) / (GS_FAR - GS_NEAR)) / z;
+    const float n = depth_view_gc ? 2.0f : GS_NEAR;
+    const float f = depth_view_gc ? 20000.0f : GS_FAR;
+    if (z <= n) return 0.0f;
+    if (z >= f) return 1.0f;
+    depth = (f / (f - n)) - ((f * n) / (f - n)) / z;
     return depth < 0.0f ? 0.0f : depth > 1.0f ? 1.0f : depth;
 }
 
