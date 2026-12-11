@@ -28,3 +28,6 @@ double pcOsVblankRefreshHz(void);                              /* exact refresh 
 double pcOsVblankWait(void);                             /* blocks until the next real vblank; returns pcOsTime() on wake-up, or -1 on failure */
 
 void* pcOsAllocScratchpad(void);    /* 16 KB at 0x70000000, or NULL */
+/* The scratchpad address was taken by a DLL (ASLR picks a different layout each run): start the program again, up to max_attempts
+ * times in a row. Does not return when the new process was started; returns 0 when it cannot or the attempts are used up. */
+int pcOsRelaunchSelf(int max_attempts);

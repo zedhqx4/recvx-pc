@@ -170,3 +170,5 @@ Hallazgos: (1) `cpu_depth_precise=1` no corrige el banding. (2) En `milestone/0.
 - 0.9.290 (optimizacion): arregla build MSVC de pc_texreplace.c (en NATIVE_LONG de pc/tools/common.py + STBI_NO_SIMD); `units_si=1` separa la textura de estado (g2147683652_f7) de `tex_replace`.
 
 - 0.9.291 (optimizacion): el filtro premultiplicado 2D (texelFetch) usa el tamano real de la textura (textureSize) y no el logico, para que un reemplazo HD no se vea recortado; `textures/` se busca junto al exe (pcPlatformExeDir); units_si loguea si no encuentra el archivo.
+
+- 0.9.292 (optimizacion): si 0x70000000 (scratchpad) esta ocupado por una DLL (p. ej. libusb-1.0.dll cargada por ASLR antes de main), el exe se relanza solo hasta 8 veces (`pcOsRelaunchSelf`, variable RECVX_RELAUNCH) en vez de mostrar el error fatal. Causa de fondo sin resolver: SDL3.dll/libusb se importan estaticamente y cargan antes de poder reservar la direccion; la solucion definitiva seria /DELAYLOAD:SDL3.dll y reservar al inicio de main. Sin compilar en MSVC.

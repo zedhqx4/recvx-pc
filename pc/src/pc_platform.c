@@ -761,6 +761,7 @@ void pcVideoInit(void)
 
     if (spr == NULL)
     {
+        pcOsRelaunchSelf(8);   /* no vuelve si pudo iniciar otra copia; el reparto de memoria cambia en cada arranque */
         pcOsStartupLog("pcVideoInit: scratchpad reservation failed");
         pcPlatformFatal("Could not reserve the PS2 scratchpad address range (0x70000000). See recvx.log for the address-space diagnostic.");
     }

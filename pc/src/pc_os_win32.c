@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 #include "pc_os.h"
 
@@ -97,6 +98,30 @@ void* pcOsAllocScratchpad(void)
     }
 
     return p;
+}
+
+int pcOsRelaunchSelf(int max_attempts)
+{
+    char env[16], cmd[4096];
+    int attempt = 0;
+    DWORD n = GetEnvironmentVariableA("RECVX_RELAUNCH", env, sizeof(env));
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+
+    if (n > 0 && n < sizeof(env)) attempt = atoi(env);
+    if (attempt >= max_attempts) return 0;
+    snprintf(env, sizeof(env), "%d", attempt + 1);
+    SetEnvironmentVariableA("RECVX_RELAUNCH", env);
+    snprintf(cmd, sizeof(cmd), "%s", GetCommandLineA());
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    memset(&pi, 0, sizeof(pi));
+    pcLog("scratchpad: reintento %d de %d con otra disposicion de memoria", attempt + 1, max_attempts);
+    if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) return 0;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    ExitProcess(0);
+    return 1;
 }
 
 double pcOsTime(void)
