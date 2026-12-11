@@ -82,6 +82,8 @@ void pcRendererDrawScreenTriangles(const PcNativeVertex* vertices, int count, co
 void pcRendererFlushTransparent(void);
 void pcRendererFlushTransparentI(void);   /* Ps2DrawOTagI: dos pasadas (alfa >= 128 con Z, despues alfa < 128 sin Z) */
 unsigned int pcRendererLoadTextureRGBA(const unsigned char* rgba, int width, int height, int linear);
+/* Tamano logico de una textura ya subida (para reemplazos de otra resolucion: los UV 2D se normalizan con el tamano original). */
+void pcRendererSetTextureLogicalSize(unsigned int texture, int width, int height);
 int pcRendererUpdateTextureRGBA(unsigned int texture, const unsigned char* rgba, int width, int height);
 void pcRendererDeleteTexture(unsigned int texture);
 void pcRendererBindTexture(unsigned int texture);

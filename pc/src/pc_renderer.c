@@ -1825,6 +1825,18 @@ static int texture_is_translucent(GLuint id)
     return 1;   /* desconocida: se asume translucida (un dibujado de mas, nunca de menos) */
 }
 
+void pcRendererSetTextureLogicalSize(unsigned int texture, int width, int height)
+{
+    int i;
+    for (i = 0; i < native_texture_count; i++) {
+        if (native_textures[i].id == texture) {
+            native_textures[i].width = width;
+            native_textures[i].height = height;
+            return;
+        }
+    }
+}
+
 unsigned int pcRendererLoadTextureRGBA(const unsigned char* rgba, int width, int height, int linear)
 {
     GLuint texture = 0;

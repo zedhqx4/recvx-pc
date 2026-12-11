@@ -164,3 +164,5 @@ Hallazgos: (1) `cpu_depth_precise=1` no corrige el banding. (2) En `milestone/0.
 ## 2026-12-10: 0.9.288 limpieza
 - Se retiran `cpu_depth_precise` y `zspace_log` (no arreglaron nada). `ps2_dummy.c` y `pc_renderer.h` quedan identicos a milestone/0.9.277.
 - Queda en optimizacion sobre el milestone: `color_buffer_bits=16` (con vuelta a RGBA8 si la GPU no lo admite), `present_dither` y `present_ntsc`.
+
+- 0.9.289 (optimizacion): `tex_replace=1` opt-in, carpeta `textures/`, ver DEVELOPMENT_LOG. Archivos nuevos: pc/src/pc_texreplace.c, pc/include/pc_texreplace.h, pc/third_party/stb_image.h (v2.34, dominio publico/MIT). Gancho en pc_texture.c tras debug_dump_texture; `pcRendererSetTextureLogicalSize` conserva el tamano original para los UV 2D. Sin compilar en MSVC ni probado en juego (pc_texture.c no se puede revisar con gcc aqui).

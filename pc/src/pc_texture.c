@@ -10,6 +10,7 @@
 #include "pc_renderer.h"
 #include "pc_platform.h"
 #include "../include/pc_texture.h"
+#include "../include/pc_texreplace.h"
 #include "../include/pc_game_profile.h"
 
 #define PC_TEX_CACHE_MAX 4096
@@ -764,7 +765,17 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
                 pcLog("vram clut: Gindex=%u bank=%u type=%u first 16 entries (rgba raw): %s", gindex, bank, (unsigned)ph->ImageType, hex);
             }
         }
-        texture = pcRendererLoadTextureRGBA(rgba, ph->ImageWidth, ph->ImageHeight, linear);
+        {
+            int rw = 0, rh = 0;
+            unsigned char* rep = pcTexReplaceLoad(gindex, (unsigned)ph->PictFormat, bank, rgba, (int)ph->ImageWidth, (int)ph->ImageHeight, &rw, &rh);
+            if (rep) {
+                texture = pcRendererLoadTextureRGBA(rep, rw, rh, linear);
+                if (texture) pcRendererSetTextureLogicalSize(texture, (int)ph->ImageWidth, (int)ph->ImageHeight);
+                pcTexReplaceFree(rep);
+            } else {
+                texture = pcRendererLoadTextureRGBA(rgba, ph->ImageWidth, ph->ImageHeight, linear);
+            }
+        }
         free(rgba);
         if (texture == 0) {
             pcRendererBindTexture(0);
