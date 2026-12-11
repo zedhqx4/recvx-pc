@@ -1792,8 +1792,6 @@ void Ps2ShadowDraw()
 // 100% matching! 
 void Ps2ShadowMain0()
 {
-	static const unsigned long shadow_head[8] = { 0x70000003UL, 0x0UL, 0x1000000000008002UL, 0x0EUL, 0x13A00012CUL, 0x4FUL, 0x8000000029UL, 0x43UL };
-
 	Ps2_shadow_vec[0] =  65536.0f;
 	Ps2_shadow_vec[1] =  65536.0f;
 
@@ -1808,8 +1806,6 @@ void Ps2ShadowMain0()
 // 100% matching! 
 void Ps2ShadowMain1()
 {
-	static const unsigned long shadow_tail[6] = { 0x70000002UL, 0x0UL, 0x1000000000008001UL, 0x0EUL, 0x80000000A1UL, 0x43UL };
-
     /* ALPHA_2 = 0x80000000A1 -> Cd - Cs (resta las caras del otro sentido) */
     { static const PcBlendEquation eq = { PC_BLEND_CD, PC_BLEND_CS, PC_BLEND_FIX, PC_BLEND_ZERO, 128 }; pcRendererSetBlend2(&eq); }
     return;

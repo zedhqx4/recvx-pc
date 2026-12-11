@@ -725,7 +725,6 @@ static void save_window(void)
 void pcVideoInit(void)
 {
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL;
-    unsigned char* spr;
     int x = SDL_WINDOWPOS_CENTERED, y = SDL_WINDOWPOS_CENTERED;
 
     if (window != NULL)
@@ -753,19 +752,6 @@ void pcVideoInit(void)
         pcPlatformFatal("SDL_Init failed: %s", SDL_GetError());
     }
     pcOsStartupLog("pcVideoInit: SDL_Init succeeded");
-
-    /* Reserve the PS2's fixed-address scratchpad before creating an OpenGL window/context.
-     * Loading the graphics driver can occupy 0x70000000, which the PS2 code requires. */
-    pcOsStartupLog("pcVideoInit: reserving PS2 scratchpad");
-    spr = pcOsAllocScratchpad();
-
-    if (spr == NULL)
-    {
-        pcOsRelaunchSelf(8);   /* no vuelve si pudo iniciar otra copia; el reparto de memoria cambia en cada arranque */
-        pcOsStartupLog("pcVideoInit: scratchpad reservation failed");
-        pcPlatformFatal("Could not reserve the PS2 scratchpad address range (0x70000000). See recvx.log for the address-space diagnostic.");
-    }
-    pcOsStartupLog("pcVideoInit: scratchpad reservation succeeded");
 
     pcOsStartupLog("pcVideoInit: setting OpenGL attributes");
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);

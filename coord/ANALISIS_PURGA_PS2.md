@@ -37,7 +37,7 @@ Lo que sigue esta separado en: verificado (con la busqueda que lo respalda), no 
 Conteo de llamadas en el codigo del juego (aprox.): `sceMcSync` 17, `sceVu0*` (matematica de vectores) ~40, `sceSif*` ~20, `scePad*` ~25, `sceMc*` ~12, `sceCd*` ~9, `sceSSyn_SetOutputMode` 2.
 - Esas llamadas las implementan `pc_mc.c`, `pc_cdvd.c`, `pc_iop*.c`, `pc_sce_misc.c`. No se pueden quitar sin tocar los sitios de llamada.
 - `sceVu0*` es matematica simple: se podria sustituir por funciones C propias, pero es cosmetico.
-- Declaradas y sin llamadas fuera de su declaracion: `scePadEnd`, `scePadExitPressMode`, `scePadInfoAct`, `sceSdRemoteInit`, `sceVu0FTOI4Vector`, `sceVu0ITOF4Vector`. Candidatas a quitar (riesgo bajo).
+- Declaradas y sin llamadas fuera de su declaracion (corregido: `sceSdRemoteInit` SI se llama, en ps2_sg_sd.c:183, y se queda): `scePadEnd`, `scePadExitPressMode`, `scePadInfoAct`, `sceVu0FTOI4Vector`, `sceVu0ITOF4Vector`. Candidatas a quitar (riesgo bajo).
 
 ## 4. Lo que no se analizo
 
@@ -51,3 +51,11 @@ Conteo de llamadas en el codigo del juego (aprox.): `sceMcSync` 17, `sceVu0*` (m
 1. Scratchpad (seccion 1), por ser la causa de un error real.
 2. Datos y archivos muertos seguros: `shadow_head`/`shadow_tail`, `crt0.s`, los 6 stubs sin uso.
 3. Un grafo de llamadas del codigo del juego para ver funciones sin referencias, antes de borrar nada mas.
+
+## 6. Estado (rama `limpieza-ps2`, 0.9.293)
+
+Hecho en la rama, sin probar en juego ni compilar en MSVC:
+- Quitada la reserva del scratchpad (`pcOsAllocScratchpad`, `pcOsRelaunchSelf`, el bloque en `pcVideoInit`, el texto fatal) y la macro `SPR_ADDR`.
+- Quitadas `shadow_head`/`shadow_tail` de ps2_dummy.c y `src/sce/ee/lib/crt0.s`.
+- Quitados 5 stubs sin llamadas: `scePadEnd`, `scePadExitPressMode`, `scePadInfoAct`, `sceVu0FTOI4Vector`, `sceVu0ITOF4Vector`.
+Criterio para fusionar: arranca, se juega una sesion con salas, videos y menus sin fallos, y el log no muestra errores nuevos.

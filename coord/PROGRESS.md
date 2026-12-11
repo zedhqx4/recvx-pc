@@ -174,3 +174,5 @@ Hallazgos: (1) `cpu_depth_precise=1` no corrige el banding. (2) En `milestone/0.
 - 0.9.292 (optimizacion): si 0x70000000 (scratchpad) esta ocupado por una DLL (p. ej. libusb-1.0.dll cargada por ASLR antes de main), el exe se relanza solo hasta 8 veces (`pcOsRelaunchSelf`, variable RECVX_RELAUNCH) en vez de mostrar el error fatal. Causa de fondo sin resolver: SDL3.dll/libusb se importan estaticamente y cargan antes de poder reservar la direccion; la solucion definitiva seria /DELAYLOAD:SDL3.dll y reservar al inicio de main. Sin compilar en MSVC.
 
 - 0.9.292+docs (optimizacion): analisis de purga PS2 en coord/ANALISIS_PURGA_PS2.md (solo lectura; el scratchpad parece no usarse, sin cambios de codigo).
+
+- 0.9.293 (limpieza-ps2): rama de prueba, quita la reserva del scratchpad en 0x70000000 (y el reintento de 0.9.292), shadow_head/tail, crt0.s, 5 stubs sin uso. Ver coord/ANALISIS_PURGA_PS2.md seccion 6. Si falla se borra la rama; si no, merge a optimizacion.

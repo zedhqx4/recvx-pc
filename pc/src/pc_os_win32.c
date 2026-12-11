@@ -9,7 +9,6 @@
 
 #include "pc_os.h"
 
-/* Scratchpad allocation diagnostics are logged by the platform layer. */
 void pcLog(const char* fmt, ...);
 
 #pragma comment(lib, "winmm.lib")
@@ -58,70 +57,6 @@ void pcOsFiberSwitch(void* fiber)
 void pcOsFiberDelete(void* fiber)
 {
     DeleteFiber(fiber);
-}
-
-/* The PS2 scratchpad (16 KB at 0x70000000) is addressed with literal constants by the game
- * (WORKBASE, DMA tags), so it is placed at that very address. */
-void* pcOsAllocScratchpad(void)
-{
-    const uintptr_t address = (uintptr_t)0x70000000u;
-    void* p = VirtualAlloc((void*)address, 0x4000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-
-    if (p == NULL)
-    {
-        DWORD alloc_error = GetLastError();
-        MEMORY_BASIC_INFORMATION mbi;
-
-        if (VirtualQuery((const void*)address, &mbi, sizeof(mbi)) == sizeof(mbi))
-        {
-            char owner_path[MAX_PATH] = "";
-            HMODULE owner = NULL;
-
-            /* Identify a DLL occupying the requested address when possible. */
-            if ((mbi.AllocationBase != NULL) &&
-                GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                   (LPCSTR)mbi.AllocationBase, &owner))
-            {
-                GetModuleFileNameA(owner, owner_path, sizeof(owner_path));
-            }
-
-            pcLog("scratchpad: VirtualAlloc at 0x70000000 failed (error=%lu); region base=%p allocation=%p size=0x%Ix state=0x%lx type=0x%lx owner=%s",
-                  (unsigned long)alloc_error, mbi.BaseAddress, mbi.AllocationBase, (size_t)mbi.RegionSize,
-                  (unsigned long)mbi.State, (unsigned long)mbi.Type,
-                  owner_path[0] ? owner_path : "(not identified as a loaded DLL)");
-        }
-        else
-        {
-            pcLog("scratchpad: VirtualAlloc at 0x70000000 failed (error=%lu); VirtualQuery failed (error=%lu)",
-                  (unsigned long)alloc_error, (unsigned long)GetLastError());
-        }
-    }
-
-    return p;
-}
-
-int pcOsRelaunchSelf(int max_attempts)
-{
-    char env[16], cmd[4096];
-    int attempt = 0;
-    DWORD n = GetEnvironmentVariableA("RECVX_RELAUNCH", env, sizeof(env));
-    STARTUPINFOA si;
-    PROCESS_INFORMATION pi;
-
-    if (n > 0 && n < sizeof(env)) attempt = atoi(env);
-    if (attempt >= max_attempts) return 0;
-    snprintf(env, sizeof(env), "%d", attempt + 1);
-    SetEnvironmentVariableA("RECVX_RELAUNCH", env);
-    snprintf(cmd, sizeof(cmd), "%s", GetCommandLineA());
-    memset(&si, 0, sizeof(si));
-    si.cb = sizeof(si);
-    memset(&pi, 0, sizeof(pi));
-    pcLog("scratchpad: reintento %d de %d con otra disposicion de memoria", attempt + 1, max_attempts);
-    if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) return 0;
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    ExitProcess(0);
-    return 1;
 }
 
 double pcOsTime(void)

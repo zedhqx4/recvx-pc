@@ -26,10 +26,8 @@ void  sceVu0ScaleVector(sceVu0FVECTOR v0, sceVu0FVECTOR v1, float s);
 float sceVu0InnerProduct(sceVu0FVECTOR v0, sceVu0FVECTOR v1);
 void  sceVu0OuterProduct(sceVu0FVECTOR v0, sceVu0FVECTOR v1, sceVu0FVECTOR v2);
 void  sceVu0Normalize(sceVu0FVECTOR v0, sceVu0FVECTOR v1);
-void  sceVu0ITOF4Vector(sceVu0FVECTOR v0, sceVu0IVECTOR v1);
 void  sceVu0ITOF12Vector(sceVu0FVECTOR v0, sceVu0IVECTOR v1);
 void  sceVu0FTOI0Vector(sceVu0IVECTOR v0, sceVu0FVECTOR v1);
-void  sceVu0FTOI4Vector(sceVu0IVECTOR v0, sceVu0FVECTOR v1);
 
 /* ---- GS texture register layouts (TIM2 picture header fields) ---- */
 typedef struct {
@@ -196,7 +194,6 @@ int sceCdStResume(void);
 
 /* ---- libpad ---- */
 int scePadInit(int mode);
-int scePadEnd(void);
 int scePadPortOpen(int port, int slot, void* addr);
 int scePadPortClose(int port, int slot);
 int scePadRead(int port, int slot, unsigned char* rdata);
@@ -206,10 +203,8 @@ int scePadInfoMode(int port, int slot, int term, int offs);
 int scePadSetMainMode(int port, int slot, int offs, int lock);
 int scePadInfoPressMode(int port, int slot);
 int scePadEnterPressMode(int port, int slot);
-int scePadExitPressMode(int port, int slot);
 int scePadSetActAlign(int port, int slot, const unsigned char* data);
 int scePadSetActDirect(int port, int slot, const unsigned char* data);
-int scePadInfoAct(int port, int slot, int actno, int term);
 
 /* ---- libmc ---- */
 int sceMcInit(void);

@@ -13,7 +13,6 @@
 static int pad_press_mode;
 
 int scePadInit(int mode)                                     { (void)mode; return 1; }
-int scePadEnd(void)                                          { return 1; }
 int scePadPortOpen(int port, int slot, void* addr)           { (void)slot; (void)addr; return port == 0; }
 int scePadPortClose(int port, int slot)                      { (void)port; (void)slot; return 1; }
 int scePadGetState(int port, int slot)                       { (void)slot; return (port == 0) ? 6 : 0; }  /* scePadStateStable */
@@ -21,7 +20,6 @@ int scePadGetReqState(int port, int slot)                    { (void)port; (void
 int scePadSetMainMode(int port, int slot, int offs, int lock) { (void)port; (void)slot; (void)offs; (void)lock; return 1; }
 int scePadInfoPressMode(int port, int slot)                  { (void)port; (void)slot; return 1; }
 int scePadEnterPressMode(int port, int slot)                 { (void)port; (void)slot; pad_press_mode = 1; return 1; }
-int scePadExitPressMode(int port, int slot)                  { (void)port; (void)slot; pad_press_mode = 0; return 1; }
 int scePadSetActAlign(int port, int slot, const unsigned char* data)  { (void)port; (void)slot; (void)data; return 1; }
 int scePadSetActDirect(int port, int slot, const unsigned char* data)
 {
@@ -34,7 +32,6 @@ int scePadSetActDirect(int port, int slot, const unsigned char* data)
 
     return 1;
 }
-int scePadInfoAct(int port, int slot, int actno, int term)   { (void)port; (void)slot; (void)actno; (void)term; return 0; }
 
 int scePadInfoMode(int port, int slot, int term, int offs)
 {
@@ -134,24 +131,10 @@ void sceVu0Normalize(sceVu0FVECTOR v0, sceVu0FVECTOR v1)
     v0[3] = v1[3];
 }
 
-void sceVu0ITOF4Vector(sceVu0FVECTOR v0, sceVu0IVECTOR v1)
-{
-    int i;
-    for (i = 0; i < 4; i++) v0[i] = v1[i] / 16.0f;
-}
-
-
-
 void sceVu0FTOI0Vector(sceVu0IVECTOR v0, sceVu0FVECTOR v1)
 {
     int i;
     for (i = 0; i < 4; i++) v0[i] = (int)v1[i];
-}
-
-void sceVu0FTOI4Vector(sceVu0IVECTOR v0, sceVu0FVECTOR v1)
-{
-    int i;
-    for (i = 0; i < 4; i++) v0[i] = (int)(v1[i] * 16.0f);
 }
 
 /* ------------------------------------------------------------------------------------------- */
