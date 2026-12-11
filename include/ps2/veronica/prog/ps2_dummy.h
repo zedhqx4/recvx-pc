@@ -24,10 +24,6 @@ typedef struct PS2_GS_SAVE
 
 void _builtin_set_imask(int mask);
 void Ps2Init();
-void Ps2LoadModule(char* p);
-void Snd_init();
-void Cd_init();
-void Card_init();
 void PS2_jikken();
 void Ps2AddPrim2D(unsigned long prim, void* dp, unsigned int num);
 void Ps2AddPrim3D(unsigned long prim, void* dp, unsigned int num);

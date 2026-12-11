@@ -40,7 +40,6 @@ float pcVideoWideScale(void);   /* (4/3) / aspect: horizontal squeeze of the 640
 
 /* Disc */
 int   pcCdOpen(void);
-void* pcCdLoadFile(const char* path, unsigned int* size_out);
 
 /* Controller */
 void pcPadInit(void);

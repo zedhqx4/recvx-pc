@@ -44,22 +44,6 @@ void Ps2Init()
     _Make_SinTable();
 }
 
-void Ps2LoadModule(char* p)
-{
-}
-
-void Snd_init()
-{
-}
-
-void Cd_init()
-{
-}
-
-void Card_init()
-{
-}
-
 void PS2_jikken()
 {
     pdGetPeripheral(PDD_PORT_A0);

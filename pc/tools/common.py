@@ -47,8 +47,8 @@ def game_sources():
     """All upstream C sources that make up the US executable."""
     files = sorted(glob.glob(os.path.join(ROOT, "src/ps2/veronica/prog/*.c")))
     files += sorted(glob.glob(os.path.join(ROOT, "src/cri/mwlib/ee/lib/libadxe/*.c")))
-    # ps2_Vu1Scissor2.c is #included by another file, gcc_wrapper.c holds EE soft-float helpers
-    files = [f for f in files if os.path.basename(f) not in ("ps2_Vu1Scissor2.c", "gcc_wrapper.c")]
+    # ps2_Vu1Scissor2.c is #included by another file
+    files = [f for f in files if os.path.basename(f) != "ps2_Vu1Scissor2.c"]
     return [f for f in files if rel(f) not in EXCLUDE]
 
 

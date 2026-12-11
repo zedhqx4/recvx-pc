@@ -569,32 +569,6 @@ static int search_file(const char* path, u_int* lsn, u_int* size)
 }
 
 /* Used by the PC layer to read files from the disc by name. Returns malloc'd data. */
-void* pcCdLoadFile(const char* path, u_int* size_out)
-{
-    u_int lsn, size;
-    void* buf;
-
-    if (!search_file(path, &lsn, &size))
-    {
-        return NULL;
-    }
-
-    buf = malloc(((size + SECTOR - 1) / SECTOR) * SECTOR);
-
-    if (!read_sectors(lsn, (size + SECTOR - 1) / SECTOR, buf))
-    {
-        free(buf);
-        return NULL;
-    }
-
-    if (size_out != NULL)
-    {
-        *size_out = size;
-    }
-
-    return buf;
-}
-
 int sceCdInit(int mode)
 {
     if (mode == SCECdEXIT)
@@ -603,12 +577,6 @@ int sceCdInit(int mode)
     }
 
     return pcCdOpen();
-}
-
-int sceCdMmode(int media)
-{
-    (void)media;
-    return 1;
 }
 
 int sceCdSearchFile(sceCdlFILE* fp, const char* name)
@@ -682,16 +650,6 @@ int sceCdPause(void)
     return 1;
 }
 
-int sceCdStandby(void)
-{
-    return 1;
-}
-
-int sceCdGetDiskType(void)
-{
-    return SCECdPS2DVD;
-}
-
 static unsigned char to_bcd(int v)
 {
     return (unsigned char)(((v / 10) << 4) | (v % 10));
@@ -727,52 +685,6 @@ int sceCdStStart(u_int lsn, sceCdRMode* mode)
     (void)mode;
     st_lsn = lsn;
     st_active = 1;
-    return 1;
-}
-
-int sceCdStRead(u_int sectors, u_int* buf, u_int mode, u_int* err)
-{
-    (void)mode;
-
-    if (!st_active || !read_sectors(st_lsn, sectors, buf))
-    {
-        if (err != NULL)
-        {
-            *err = SCECdErREAD;
-        }
-
-        return 0;
-    }
-
-    st_lsn += sectors;
-
-    if (err != NULL)
-    {
-        *err = SCECdErNO;
-    }
-
-    return sectors;
-}
-
-int sceCdStStop(void)
-{
-    st_active = 0;
-    return 1;
-}
-
-int sceCdStSeek(u_int lsn)
-{
-    st_lsn = lsn;
-    return 1;
-}
-
-int sceCdStPause(void)
-{
-    return 1;
-}
-
-int sceCdStResume(void)
-{
     return 1;
 }
 

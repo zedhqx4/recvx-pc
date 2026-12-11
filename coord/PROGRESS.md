@@ -180,3 +180,5 @@ Hallazgos: (1) `cpu_depth_precise=1` no corrige el banding. (2) En `milestone/0.
 - limpieza-ps2: pc/tools/scan_spr.py (escaner de direcciones de scratchpad en los datos del juego), ver ANALISIS_PURGA_PS2.md seccion 7.
 
 - limpieza-ps2: resultado del escaner (ANALISIS_PURGA_PS2.md seccion 8): sin referencias reales al scratchpad en datos legibles.
+
+- 0.9.294 (limpieza-ps2): borra 28 archivos no compilados (JPN, users, cri/ps2, src/*.c, gcc_wrapper.c) y 39 shims del SDK sin llamadas en pc/src (+31 prototipos). Ver ANALISIS_PURGA_PS2.md seccion 9.

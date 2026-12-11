@@ -72,3 +72,12 @@ Salida: 88 archivos, 77 con coincidencias (lista del usuario, `listascratchpadqu
 - **SLUS_201.84** (el ejecutable de PS2): la palabra `0x700014A9` y parecidas son instrucciones MMI del R5900 (opcode 0x1C, byte alto 0x70), no direcciones. El port se compila desde el fuente C y no usa ese ELF.
 - Las marcas TAG (95 en el log por el tope de 20 lineas por archivo) son falsos positivos del heuristico: ej. ITEM1.AFS +0x9EE39C es la secuencia `0b000050 0b000060 0b000070`.
 No aparece ninguna referencia real al scratchpad en datos legibles. Limites: lo que viene comprimido (salas .rdx) no se pudo ver; el criterio TAG es debil. La prueba que falta es jugar la rama limpieza-ps2.
+
+## 9. Tanda 2 y 3 de la purga (rama limpieza-ps2, 0.9.294)
+
+**Tanda 2, archivos que no se compilan ni se incluyen** (verificado por nombre en todo `#include`, y la lista de fuentes del build): `src/JPN`, `src/users`, `src/cri/ps2` (marcadores `{}` de la decompilacion del IOP), `src/{atick,putsts,sdd_com,tq,tsnddrv}.c`, `src/ps2/veronica/prog/gcc_wrapper.c` (+ su exclusion en `pc/tools/common.py`). 28 archivos.
+
+**Tanda 3, shims del SDK sin ninguna llamada** (criterio: el nombre solo aparece en su definicion y en su prototipo, sin comentarios) en la capa del port: 39 funciones y 31 prototipos. `pc_adx_rna.c` (ADXRNA_Start/Stop/GetStat/SetStartSmpl/ClearBuf), `pc_cdvd.c` (pcCdLoadFile, sceCdMmode/Standby/GetDiskType/StRead/StStop/StSeek/StPause/StResume), `pc_iop.c` (sceSifInitRpc/RebootIop/SyncIop/InitIopHeap/LoadModule/FreeIopHeap/CheckStatRpc, sceFsReset), `pc_kernel.c` (TerminateThread, RotateThreadReadyQueue, WakeupThread, DeleteSema, ReferSemaStatus, Release/iReleaseAlarm, RemoveIntcHandler, DIntr, EIntr, iSyncDCache, iInvalidDCache), `pc_mc.c` (sceMcDelete), `pc_system.c` (Ps2LoadModule, Snd_init, Cd_init, Card_init).
+Comprobacion: `gcc -fsyntax-only` sobre cada archivo da el mismo numero de errores que antes (los errores previos vienen de los stubs de SDL locales) y no aparecen avisos nuevos de funcion o variable sin usar. Sin compilar en MSVC.
+
+**Pendiente (no tocado, no se puede comprobar aqui):** ~190 funciones sin llamadas en el codigo del juego y en `libadxe` (la mayoria API de la biblioteca CRI: adx_tlk 35, adx_bsc 16, adx_amp 13, lsc 13, sjr_clt 13, adx_sjd 11, adx_stmc 10...), y en el juego `pdVibMx*`, `UncAddr`, `DisplayOptionPlateLevel0-3`, `ExecuteMemoryCardStandby`, etc. Son codigo compilado del juego: borrarlos sin MSVC es arriesgado; mejor tras confirmar que el build de esta rama pasa.

@@ -361,22 +361,6 @@ int sceMcFormat(int port, int slot)
     return finish(16, (port == 0) ? 0 : -10);
 }
 
-int sceMcDelete(int port, int slot, const char* name)
-{
-    char path[1200];
-
-    (void)slot;
-
-    if (port != 0)
-    {
-        return finish(15, -10);
-    }
-
-    host_path(name, path, sizeof(path));
-
-    return finish(15, ((remove(path) == 0) || (_rmdir(path) == 0)) ? 0 : -4);
-}
-
 static void set_time(sceMcTblGetDir* e, time_t t)
 {
     struct tm* tm = localtime(&t);

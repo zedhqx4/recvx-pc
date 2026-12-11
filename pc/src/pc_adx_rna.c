@@ -88,17 +88,6 @@ void ADXRNA_Destroy(ADXRNA rna)
     r->used = 0;
 }
 
-void ADXRNA_Start(ADXRNA rna)
-{
-    (void)rna;
-}
-
-void ADXRNA_Stop(ADXRNA rna)
-{
-    ADXRNA_SetTransSw(rna, 0);
-    ADXRNA_SetPlaySw(rna, 0);
-}
-
 void ADXRNA_SetTransSw(ADXRNA rna, Sint32 sw)
 {
     ((PcRna*)rna)->trnsw = sw;
@@ -154,12 +143,6 @@ Sint32 ADXRNA_GetNumData(ADXRNA rna)
 Sint32 ADXRNA_GetNumRoom(ADXRNA rna)
 {
     return sj_samples(((PcRna*)rna)->sj[0], 0);
-}
-
-Sint32 ADXRNA_GetStat(ADXRNA rna)
-{
-    (void)rna;
-    return 0;
 }
 
 /* Move up to n samples per channel out of the stream joints (into pcAudio). */
@@ -242,11 +225,6 @@ void ADXRNA_ExecServer(void)
     }
 }
 
-void ADXRNA_SetStartSmpl(ADXRNA rna, Sint32 nsmpl)
-{
-    (void)rna; (void)nsmpl;
-}
-
 void ADXRNA_SetNumChan(ADXRNA rna, Sint32 nch)
 {
     ((PcRna*)rna)->nch = nch;
@@ -317,9 +295,4 @@ Sint32 ADXRNA_SetStmHdInfo(ADXRNA rna, void* snddat)
 {
     (void)rna; (void)snddat;
     return 0;
-}
-
-void ADXRNA_ClearBuf(ADXRNA rna)
-{
-    pcAudioFlushVoice(((PcRna*)rna)->voice);
 }

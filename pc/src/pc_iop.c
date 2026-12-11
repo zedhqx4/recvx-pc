@@ -73,19 +73,6 @@ static PcIopRpcHandler find_service(u_int id)
 
 /* ------------------------------------------------------------------------------------------- */
 
-int  sceSifInitRpc(unsigned int mode)            { (void)mode; return 0; }
-int  sceSifRebootIop(const char* img)            { (void)img; return 1; }
-int  sceSifSyncIop(void)                         { return 1; }
-int  sceSifInitIopHeap(void)                     { return 0; }
-int  sceFsReset(void)                            { return 0; }
-
-int sceSifLoadModule(const char* path, int args, const char* argp)
-{
-    (void)args; (void)argp;
-    pcLog("IOP module (replaced on PC): %s", path);
-    return 0;
-}
-
 void* sceSifAllocIopHeap(int size)
 {
     u_int addr = (heap_next + 63) & ~63u;
@@ -100,12 +87,6 @@ void* sceSifAllocIopHeap(int size)
     memset(&pcIopRam[addr], 0, size);
 
     return (void*)(size_t)addr;
-}
-
-int sceSifFreeIopHeap(void* p)
-{
-    (void)p;   /* bump allocator; the game allocates once at startup */
-    return 0;
 }
 
 int sceSifBindRpc(sceSifClientData* c, unsigned int request, unsigned int mode)
@@ -147,12 +128,6 @@ int sceSifCallRpc(sceSifClientData* c, unsigned int fno, unsigned int mode, void
         end_func(end_para);
     }
 
-    return 0;
-}
-
-int sceSifCheckStatRpc(sceSifClientData* cd)
-{
-    (void)cd;
     return 0;
 }
 

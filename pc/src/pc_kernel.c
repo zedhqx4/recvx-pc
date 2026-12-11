@@ -545,18 +545,6 @@ int DeleteThread(int thid)
     return thid;
 }
 
-int TerminateThread(int thid)
-{
-    if ((thid == cur_tid) || !threads[thid].used)
-    {
-        return -1;
-    }
-
-    threads[thid].dormant = 1;
-
-    return thid;
-}
-
 int GetThreadId(void)
 {
     kernel_init();
@@ -636,23 +624,6 @@ int ChangeThreadPriority(int thid, int prio)
     return 0;
 }
 
-int RotateThreadReadyQueue(int prio)
-{
-    kernel_init();
-
-    if (threads[cur_tid].prio == prio)
-    {
-        threads[cur_tid].seq = ++seq_counter;
-    }
-
-    if (!in_interrupt)
-    {
-        pcKernelReschedule();
-    }
-
-    return 0;
-}
-
 int SleepThread(void)
 {
     PcThread* t;
@@ -693,18 +664,6 @@ static int wakeup(int thid)
     }
 
     return thid;
-}
-
-int WakeupThread(int thid)
-{
-    int r;
-
-    kernel_init();
-
-    r = wakeup(thid);
-    check_preempt();
-
-    return r;
 }
 
 int iWakeupThread(int thid)
@@ -771,29 +730,6 @@ int CreateSema(struct SemaParam* param)
     }
 
     return -1;
-}
-
-int DeleteSema(int semid)
-{
-    int i;
-
-    if (!semas[semid].used)
-    {
-        return -1;
-    }
-
-    /* release anything still waiting */
-    for (i = 1; i < MAX_THREADS; i++)
-    {
-        if (threads[i].used && (threads[i].waiting == WAIT_SEMA) && (threads[i].wait_id == semid))
-        {
-            threads[i].waiting = WAIT_NONE;
-        }
-    }
-
-    semas[semid].used = 0;
-
-    return semid;
 }
 
 static int signal_sema(int semid)
@@ -887,33 +823,6 @@ int PollSema(int semid)
     return semid;
 }
 
-int ReferSemaStatus(int semid, struct SemaParam* info)
-{
-    int i, waiting = 0;
-
-    if (!semas[semid].used)
-    {
-        return -1;
-    }
-
-    for (i = 1; i < MAX_THREADS; i++)
-    {
-        if (threads[i].used && (threads[i].waiting == WAIT_SEMA) && (threads[i].wait_id == semid))
-        {
-            waiting++;
-        }
-    }
-
-    info->currentCount = semas[semid].count;
-    info->maxCount = semas[semid].max;
-    info->initCount = semas[semid].init;
-    info->numWaitThreads = waiting;
-    info->attr = semas[semid].attr;
-    info->option = semas[semid].option;
-
-    return semid;
-}
-
 /* ------------------------------------------------------------------------------------------- */
 /* alarms and interrupt handlers */
 
@@ -945,23 +854,6 @@ int SetAlarm(unsigned short time, void (*handler)(int, unsigned short, void*), v
     return iSetAlarm(time, handler, arg);
 }
 
-int iReleaseAlarm(int alarm_id)
-{
-    if ((alarm_id < 1) || (alarm_id > MAX_ALARMS) || !alarms[alarm_id - 1].used)
-    {
-        return -1;
-    }
-
-    alarms[alarm_id - 1].used = 0;
-
-    return alarm_id;
-}
-
-int ReleaseAlarm(int alarm_id)
-{
-    return iReleaseAlarm(alarm_id);
-}
-
 int AddIntcHandler(int cause, int (*handler)(int), int next)
 {
     int k;
@@ -980,18 +872,6 @@ int AddIntcHandler(int cause, int (*handler)(int), int next)
     }
 
     return -1;
-}
-
-int RemoveIntcHandler(int cause, int hid)
-{
-    if ((hid < 1) || (hid > MAX_INTC))
-    {
-        return -1;
-    }
-
-    intc_handlers[cause & 15][hid - 1].handler = NULL;
-
-    return 0;
 }
 
 int EnableIntc(int cause)
@@ -1015,16 +895,6 @@ int DisableIntc(int cause)
 int ExitHandler(void)
 {
     return 0;
-}
-
-int DIntr(void)
-{
-    return 1;
-}
-
-int EIntr(void)
-{
-    return 1;
 }
 
 int (*pcKernelSetVblankCallback(int (*func)(int)))(int)
@@ -1057,9 +927,6 @@ void pcKernelWaitVblank(void)
 void FlushCache(int op)                     { (void)op; }
 void SyncDCache(void* start, void* end)     { (void)start; (void)end; }
 void InvalidDCache(void* start, void* end)  { (void)start; (void)end; }
-void iSyncDCache(void* start, void* end)    { (void)start; (void)end; }
-void iInvalidDCache(void* start, void* end) { (void)start; (void)end; }
-
 char _gp[4];
 
 /* EE timer 0 as the game configures it (bus clock / 256, ~576 kHz) */
