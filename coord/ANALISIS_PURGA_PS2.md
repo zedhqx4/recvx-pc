@@ -1,0 +1,53 @@
+# Analisis para la purga de codigo PS2 (solo lectura, sin cambios de codigo)
+
+Fecha: 2026-12-11, rama `optimizacion` (0.9.292). Hecho por lectura y busquedas en el codigo; nada se compilo ni se probo en juego.
+Lo que sigue esta separado en: verificado (con la busqueda que lo respalda), no verificado, y orden propuesto.
+
+## 1. Scratchpad (0x70000000)
+
+**Verificado**
+- `pcOsAllocScratchpad()` (pc/src/pc_os_win32.c) reserva 16 KB en 0x70000000 y `pcVideoInit` (pc/src/pc_platform.c ~756-768) solo comprueba que el puntero no sea NULL: la variable `spr` no se usa en ningun otro sitio.
+- `SPR_ADDR` (include/ps2/veronica/prog/macros.h:27) esta definida y no la usa nadie en todo el arbol.
+- Busqueda de constantes `0x70xxxxxx` en src/include/pc: solo aparecen
+  - `en19.c:422`: `fwP->status |= 0x70000000` (mascara de banderas de un campo de estado, no una direccion);
+  - `ps2_dummy.c:1795` y `:1811`: `shadow_head`/`shadow_tail` (primera palabra `0x70000003`/`0x70000002`). Son tablas `static const` que ya no se leen: `Ps2ShadowMain0/1` solo usan `pcRendererSetBlend2` y los comentarios describen su contenido (ZBUF_2, ALPHA_2). Son datos muertos.
+- `ps2_dummy.c:487` ya dice que la ruta 2D nativa no usa "GIF tag, scratchpad DMA, GS register write" y `coord/reports/G3.md` marca la semantica fisica del EE como muerta en PC.
+- No hay referencias a `sceDma*`, `DmaChan`, `sceVif*`, `sceGif*` en el codigo del juego. `FlushCache`/`SyncDCache` existen como funciones vacias en `pc_kernel.c:1057-1060` (se llaman en adxwrap.c, system.c, ps2_sg_sd.c, dtr.c, dtx.c).
+
+**Por que importa:** esa reserva es la causa del error fatal de `libusb-1.0.dll` sobre 0x70000000 (0.9.292 lo parcha con reintentos). Si el scratchpad no se usa, quitarlo elimina la clase de error completa.
+
+**No verificado**
+- Que ninguna ruta lea/escriba esa direccion con una aritmetica que mi busqueda no vea (punteros calculados en tiempo de ejecucion). Falta una prueba real: arrancar y jugar un rato con la reserva desactivada.
+- Si algun codigo del juego toma una direccion de tipo SPR de un campo de datos de los modelos.
+
+**Plan propuesto (en este orden)**
+1. Hacer la reserva no fatal: si falla, solo log. Probar una sesion normal. Si no pasa nada, 
+2. Borrar: `pcOsAllocScratchpad`, `pcOsRelaunchSelf`, el bloque en `pcVideoInit`, `SPR_ADDR`, el texto fatal y `shadow_head`/`shadow_tail`.
+
+## 2. Estructura del codigo PS2
+
+- `TARGET_PC`: solo 4 usos; no hay bloques `#if 0` ni ensamblador en linea en el codigo del juego. Las ramas PS2 ya se retiraron: lo que queda por purgar es por funcion o archivo, no por `#ifdef`.
+- `src/sce/ee/lib/crt0.s` (125 lineas): no entra en la compilacion (el build solo toma `*.c`). Candidato a borrar.
+- `vsm/ps2_vu0.vsm` y `vsm/ps2_vu1.vsm`: microcodigo VU de referencia. El port lo reescribio en C (pc/src/vu). Se conservan como referencia de validacion; no se compilan.
+- `ps2_Vu1Scissor2.c` se excluye de la lista de fuentes porque otro archivo lo incluye; `gcc_wrapper.c` (helpers de coma flotante del EE) tambien se excluye. No son codigo muerto del todo.
+- `ps2_Vu1Strip.c` (916 lineas): sus funciones auxiliares tienen llamadas externas, asi que esta en uso.
+
+## 3. API del SDK de PS2 que el juego aun llama (frontera del port)
+
+Conteo de llamadas en el codigo del juego (aprox.): `sceMcSync` 17, `sceVu0*` (matematica de vectores) ~40, `sceSif*` ~20, `scePad*` ~25, `sceMc*` ~12, `sceCd*` ~9, `sceSSyn_SetOutputMode` 2.
+- Esas llamadas las implementan `pc_mc.c`, `pc_cdvd.c`, `pc_iop*.c`, `pc_sce_misc.c`. No se pueden quitar sin tocar los sitios de llamada.
+- `sceVu0*` es matematica simple: se podria sustituir por funciones C propias, pero es cosmetico.
+- Declaradas y sin llamadas fuera de su declaracion: `scePadEnd`, `scePadExitPressMode`, `scePadInfoAct`, `sceSdRemoteInit`, `sceVu0FTOI4Vector`, `sceVu0ITOF4Vector`. Candidatas a quitar (riesgo bajo).
+
+## 4. Lo que no se analizo
+
+- Codigo muerto dentro de los 153 archivos de `src/ps2/veronica/prog` (hay logica real del juego; requiere un grafo de llamadas).
+- La emulacion del IOP/SPU (`pc_iop_tsnddrv.c`, 1604 lineas) y las bibliotecas CRI.
+- Tipos y structs de GS en `types.h` (`sceGsTex0`, `sceGsTex1`) que aun se usan en las cabeceras de texturas TIM2.
+- Cuanto se podria quitar de `pc_renderer.c` (2753 lineas) y `pc_platform.c` (2062).
+
+## 5. Orden sugerido
+
+1. Scratchpad (seccion 1), por ser la causa de un error real.
+2. Datos y archivos muertos seguros: `shadow_head`/`shadow_tail`, `crt0.s`, los 6 stubs sin uso.
+3. Un grafo de llamadas del codigo del juego para ver funciones sin referencias, antes de borrar nada mas.
