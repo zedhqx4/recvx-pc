@@ -160,3 +160,7 @@ Hallazgos: (1) `cpu_depth_precise=1` no corrige el banding. (2) En `milestone/0.
 - `color_buffer_bits=16` (RGBA16F) ya mejora el banding del pasillo y con `present_dither=1` desaparece. El usuario vio un defecto visual con depth_q_models=1; se retira.
 - El banding se debia a redondeos de 8 bits acumulados entre capas, no solo a la formula de profundidad (hipotesis: la formula GC cambiaba cuantas pasadas se aplican).
 - Pendiente: medir el coste de RGBA16F en la GTX 1050 Ti. `color_buffer_bits=10` no existe (solo 8 o 16).
+
+## 2026-12-10: 0.9.288 limpieza
+- Se retiran `cpu_depth_precise` y `zspace_log` (no arreglaron nada). `ps2_dummy.c` y `pc_renderer.h` quedan identicos a milestone/0.9.277.
+- Queda en optimizacion sobre el milestone: `color_buffer_bits=16` (con vuelta a RGBA8 si la GPU no lo admite), `present_dither` y `present_ntsc`.

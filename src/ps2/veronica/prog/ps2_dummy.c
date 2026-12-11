@@ -1041,14 +1041,6 @@ static void pcSubmitPrepared3D(unsigned long prim, const void* data, unsigned in
         vertices[i].x = (float)(int32_t)d[8] / 16.0f - 1728.0f;
         vertices[i].y = (float)(int32_t)d[9] / 16.0f - 1808.0f;
         vertices[i].z = pcRendererDepthFromGsZ(gs_z[i]);
-        if (pcRendererCpuDepthPrecise()) {               /* cpu_depth_precise: Z desde la Q sin truncar; gs_z (orden del OT) no cambia */
-            /* el sprite de la GS usa la Z del SEGUNDO vertice para todo el rectangulo (como el empaquetador original) */
-            const unsigned int jv = (i | 1u) < count ? (i | 1u) : i;
-            float qq = source[((int)jv - (int)i) * 12 + 2], zz;
-            if (qq > -1e-9f && qq < 1e-9f) qq = 1e-9f;
-            zz = -Ps2_zbuff_a + qq * -Ps2_zbuff_b;
-            vertices[i].z = pcRendererDepthFromGsZ(zz < 0.0f ? 0.0f : zz > 65534.0f ? 65534.0f : zz);
-        }
         vertices[i].r = fminf(fmaxf(r / 255.0f, 0.0f), 1.0f);
         vertices[i].g = fminf(fmaxf(g / 255.0f, 0.0f), 1.0f);
         vertices[i].b = fminf(fmaxf(b / 255.0f, 0.0f), 1.0f);
@@ -1208,7 +1200,7 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
 
     for (i = 0; i < count; i++, rec += 12) {
         uint32_t flags;
-        float q = rec[2], sz, zc, zfrac = 0.0f;
+        float q = rec[2], sz, zc;
 
         memcpy(&flags, &rec[3], sizeof(flags));
         /* Filtro de recorte del VU0 original (pcPs2Prim3DCore): un vertice fuera de la ventana de 4096 (+-2047 alrededor de
@@ -1263,7 +1255,6 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
 
         sz = -Ps2_zbuff_a + q * -Ps2_zbuff_b;           /* Z de la GS: afin en Q, por eso el recorte homogeneo es exacto */
         zc = sz < 0.0f ? 0.0f : sz > 65534.0f ? 65534.0f : sz;
-        zfrac = zc;                                     /* sin truncar, para cpu_depth_precise */
         zc = floorf(zc);                                /* Z de 32 bits entero (FTOI0): se trunca, no se redondea */
         gs_z[i] = zc;
         zsum += zc;
@@ -1274,7 +1265,7 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
         /* Z de la GS con el MISMO fijado por vertice que el empaquetador original (0..65534): lo que quedaba mas cerca que el
          * plano cercano se dibujaba aplastado contra el, no recortado. Con el Z sin fijar (0.9.123-125) la GPU recortaba la
          * geometria cercana: escaleras de la pantalla de carga (z = -0.27) desaparecian. */
-        vertices[i].z = pcRendererDepthFromGsZ(pcRendererCpuDepthPrecise() ? zfrac : zc);
+        vertices[i].z = pcRendererDepthFromGsZ(zc);
         vertices[i].q = q;
         vertices[i].u = rec[0] / q * tex_width;         /* S = U*Q: con la interpolacion de la GPU ya no se divide por Q */
         vertices[i].v = rec[1] / q * tex_height;

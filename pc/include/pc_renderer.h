@@ -54,8 +54,6 @@ float pcRendererDepthFromViewZ(float view_z);
 float pcRendererDepthFromReciprocalZ(float reciprocal_z);
 /* GS Z (0..65534, bigger = nearer, as written by the VU0 packer) -> GL depth (0 = nearest). */
 float pcRendererDepthFromGsZ(float gs_z);
-/* INI cpu_depth_precise: 1 = la Z de vertice de los draws preparados en la CPU no se trunca. */
-int pcRendererCpuDepthPrecise(void);
 void pcRendererSetProjection(float projection, float aspect_w, float aspect_h,
                              float offset_x, float offset_y, float near_clip, float far_clip);
 void pcRendererSetRenderScale(float scale_x, float scale_y);
