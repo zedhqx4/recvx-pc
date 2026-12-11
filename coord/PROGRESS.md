@@ -176,3 +176,5 @@ Hallazgos: (1) `cpu_depth_precise=1` no corrige el banding. (2) En `milestone/0.
 - 0.9.292+docs (optimizacion): analisis de purga PS2 en coord/ANALISIS_PURGA_PS2.md (solo lectura; el scratchpad parece no usarse, sin cambios de codigo).
 
 - 0.9.293 (limpieza-ps2): rama de prueba, quita la reserva del scratchpad en 0x70000000 (y el reintento de 0.9.292), shadow_head/tail, crt0.s, 5 stubs sin uso. Ver coord/ANALISIS_PURGA_PS2.md seccion 6. Si falla se borra la rama; si no, merge a optimizacion.
+
+- limpieza-ps2: pc/tools/scan_spr.py (escaner de direcciones de scratchpad en los datos del juego), ver ANALISIS_PURGA_PS2.md seccion 7.

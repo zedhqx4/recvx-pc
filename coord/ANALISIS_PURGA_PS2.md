@@ -59,3 +59,7 @@ Hecho en la rama, sin probar en juego ni compilar en MSVC:
 - Quitadas `shadow_head`/`shadow_tail` de ps2_dummy.c y `src/sce/ee/lib/crt0.s`.
 - Quitados 5 stubs sin llamadas: `scePadEnd`, `scePadExitPressMode`, `scePadInfoAct`, `sceVu0FTOI4Vector`, `sceVu0ITOF4Vector`.
 Criterio para fusionar: arranca, se juega una sesion con salas, videos y menus sin fallos, y el log no muestra errores nuevos.
+
+## 7. Escaner de datos del juego
+
+`pc/tools/scan_spr.py <carpeta|archivo>...` busca palabras de 32 bits alineadas entre 0x70000000 y 0x70003FFF en los archivos extraidos del juego y las lista por archivo, con una marca TAG si parecen la mitad alta de una etiqueta DMA. Probado solo con archivos sinteticos (50 MB en ~1 s; en datos aleatorios salen ~1 coincidencia por MB y 0 marcas TAG). No descomprime nada: las salas `.rdx` y lo empaquetado dentro de los `.AFS` no se ven; ahi la prueba real es el log de fallos de la rama.
