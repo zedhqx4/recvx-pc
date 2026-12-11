@@ -168,3 +168,5 @@ Hallazgos: (1) `cpu_depth_precise=1` no corrige el banding. (2) En `milestone/0.
 - 0.9.289 (optimizacion): `tex_replace=1` opt-in, carpeta `textures/`, ver DEVELOPMENT_LOG. Archivos nuevos: pc/src/pc_texreplace.c, pc/include/pc_texreplace.h, pc/third_party/stb_image.h (v2.34, dominio publico/MIT). Gancho en pc_texture.c tras debug_dump_texture; `pcRendererSetTextureLogicalSize` conserva el tamano original para los UV 2D. Sin compilar en MSVC ni probado en juego (pc_texture.c no se puede revisar con gcc aqui).
 
 - 0.9.290 (optimizacion): arregla build MSVC de pc_texreplace.c (en NATIVE_LONG de pc/tools/common.py + STBI_NO_SIMD); `units_si=1` separa la textura de estado (g2147683652_f7) de `tex_replace`.
+
+- 0.9.291 (optimizacion): el filtro premultiplicado 2D (texelFetch) usa el tamano real de la textura (textureSize) y no el logico, para que un reemplazo HD no se vea recortado; `textures/` se busca junto al exe (pcPlatformExeDir); units_si loguea si no encuentra el archivo.

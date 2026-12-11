@@ -51,10 +51,11 @@ static unsigned char* try_load(unsigned int g, unsigned int f, unsigned int bank
     int pass, e;
     for (pass = 0; pass < 2; pass++) {
         for (e = 0; e < 4; e++) {
-            char path[160];
+            char path[1100], dir[900];
             FILE* fp;
-            if (pass == 0) snprintf(path, sizeof path, "textures/g%u_f%u_b%u.%s", g, f, bank, ext[e]);
-            else snprintf(path, sizeof path, "textures/g%u_f%u.%s", g, f, ext[e]);
+            pcPlatformExeDir(dir, sizeof dir);   /* junto al exe, no relativo al directorio de trabajo */
+            if (pass == 0) snprintf(path, sizeof path, "%s/textures/g%u_f%u_b%u.%s", dir, g, f, bank, ext[e]);
+            else snprintf(path, sizeof path, "%s/textures/g%u_f%u.%s", dir, g, f, ext[e]);
             fp = fopen(path, "rb");
             if (fp) {
                 int comp = 0;
@@ -77,7 +78,7 @@ unsigned char* pcTexReplaceLoad(unsigned int gindex, unsigned int pict_format, u
                                 const unsigned char* orig_rgba, int orig_w, int orig_h, int* out_w, int* out_h)
 {
     int w = 0, h = 0, has_alpha = 0;
-    char used[160];
+    char used[1100];
     unsigned char* px;
     int is_si = gindex == SI_GINDEX && pict_format == SI_FORMAT;
     if (enabled < 0) {
@@ -89,7 +90,11 @@ unsigned char* pcTexReplaceLoad(unsigned int gindex, unsigned int pict_format, u
     if (!(is_si ? si_enabled : enabled) || !orig_rgba || orig_w <= 0 || orig_h <= 0) return NULL;
     if (memo_absent(gindex, pict_format, bank)) return NULL;
     px = try_load(gindex, pict_format, bank, &w, &h, &has_alpha, used, sizeof used);
-    if (!px) { memo_set_absent(gindex, pict_format, bank); return NULL; }
+    if (!px) {
+        memo_set_absent(gindex, pict_format, bank);
+        if (is_si) pcLog("units_si: no se encontro textures/g%u_f%u[_b%u].(png|jpg|bmp|tga) junto al exe", gindex, pict_format, bank);
+        return NULL;
+    }
     if (!has_alpha) {
         int x, y;
         for (y = 0; y < h; y++) {

@@ -198,7 +198,7 @@ static const char* fragment_shader =
     /* Filtro bilineal premultiplicado (piezas 2D con ui_premul): GL mezcla RGB y alfa por separado, asi que junto a un texel alfa 0 con RGB negro
      * una linea clara se oscurece como (1-t)^2 en vez de (1-t) y sale un halo al ampliar. Ponderando el color por el alfa de cada texel el borde
      * queda como en un emulador DC/GC; en el centro de un texel (1x) el resultado es identico al de texture(). */
-    "    if(uUiPremul!=0 && uTextureAlpha!=0){ vec2 tp=uv-vec2(0.5); vec2 f=fract(tp); ivec2 i0=ivec2(floor(tp)); ivec2 ts=ivec2(uTextureSize)-ivec2(1);\n"
+    "    if(uUiPremul!=0 && uTextureAlpha!=0){ vec2 rs=vec2(textureSize(uTexture,0)); uv*=rs/uTextureSize; vec2 tp=uv-vec2(0.5); vec2 f=fract(tp); ivec2 i0=ivec2(floor(tp)); ivec2 ts=ivec2(rs)-ivec2(1);\n"
     "      vec4 a=texelFetch(uTexture,clamp(i0,ivec2(0),ts),0); vec4 b=texelFetch(uTexture,clamp(i0+ivec2(1,0),ivec2(0),ts),0);\n"
     "      vec4 d=texelFetch(uTexture,clamp(i0+ivec2(0,1),ivec2(0),ts),0); vec4 e=texelFetch(uTexture,clamp(i0+ivec2(1,1),ivec2(0),ts),0);\n"
     "      float wa=(1.0-f.x)*(1.0-f.y), wb=f.x*(1.0-f.y), wd=(1.0-f.x)*f.y, we=f.x*f.y;\n"
