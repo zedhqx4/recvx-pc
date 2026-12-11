@@ -13,6 +13,7 @@
 #define STBI_ONLY_JPEG
 #define STBI_ONLY_BMP
 #define STBI_ONLY_TGA
+#define STBI_NO_SIMD
 #define STBI_NO_STDIO_FAILURE_STRINGS
 #include "../third_party/stb_image.h"
 
@@ -22,6 +23,11 @@ typedef struct { unsigned int g, f, bank; int absent; } TexReplaceMemo;
 static TexReplaceMemo memo[TR_MEMO];
 static int memo_count;
 static int enabled = -1;
+static int si_enabled = -1;
+
+/* Textura de la pantalla de estado (altura y peso): el cambio a unidades SI es una opcion propia (units_si) y no depende de tex_replace. */
+#define SI_GINDEX 2147683652u
+#define SI_FORMAT 7u
 
 static int memo_absent(unsigned int g, unsigned int f, unsigned int bank)
 {
@@ -73,11 +79,14 @@ unsigned char* pcTexReplaceLoad(unsigned int gindex, unsigned int pict_format, u
     int w = 0, h = 0, has_alpha = 0;
     char used[160];
     unsigned char* px;
+    int is_si = gindex == SI_GINDEX && pict_format == SI_FORMAT;
     if (enabled < 0) {
         enabled = pcIniGetInt("tex_replace", 0) != 0;
+        si_enabled = pcIniGetInt("units_si", 0) != 0;
         if (enabled) pcLog("tex_replace=1: carpeta textures/ (g<Gindex>_f<PictFormat>.png|jpg|bmp|tga)");
+        if (si_enabled) pcLog("units_si=1: pantalla de estado en unidades SI (textures/g%u_f%u.*)", SI_GINDEX, SI_FORMAT);
     }
-    if (!enabled || !orig_rgba || orig_w <= 0 || orig_h <= 0) return NULL;
+    if (!(is_si ? si_enabled : enabled) || !orig_rgba || orig_w <= 0 || orig_h <= 0) return NULL;
     if (memo_absent(gindex, pict_format, bank)) return NULL;
     px = try_load(gindex, pict_format, bank, &w, &h, &has_alpha, used, sizeof used);
     if (!px) { memo_set_absent(gindex, pict_format, bank); return NULL; }
