@@ -63,3 +63,12 @@ Criterio para fusionar: arranca, se juega una sesion con salas, videos y menus s
 ## 7. Escaner de datos del juego
 
 `pc/tools/scan_spr.py <carpeta|archivo>...` busca palabras de 32 bits alineadas entre 0x70000000 y 0x70003FFF en los archivos extraidos del juego y las lista por archivo, con una marca TAG si parecen la mitad alta de una etiqueta DMA. Probado solo con archivos sinteticos (50 MB en ~1 s; en datos aleatorios salen ~1 coincidencia por MB y 0 marcas TAG). No descomprime nada: las salas `.rdx` y lo empaquetado dentro de los `.AFS` no se ven; ahi la prueba real es el log de fallos de la rama.
+
+## 8. Resultado del escaner sobre los datos del juego (2026-12-11)
+
+Salida: 88 archivos, 77 con coincidencias (lista del usuario, `listascratchpadquizas.txt`). Lectura de las coincidencias; es una interpretacion por contexto, no una prueba:
+- **SYSTEM.AFS, SYSEFF.ALD, ITEM1/2.AFS**: el contexto son bytes como `77 77 00 00 ... 70 77` y repeticiones cada 0x200: datos de imagen de 4 bits (indices de paleta 0x0/0x7). No son direcciones.
+- **RDX_LNK.AFS, BGM/VOICE/MULTSPQ.AFS, MPG/PSS, IRX**: bytes de alta entropia (datos comprimidos, audio, video) con el rango por casualidad.
+- **SLUS_201.84** (el ejecutable de PS2): la palabra `0x700014A9` y parecidas son instrucciones MMI del R5900 (opcode 0x1C, byte alto 0x70), no direcciones. El port se compila desde el fuente C y no usa ese ELF.
+- Las marcas TAG (95 en el log por el tope de 20 lineas por archivo) son falsos positivos del heuristico: ej. ITEM1.AFS +0x9EE39C es la secuencia `0b000050 0b000060 0b000070`.
+No aparece ninguna referencia real al scratchpad en datos legibles. Limites: lo que viene comprimido (salas .rdx) no se pudo ver; el criterio TAG es debil. La prueba que falta es jugar la rama limpieza-ps2.
