@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN   /* sin esto windows.h define "small" y rompe pc_platform.h */
 #include <windows.h>
 #else
 #include <dirent.h>
