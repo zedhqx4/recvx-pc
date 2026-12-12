@@ -407,16 +407,16 @@ int pcRendererInit(int width, int height)
     offset_x = (float)width * 0.5f;
     offset_y = (float)height * 0.5f;
 
-    present_dither = pcIniGetInt("present_dither", 0) != 0;
+    present_dither = pcIniGetInt("present_dither", 1) != 0;
     present_dither_amp = (float)pcIniGetInt("present_dither_amp", 100) / 100.0f;
     present_ntsc = pcIniGetInt("present_ntsc", 0) != 0;
     present_ntsc_mix = (float)pcIniGetInt("present_ntsc_pct", 100) / 100.0f;
     if (present_ntsc_mix < 0.0f) present_ntsc_mix = 0.0f;
     if (present_ntsc_mix > 1.0f) present_ntsc_mix = 1.0f;
-    if (present_dither) pcLog("native renderer: present_dither=1 amp=%.2f (Bayer 8x8, prueba)", present_dither_amp);
+    if (present_dither) pcLog("native renderer: present_dither=1 amp=%.2f (Bayer 8x8)", present_dither_amp);
     if (present_ntsc) pcLog("native renderer: present_ntsc=1 mezcla=%.2f (prueba)", present_ntsc_mix);
-    color_buffer_bits = (pcIniGetInt("color_buffer_bits", 8) == 16) ? 16 : 8;
-    if (color_buffer_bits == 16) pcLog("native renderer: color_buffer_bits=16 (escena en RGBA16F, prueba)");
+    color_buffer_bits = (pcIniGetInt("color_buffer_bits", 16) == 16) ? 16 : 8;
+    if (color_buffer_bits == 16) pcLog("native renderer: color_buffer_bits=16 (escena en RGBA16F)");
     model_precise = pcIniGetInt("model_precise", 0) != 0;
     burst_ot_only = pcIniGetInt("burst_ot_only", 0) != 0;
     burst_every = pcIniGetInt("burst_every", 1);
