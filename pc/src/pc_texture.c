@@ -11,6 +11,9 @@
 #include "pc_platform.h"
 #include "../include/pc_texture.h"
 #include "../include/pc_texreplace.h"
+#include "../include/pc_hdtex.h"
+#define XXH_INLINE_ALL
+#include "../third_party/xxhash.h"
 #include "../include/pc_game_profile.h"
 
 #define PC_TEX_CACHE_MAX 4096
@@ -373,9 +376,40 @@ static int build_palette(const TIM2_PICTUREHEADER* ph, const unsigned char* clut
     return (int)n;
 }
 
+/* Clave de PCSX2 de una textura paletizada: XXH3-64 sobre los bloques de 256 bytes de la memoria de la GS que cubre la textura (en orden
+ * de bloque: filas de bloques y, dentro, columnas), construidos aqui desde el raster de indices con las mismas tablas de columna que usa la
+ * decodificacion. Bloques: 8 bits 16x16, 4 bits 32x16. Devuelve 0 si la textura no es multiplo de bloque o no es potencia de dos. */
+static int hd_block_hash(const unsigned char* idx, unsigned int w, unsigned int h, int is8, unsigned long long* out)
+{
+    unsigned int bw = is8 ? 16u : 32u, x0, y0, xx, yy;
+    XXH3_state_t* st;
+    if (!idx || w < bw || h < 16u || (w % bw) || (h % 16u) || (w & (w - 1u)) || (h & (h - 1u))) return 0;
+    st = XXH3_createState();
+    if (!st) return 0;
+    XXH3_64bits_reset(st);
+    for (y0 = 0; y0 < h; y0 += 16u) for (x0 = 0; x0 < w; x0 += bw) {
+        unsigned char blk[256];
+        memset(blk, 0, sizeof blk);
+        for (yy = 0; yy < 16u; yy++) for (xx = 0; xx < bw; xx++) {
+            unsigned int v = idx[(size_t)(y0 + yy) * w + x0 + xx];
+            if (is8) blk[col8[yy][xx]] = (unsigned char)v;
+            else {
+                unsigned int n = col4[yy][xx];
+                blk[n >> 1] = (unsigned char)((n & 1u) ? (blk[n >> 1] | (unsigned)((v & 15u) << 4)) : (blk[n >> 1] | (v & 15u)));
+            }
+        }
+        XXH3_64bits_update(st, blk, sizeof blk);
+    }
+    *out = XXH3_64bits_digest(st);
+    XXH3_freeState(st);
+    return 1;
+}
+
+static unsigned int log2_pow2(unsigned int v) { unsigned int n = 0; while (v > 1u) { v >>= 1; n++; } return n; }
+
 static int decode_tim2(const TIM2_PICTUREHEADER_EX* ext, const TIM2_PICTUREHEADER* ph,
                        const unsigned char* image, const unsigned char* clut, int clut_in_vram,
-                       unsigned char* rgba)
+                       unsigned char* rgba, unsigned char* idx_out)
 {
     unsigned int w = ph->ImageWidth, h = ph->ImageHeight, x, y;
     unsigned int bw = 0;
@@ -435,6 +469,7 @@ static int decode_tim2(const TIM2_PICTUREHEADER_EX* ext, const TIM2_PICTUREHEADE
                 index = ((offset >> 1) < total) ? mem[offset >> 1] : 0;
                 index = (offset & 1u) ? (index >> 4) : (index & 15u);
             }
+            if (idx_out) idx_out[px] = (unsigned char)index;
             if (index >= palette_count) index = 0;
             memcpy(rgba + px * 4u, palette + (size_t)index * 4u, 4);
         }
@@ -447,6 +482,7 @@ static int decode_tim2(const TIM2_PICTUREHEADER_EX* ext, const TIM2_PICTUREHEADE
             unsigned int index;
             if (o >= ph->ImageSize) return 0;
             index = image[o];
+            if (idx_out) idx_out[o] = (unsigned char)index;
             if (index >= palette_count) index = 0;
             memcpy(rgba + o * 4u, palette + (size_t)index * 4u, 4);
         }
@@ -459,6 +495,7 @@ static int decode_tim2(const TIM2_PICTUREHEADER_EX* ext, const TIM2_PICTUREHEADE
             if ((o >> 1) >= ph->ImageSize) return 0;
             index = image[o >> 1];
             index = (o & 1u) ? (index >> 4) : (index & 15u);
+            if (idx_out) idx_out[o] = (unsigned char)index;
             if (index >= palette_count) index = 0;
             memcpy(rgba + o * 4u, palette + (size_t)index * 4u, 4);
         }
@@ -620,6 +657,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
     int clut_in_vram = 0;
     double bind_t0 = 0.0;
     int decoded_ok;
+    unsigned char* hd_idx = NULL;
 
     if (addr == NULL || addr->texinfo.texsurface.pSurface == NULL) {
         pcRendererBindTexture(0);
@@ -728,8 +766,10 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
              * juego la vuelve a pedir en el siguiente frame. */
             int attempt, stable = 0;
             decoded_ok = 0;
+            if (clut_in_vram && (ph->ImageType == TIM2_IDTEX4 || ph->ImageType == TIM2_IDTEX8) && pcHdTexWantKeys())
+                hd_idx = (unsigned char*)malloc(pixels);   /* raster de indices para la clave PCSX2 */
             for (attempt = 0; attempt < 3 && !stable; attempt++) {
-                decoded_ok = decode_tim2(ext, ph, image, clut, clut_in_vram, rgba);
+                decoded_ok = decode_tim2(ext, ph, image, clut, clut_in_vram, rgba, hd_idx);
                 if (!decoded_ok) break;
                 if (hash_bytes(image, image_size) == ih && hash_bytes(clut, clut_size) == ch) stable = 1;
                 else {
@@ -740,6 +780,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
             }
             if (decoded_ok && !stable) {
                 free(rgba);
+                free(hd_idx);
                 pcRendererBindTexture(0);
                 pcPerfEvent("texture_unstable", 0.0, "source changed while decoding");
                 return 0;
@@ -747,6 +788,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         }
         if (!decoded_ok) {
             free(rgba);
+            free(hd_idx);
             pcRendererBindTexture(0);
             if (log_once(gindex, 4))
                 pcLog("native texture: unsupported TIM2 image Gindex=%u type=%u CLUT=%u format=%u size=%ux%u",
@@ -767,8 +809,33 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         }
         {
             int rw = 0, rh = 0;
-            unsigned char* rep = pcTexReplaceLoad(gindex, (unsigned)ph->PictFormat, bank, rgba, (int)ph->ImageWidth, (int)ph->ImageHeight, (unsigned long long)ih, &rw, &rh);
-            if (rep) {
+            const unsigned char* hd = NULL;
+            int hdw = 0, hdh = 0;
+            unsigned char* rep = NULL;
+            if (hd_idx) {
+                /* Packs en formato PCSX2: <hash textura>-<hash paleta>-<bits>. */
+                int is8 = ph->ImageType == TIM2_IDTEX8;
+                unsigned long long th = 0;
+                if (hd_block_hash(hd_idx, ph->ImageWidth, ph->ImageHeight, is8, &th)) {
+                    unsigned long long chh = XXH3_64bits(clut, (size_t)(is8 ? 256u : 16u) * 4u);
+                    unsigned int bits = (is8 ? 0x13u : 0x14u) | (log2_pow2(ph->ImageWidth) << 6) | (log2_pow2(ph->ImageHeight) << 10);
+                    hd = pcHdTexLookup(th, chh, bits, &hdw, &hdh);
+                    if (pcHdTexLogKeys()) {
+                        static unsigned int logged_keys;
+                        if (logged_keys < 3000u) {
+                            logged_keys++;
+                            pcLog("hd_textures: Gindex=%u bank=%u %ux%u clave PCSX2 %016llx-%016llx-%08x %s", gindex, bank,
+                                  (unsigned)ph->ImageWidth, (unsigned)ph->ImageHeight, th, chh, bits, hd ? "(reemplazada)" : "");
+                        }
+                    }
+                }
+            }
+            if (hd) rep = NULL;
+            else rep = pcTexReplaceLoad(gindex, (unsigned)ph->PictFormat, bank, rgba, (int)ph->ImageWidth, (int)ph->ImageHeight, (unsigned long long)ih, &rw, &rh);
+            if (hd) {
+                texture = pcRendererLoadTextureRGBA(hd, hdw, hdh, linear);
+                if (texture) pcRendererSetTextureLogicalSize(texture, (int)ph->ImageWidth, (int)ph->ImageHeight);
+            } else if (rep) {
                 texture = pcRendererLoadTextureRGBA(rep, rw, rh, linear);
                 if (texture) pcRendererSetTextureLogicalSize(texture, (int)ph->ImageWidth, (int)ph->ImageHeight);
                 pcTexReplaceFree(rep);
@@ -777,6 +844,8 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
             }
         }
         free(rgba);
+        free(hd_idx);
+        hd_idx = NULL;
         if (texture == 0) {
             pcRendererBindTexture(0);
             return 0;
