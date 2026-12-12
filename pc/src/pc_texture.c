@@ -767,7 +767,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         }
         {
             int rw = 0, rh = 0;
-            unsigned char* rep = pcTexReplaceLoad(gindex, (unsigned)ph->PictFormat, bank, rgba, (int)ph->ImageWidth, (int)ph->ImageHeight, &rw, &rh);
+            unsigned char* rep = pcTexReplaceLoad(gindex, (unsigned)ph->PictFormat, bank, rgba, (int)ph->ImageWidth, (int)ph->ImageHeight, (unsigned long long)ih, &rw, &rh);
             if (rep) {
                 texture = pcRendererLoadTextureRGBA(rep, rw, rh, linear);
                 if (texture) pcRendererSetTextureLogicalSize(texture, (int)ph->ImageWidth, (int)ph->ImageHeight);

@@ -6,9 +6,9 @@
 extern "C" {
 #endif
 
-/* Devuelve un RGBA8 (liberar con pcTexReplaceFree) si existe textures/g<gindex>_f<fmt>[_b<banco>].(png|jpg|bmp|tga); NULL si no. */
+/* Devuelve un RGBA8 (liberar con pcTexReplaceFree) si existe textures/g<gindex>_f<fmt>_i<hash16>, _b<banco> o sin sufijo (.png|jpg|bmp|tga); NULL si no. La pantalla de estado (units_si) solo acepta el nombre con hash. */
 unsigned char* pcTexReplaceLoad(unsigned int gindex, unsigned int pict_format, unsigned int bank,
-                                const unsigned char* orig_rgba, int orig_w, int orig_h, int* out_w, int* out_h);
+                                const unsigned char* orig_rgba, int orig_w, int orig_h, unsigned long long image_hash, int* out_w, int* out_h);
 void pcTexReplaceFree(unsigned char* px);
 
 #ifdef __cplusplus
