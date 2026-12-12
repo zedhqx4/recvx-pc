@@ -15,8 +15,6 @@ typedef struct ADXT_SPRM
 } ADXT_SPRM;
 
 void adxt_err_dvd(void *obj, const char *msg, void *hndl);
-Sint32 ADXT_LoadFpCacheDvd(ADXT_SPRM *sprm);
-void ADXT_SetRdMode(ADXT_SPRM *sprm);
 void ADXT_SetupDvdFs(ADXT_SPRM *sprm);
 
 #endif

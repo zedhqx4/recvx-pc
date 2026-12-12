@@ -27,23 +27,4 @@ void ADXT_SetupHostFs(ADXT_SPRM *sprm)
     }
 }
 
-// 100% matching!
-Sint32 ADXT_LoadFpCacheHost(ADXT_SPRM *sprm)
-{
-    Sint32 size;
 
-    size = 0;
-    
-    if (sprm != NULL) 
-    {
-        size = htCiLoadFpCache((Sint8*)sprm->fname, (Sint8*)sprm->fpc, sprm->size);
-    }
-    
-    return size;
-}
-
-// 100% matching!
-void ADXT_SetOpMode(ADXT_SPRM *sprm) 
-{
-    htCiSetOpenMode(sprm->opmode);
-}

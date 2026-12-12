@@ -40,13 +40,6 @@ void adxf_SetCmdHstry(Sint32 cmdid, Sint32 fg, Sint32 prm0, Sint32 prm1, Sint32 
     hstry->prm[2] = prm2;
 }
 
-// 100% matching!
-void adxf_wait_1ms(void) 
-{
-    Sint32 i;
-
-    for (i = 0; i < 50000; i++);
-}
 
 // 100% matching!
 Sint32 adxf_ChkPrmPt(Sint32 ptid, void *ptinfo)
@@ -68,281 +61,8 @@ Sint32 adxf_ChkPrmPt(Sint32 ptid, void *ptinfo)
     return ADXF_ERR_OK;
 }
 
-// 100% matching!
-Sint32 adxf_LoadData(ADXF adxf, Sint32 nsct, void *rdbuf) 
-{
-    while (ADXF_ReadNw32(adxf, nsct, rdbuf) <= 0) 
-    {
-        cvFsExecServer();
-        ADXSTM_ExecServer();
-        ADXF_ExecServer();
-        
-        adxf_wait_1ms();
-    }
-    
-    while (TRUE)
-    {
-        cvFsExecServer();
-        ADXSTM_ExecServer();
-        ADXF_ExecServer();
-        
-        if (ADXF_GetStat(adxf) == ADXF_STAT_READEND) 
-        {
-            break;
-        }
-        
-        adxf_wait_1ms();
-    }
 
-    return ADXF_GetNumReadSct(adxf);
-}
 
-// 100% matching!
-Sint32 ADXF_LoadPartition(Sint32 ptid, Char8 *fname, void *ptinfo, Sint32 nfile)
-{
-    Sint32 ret;
-	Sint32 flno;
-	Sint32 pos;
-	Sint32 rderr;
-	Uint16 *infotbl;
-	ADXF adxf;
-    Uint16 *ftbl;
-    ADXF_PTINFO* info;
-    
-    ret = adxf_ChkPrmPt(ptid, ptinfo);
-    
-    if (ret < ADXF_ERR_OK) 
-    {
-        return ret;
-    }
-    
-    info = ptinfo;
-    
-    adxf = ADXF_Open(fname, NULL);
-    
-    if (adxf == NULL) 
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E9040804:can't open file.(ADXF_LoadPartition)");
-        
-        return ADXF_ERR_FATAL;
-    }
-    
-    memset(info, 0, sizeof(ADXF_PTINFO));
-    
-    info->next = NULL;
-
-    adxf_ptinfo[ptid] = info;
-
-    ret = ADXF_ERR_FATAL;
-    
-    infotbl = (Uint16*)&info->top;
-    
-    strncpy((char*)&info->fname, fname, ADXF_FNAME_MAX);
-    
-    info->type = 0;
-
-    buf = (Sint32*)(((Uint32)work + ADXF_DEF_DMA_ALIGN) & ~0x3F); 
-    
-    wrk32 = (Sint8*)(((Uint32)work + ADXF_DEF_DMA_ALIGN) & ~0x3F);
-    
-    ftbl = (Uint16*)&info->top + 1;
-
-    flno = 0;
-
-    info->nfile = 0;
-    
-    for (rderr = 0; rderr < 3; )
-    {
-        if (adxf_LoadData(adxf, 1, buf) > 0)
-        {
-            pos = 0;
-            
-            if (info->nfile == 0)
-            {
-                pos++;
-                
-                if (buf[1] > ADXF_FILE_MAX)
-                {
-                    buf[1] = ADXF_FILE_MAX;
-                    
-                    ret = ADXF_ERR_AFS_FILE; 
-                    goto label;
-                } 
-                else 
-                {
-                    info->nfile = info->nentry = (nfile >= buf[1]) ? buf[1] : nfile;
-                    
-                    info->size = (((Uint32)info->nfile + 140) / 2) * 4;
-
-                    pos++;
-                    
-                    *infotbl = buf[pos] / ADXF_DEF_SCT_SIZE; 
-                    
-                    pos++;
-                }
-            }
-            else
-            {
-                pos++;
-            } 
-
-            for ( ; pos < ADXF_DEF_REQ_RD_SCT; pos += 2)
-            {
-                ftbl[flno++] = (buf[pos] + (ADXF_DEF_SCT_SIZE - 1)) / ADXF_DEF_SCT_SIZE;
-                
-                if (flno >= info->nfile) 
-                {
-                    ret = ADXF_ERR_OK;
-                    goto label;
-                }
-            }
-            
-            rderr = 0;
-        } 
-        else 
-        {
-            rderr++;
-        }
-    }
-    
-    if (rderr == 3) 
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E9040805:read error.(ADXF_LoadPartition)");
-    }
-    
-label:
-    if (ret == ADXF_ERR_AFS_FILE)
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E9040806:file is broken.(ADXF_LoadPartition)");
-    }
-    
-    ADXF_Close(adxf);
-    
-    return ret;
-}
-
-// 100% matching!
-Sint32 ADXF_LoadPartitionEx(Sint32 ptid, Char8 *fname, void *dir, void *ptinfo)
-{
-	Sint32 ret;
-	Sint32 flno;
-	Sint32 pos;
-	Sint32 rderr;
-	Uint16 *infotbl;
-	ADXF adxf;
-    Uint16 *ftbl;
-    ADXF_PTINFO* info;
-
-    ret = adxf_ChkPrmPt(ptid, ptinfo);
-    
-    if (ret < ADXF_ERR_OK) 
-    {
-        return ret;
-    }
-    
-    info = ptinfo;
-    
-    adxf = ADXF_Open(fname, dir);
-    
-    if (adxf == NULL) 
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E9040804:can't open file.(ADXF_LoadPartition)");
-        
-        return ADXF_ERR_FATAL;
-    }
-    
-    memset(info, 0, sizeof(ADXF_PTINFO));
-    
-    info->next = NULL;
-
-    adxf_ptinfo[ptid] = info;
-
-    ret = ADXF_ERR_FATAL;
-    
-    infotbl = (Uint16*)&info->top;
-    
-    strncpy((char*)&info->fname, fname, ADXF_FNAME_MAX);
-
-    info->curdir = dir;
-    
-    info->type = 0;
-
-    buf = (Sint32*)(((Uint32)work + ADXF_DEF_DMA_ALIGN) & ~0x3F); 
-    
-    wrk32 = (Sint8*)(((Uint32)work + ADXF_DEF_DMA_ALIGN) & ~0x3F);
-    
-    ftbl = (Uint16*)&info->top + 1;
-
-    flno = 0;
-
-    info->nfile = 0;
-    
-    for (rderr = 0; rderr < 3; )
-    {
-        if (adxf_LoadData(adxf, 1, buf) > 0)
-        {
-            pos = 0;
-            
-            if (info->nfile == 0)
-            {
-                pos++;
-                
-                if (buf[1] > ADXF_FILE_MAX)
-                {
-                    buf[1] = ADXF_FILE_MAX;
-                    
-                    ret = ADXF_ERR_AFS_FILE; 
-                    
-                    ADXERR_CallErrFunc1((const Sint8*)"E9040806:file is broken.(ADXF_LoadPartition)");
-                    goto label;
-                } 
-                else 
-                {
-                    info->nfile = info->nentry = buf[pos];
-                    
-                    info->size = (((Uint32)info->nfile + 140) / 2) * 4;
-
-                    pos++;
-                    
-                    *infotbl = buf[pos] / ADXF_DEF_SCT_SIZE; 
-                    
-                    pos++;
-                }
-            }
-            else
-            {
-                pos++;
-            } 
-
-            for ( ; pos < ADXF_DEF_REQ_RD_SCT; pos += 2)
-            {
-                ftbl[flno++] = (buf[pos] + (ADXF_DEF_SCT_SIZE - 1)) / ADXF_DEF_SCT_SIZE;
-                
-                if (flno >= info->nfile) 
-                {
-                    ret = ADXF_ERR_OK;
-                    goto label;
-                }
-            }
-            
-            rderr = 0;
-        } 
-        else 
-        {
-            rderr++;
-        }
-    }
-    
-    if (rderr == 3) 
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E9040805:read error.(ADXF_LoadPartition)");
-    }
-
-label:  
-    ADXF_Close(adxf);
-    
-    return ret;
-}
 
 // 100% matching!
 Sint32 ADXF_LoadPartitionNw(Sint32 ptid, Char8 *fname, void *dir, void *ptinfo) 
@@ -421,19 +141,6 @@ void adxf_CloseLdptnwHn(void)
     adxf_flno = 0;
 }
 
-// 100% matching!
-void ADXF_StopPtLd(void)
-{
-    if ((adxf_ldptnw_hn != NULL) && (adxf_ldptnw_ptid >= 0)) 
-    {
-        if (ADXF_GetStat(adxf_ldptnw_hn) != ADXF_STAT_STOP) 
-        {
-            ADXF_Stop(adxf_ldptnw_hn);
-        }
-        
-        adxf_CloseLdptnwHn();
-    }
-}
 
 // 100% matching!
 Sint32 ADXF_GetPtStat(Sint32 ptid) 
@@ -527,145 +234,7 @@ Sint32 ADXF_GetPtStat(Sint32 ptid)
     return stat;
 }
 
-// 100% matching!
-Sint32 ADXF_AddPartition(Sint32 ptid, Char8 *fname, void *ptinfo, Sint32 nfile)
-{
-	Sint32 ret;
-	Sint32 flno;
-	Sint32 adno;
-	Sint32 pos;
-	Sint32 rderr;
-	ADXF_ADD_INFO *infotbl;
-	ADXF_ADD_INFO *ftbl;
-	ADXF adxf;
-    ADXF_PTINFO* info;
 
-    ret = adxf_ChkPrmPt(ptid, ptinfo);
-    
-    if (ret < ADXF_ERR_OK) 
-    {
-        return ret;
-    }
-    
-    info = ptinfo;
-    
-    adxf = ADXF_Open(fname, NULL);
-    
-    if (adxf == NULL) 
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E9040808:can't open.(ADXF_AddPartition)");
-        
-        return ADXF_ERR_FATAL;
-    }
-    
-    info->next = adxf_ptinfo[ptid];
-    
-    adxf_ptinfo[ptid] = info;
-
-    ret = ADXF_ERR_FATAL;
-
-    strncpy((char*)info->fname, fname, ADXF_FNAME_MAX);
-
-    ftbl = (ADXF_ADD_INFO*)&info->top;
-    
-    info->type = 1;
-
-    buf = (Sint32*)(((Uint32)work + ADXF_DEF_DMA_ALIGN) & ~0x3F); 
-    
-    wrk32 = (Sint8*)(((Uint32)work + ADXF_DEF_DMA_ALIGN) & ~0x3F);
-
-    flno = 0;
-
-    adno = 0;
-
-    info->nfile = 0;
-
-    for (rderr = 0; rderr < 3; ) 
-    {
-        if (adxf_LoadData(adxf, 1, buf) > 0) 
-        { 
-            pos = 0;
-            
-            if (info->nfile == 0) 
-            {
-                pos++;
-                
-                if (buf[pos] > ADXF_FILE_MAX) 
-                {
-                    buf[pos] = ADXF_FILE_MAX;
-                    
-                    ret = ADXF_ERR_AFS_FILE;
-                    
-                    ADXERR_CallErrFunc1((const Sint8*)"E9040810:file is broken.(ADXF_LoadPartition)");
-                    goto label;
-                }
-                else 
-                {
-                    info->nfile = (nfile >= buf[pos]) ? buf[pos] : nfile;
-                    
-                    pos++;
-                }
-            }   
-            
-            for ( ; pos < ADXF_DEF_REQ_RD_SCT; ) 
-            {
-                if (buf[pos] == 0) 
-                {
-                    pos += 2;
-                } 
-                else 
-                {
-                    infotbl = &ftbl[adno++];
-                    
-                    infotbl->flid = flno;
-                    
-                    infotbl->ofst = (buf[pos++] + (ADXF_DEF_SCT_SIZE - 1)) / ADXF_DEF_SCT_SIZE;
-                    infotbl->fnsct = (buf[pos++] + (ADXF_DEF_SCT_SIZE - 1)) / ADXF_DEF_SCT_SIZE;
-                }
-                
-                flno++;
-                
-                if (flno >= info->nfile) 
-                {
-                    ret = ADXF_ERR_OK;
-                    goto label;
-                }
-            }
-            
-            rderr = 0;
-        }
-        else 
-        {
-             rderr++;                                                                            
-        }
-    }
-
-    if (rderr == 3)
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E9040809:read error.(ADXF_LoadPartition)");
-    }
-    
-label:
-    info->nentry = adno;
-    
-    info->size = info->next->size;
-    
-    info->size += 276 + (info->nentry * 8); // 276 should be size of ADXF_PTINFO, but something doesn't match
-    
-    ADXF_Close(adxf);
-    
-    return ret;
-}
-
-// 100% matching!
-Sint32 ADXF_GetPtinfoSize(Sint32 ptid)
-{
-    ADXF_PTINFO *info;
-
-    info = adxf_ptinfo[ptid];
-    
-    return info->size;
-}
 
 // 100% matching!
 ADXF adxf_AllocAdxFs(void) 
@@ -938,47 +507,6 @@ Sint32 adxf_read_sj32(ADXF adxf, Sint32 nsct, SJ sj)
     return ret;
 }
 
-// 100% matching!
-Sint32 ADXF_ReadSj32(ADXF adxf, Sint32 nsct, SJ sj)
-{
-    Sint32 ret;
-
-    if (adxf == NULL) 
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E9040811:'adxf' is NULL.(ADXF_ReadSj32)");
-        
-        return ADXF_ERR_PRM;
-    }
-    
-    if (nsct < 0) 
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E9040812:'nsct'is negative.(ADXF_ReadSj32)");
-        
-        return ADXF_ERR_PRM;
-    }
-    
-    if (sj == NULL)
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E9040813:'sj'is NULL.(ADXF_ReadSj32)");
-        
-        return ADXF_ERR_PRM;
-    }
-    
-    if (adxf->stat == ADXF_STAT_READING)
-    {
-        return ADXF_ERR_OK;
-    }
-
-    ADXCRS_Lock();
-    
-    ret = adxf_read_sj32(adxf, nsct, sj);
-    
-    adxf->sjflag = 1;
-    
-    ADXCRS_Unlock();
-    
-    return ret;
-}
 
 // 100% matching!
 Sint32 ADXF_ReadNw32(ADXF adxf, Sint32 nsct, void *buf)
@@ -1090,18 +618,6 @@ Sint32 ADXF_ReadNw32(ADXF adxf, Sint32 nsct, void *buf)
     return ADXF_ERR_OK;
 }
 
-// 100% matching!
-Sint32 ADXF_ReadNw(ADXF adxf, Sint32 nsct, void *buf)
-{
-    if (((Sint32)buf & 0x3F)) 
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E0120401:'buf' isn't 64byte alignment.(ADXF_ReadNw)");
-        
-        return ADXF_ERR_PRM;
-    }
-    
-    return ADXF_ReadNw32(adxf, nsct, buf);
-}
 
 // 100% matching!
 Sint32 ADXF_Stop(ADXF adxf)
@@ -1193,70 +709,7 @@ void ADXF_ExecServer(void)
     ADXCRS_Unlock();
 }
 
-// 100% matching!
-Sint32 ADXF_Seek(ADXF adxf, Sint32 pos, Sint32 type)
-{
-    adxf_SetCmdHstry(6, 0, (Sint32)adxf, pos, type);
 
-    if (adxf == NULL) 
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E9040825:'adxf' is NULL.(ADXF_Seek)");
-        
-        return ADXF_ERR_PRM;
-    }
-
-    if (adxf->stat == ADXF_STAT_READING)
-    {
-        ADXF_Stop(adxf);
-    }
-
-    if (type == 0) 
-    {
-        adxf->skpos = pos;
-    } 
-    else if (type == 1) 
-    {
-        adxf->skpos += pos;
-    } 
-    else if (type == 2) 
-    {
-        adxf->skpos = adxf->fnsct + pos;
-    } 
-    else
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E9040826:'type' is illigal.(ADXF_Seek)");
-        
-        return ADXF_ERR_PRM;
-    }
-
-    if (adxf->skpos < 0)
-    {
-        adxf->skpos = 0;
-    }
-    else if (adxf->fnsct < adxf->skpos)
-    {
-        adxf->skpos = adxf->fnsct;
-    }
-
-    ADXSTM_SetOfst(adxf->stm, adxf->ofst + adxf->skpos);
-    
-    adxf_SetCmdHstry(6, 1, (Sint32)adxf, pos, type);
-    
-    return adxf->skpos;
-}
-
-// 100% matching!
-Sint32 ADXF_Tell(ADXF adxf)
-{
-    if (adxf == NULL) 
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E9040827:'adxf' is NULL.(ADXF_Tell)");
-        
-        return ADXF_ERR_PRM;
-    }
-    
-    return adxf->skpos;
-}
 
 // 100% matching!
 Sint32 ADXF_GetFsizeSct(ADXF adxf)
@@ -1284,35 +737,7 @@ Sint32 ADXF_GetFsizeByte(ADXF adxf)
     return adxf->fsize;
 }
 
-// 100% matching!
-Sint32 ADXF_GetNumReqSct(ADXF adxf, Sint32 *seekpos)
-{
-    if (adxf == NULL) 
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E9040830:'adxf' is NULL.(ADXF_GetNumReqSct)");
-        
-        *seekpos = 0;
-        
-        return ADXF_ERR_PRM;
-    }
-    
-    *seekpos = adxf->rdstpos;
-    
-    return adxf->rqsct;
-}
 
-// 100% matching!
-Sint32 ADXF_GetNumReadSct(ADXF adxf)
-{
-    if (adxf == NULL) 
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E9040831:'adxf' is NULL.(ADXF_GetNumReadSct)");
-        
-        return ADXF_ERR_PRM;
-    }
-    
-    return adxf->rdsct;
-}
 
 // 100% matching!
 Sint32 ADXF_GetStat(ADXF adxf)
@@ -1358,62 +783,6 @@ Sint32 adxf_ChkPrmGfr(Sint32 ptid, Sint32 flid)
     return ADXF_ERR_OK;
 }
 
-// 100% matching!
-Sint32 ADXF_GetFnameRange(Sint32 ptid, Sint32 flid, Char8 *fname, Sint32 *ofst, Sint32 *fnsct)
-{
-    ADXF_PTINFO *info;
-	Uint16 *org_ftbl;
-	ADXF_ADD_INFO *add_itbl;
-	ADXF_ADD_INFO *add_ftbl;
-	Sint32 i;
-	Sint32 fl_ofst;
-	Sint32 ret;
-    
-    ret = adxf_ChkPrmGfr(ptid, flid);
-    
-    if (ret < 0)
-    {
-        *ofst = -1;
-        *fnsct = -1;
-        
-        return ret;
-    }
-
-    for (info = adxf_ptinfo[ptid]; info->next != NULL; info = info->next) 
-    {
-        add_itbl = (ADXF_ADD_INFO*)&info->top;
-
-        for (i = 0; i < info->nentry; i++) 
-        {
-            add_ftbl = &add_itbl[i];
-            
-            if (add_ftbl->flid == flid) 
-            {
-                strncpy(fname, (char*)info->fname, ADXF_FNAME_MAX);
-                
-                *ofst = add_ftbl->ofst;
-                *fnsct = add_ftbl->fnsct;
-                
-                return ret;
-            }
-        }
-    }
-
-    fl_ofst = *(Uint16*)&info->top;
-    org_ftbl = (Uint16*)&info->top + 1;
-
-    for (i = 0; i < flid; i++) 
-    {
-        fl_ofst += org_ftbl[i];
-    }
-
-    strncpy(fname, (char*)info->fname, ADXF_FNAME_MAX);
-    
-    *ofst = fl_ofst;
-    *fnsct = org_ftbl[flid];
-    
-    return ret;
-}
 
 // 100% matching!
 Sint32 ADXF_GetFnameRangeEx(Sint32 ptid, Sint32 flid, Char8 *fname, void **dir, Sint32 *ofst, Sint32 *fnsct)
@@ -1478,21 +847,4 @@ Sint32 ADXF_GetFnameRangeEx(Sint32 ptid, Sint32 flid, Char8 *fname, void **dir, 
     return ret;
 }
 
-// 100% matching!
-void ADXF_SetOcbiSw(Sint32 sw) 
-{
-    adxf_ocbi_fg = sw;
-}
 
-// 100% matching!
-void ADXF_SetReqRdSct(ADXF adxf, Sint32 nsct)
-{
-    if (adxf->stat == ADXF_STAT_READING) 
-    {
-        ADXERR_CallErrFunc1((const Sint8*)"E0041201:state is reading(ADXF_SetReqRdSct)");
-    }
-    else 
-    {
-        adxf->rqrdsct = nsct;
-    }
-}

@@ -7,11 +7,6 @@ SJ_IF sjuni_vtbl = { NULL, NULL, NULL, (void*)SJUNI_Destroy, (void*)SJUNI_GetUui
 Sint32 sjuni_init_cnt = 0;
 SJUNI_OBJ sjuni_obj[64] = { 0 };
 
-// 99.29% matching
-void SJUNI_Error(SJUNI uni, Sint32 errcode) 
-{
-    while (TRUE);
-}
 
 // 100% matching!
 void SJUNI_Init(void) 
@@ -33,46 +28,6 @@ void SJUNI_Finish(void)
     }
 }
 
-// 100% matching!
-SJ SJUNI_Create(Sint32 mode, Sint8 *work, Sint32 wksize)
-{
-    Sint32 no;
-	SJUNI uni;
-
-    for (no = 0; no < 64; no++)
-    {
-        if (sjuni_obj[no].used == FALSE) 
-        {
-            break;
-        }
-    }
-
-    if (no == 64)
-    {
-        return NULL;
-    }
-    
-    uni = &sjuni_obj[no];
-    
-    uni->used = TRUE;
-    
-    uni->vtbl = &sjuni_vtbl;
-    
-    uni->mode = mode;
-    
-    uni->uuid = &sjuni_uuid;
-    
-    uni->ckcnwk = (SJCKCN)work;
-    
-    uni->nckcn = (Uint32)wksize / 16;
-    
-    uni->errfunc = (void*)SJUNI_Error;
-    uni->errobj = uni;
-    
-    SJUNI_Reset((SJ)uni);
-    
-    return (SJ)uni;
-}
 
 // 100% matching!
 void SJUNI_Destroy(SJ sj)
@@ -421,40 +376,4 @@ Sint32 SJUNI_IsGetChunk(SJ sj, Sint32 id, Sint32 nbyte, Sint32 *rbyte)
     }
 }
 
-// 100% matching!
-Sint32 SJUNI_GetNumChunk(SJ sj, Sint32 id)
-{
-    SJCKCN ckcn;
-	Sint32 i;
-    SJUNI uni;
 
-    uni = (SJUNI)sj;
-
-    i = 0;
-
-    for (ckcn = uni->lin[id]; ckcn != NULL; ckcn = ckcn->next) 
-    {
-        i++;
-    }
-
-    return i;
-}
-
-// 100% matching!
-Sint32 SJUNI_GetNumChainPool(SJ sj)
-{
-    SJCKCN ckcn;
-	Sint32 i;
-    SJUNI uni;
-
-    uni = (SJUNI)sj;
-
-    i = 0;
-
-    for (ckcn = uni->pool; ckcn != NULL; ckcn = ckcn->next) 
-    {
-        i++;
-    }
-
-    return i;
-}

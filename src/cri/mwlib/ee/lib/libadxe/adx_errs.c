@@ -24,12 +24,6 @@ void ADXERR_Finish(void)
     adxerr_obj = NULL;
 }
 
-// 100% matching! 
-void ADXERR_EntryErrFunc(void (*func)(), void *obj)
-{
-    adxerr_func = func; 
-    adxerr_obj = obj;
-}
 
 // 100% matching!
 void ADXERR_CallErrFunc1(const Sint8 *msg) 

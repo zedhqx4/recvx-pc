@@ -192,12 +192,6 @@ void ADXB_EntryGetWrFunc(ADXB adxb, void* (*func)(), void *obj)
     adxb->getwrobj = obj;
 }
 
-// 100% matching!
-void ADXB_EntryAddWrFunc(ADXB adxb, void (*func)(), void *obj)
-{
-    adxb->addwrfunc = func;
-    adxb->addwrobj = obj;
-}
 
 // 100% matching!
 Sint16* ADXB_GetPcmBuf(ADXB adxb)
@@ -223,11 +217,6 @@ Sint32 ADXB_GetNumChan(ADXB adxb)
     return adxb->nch;
 }
 
-// 100% matching!
-Sint32 ADXB_GetFmtBps(ADXB adxb)
-{
-    return adxb->bps;
-}
 
 // 100% matching!
 Sint32 ADXB_GetOutBps(ADXB adxb)
@@ -264,11 +253,6 @@ Sint32 ADXB_GetBlkSmpl(ADXB adxb)
     return adxb->blknsmpl;
 }
 
-// 100% matching!
-Sint32 ADXB_GetBlkLen(ADXB adxb)
-{
-    return adxb->blklen;
-}
 
 // 100% matching!
 Sint32 ADXB_GetTotalNumSmpl(ADXB adxb)
@@ -276,17 +260,7 @@ Sint32 ADXB_GetTotalNumSmpl(ADXB adxb)
     return adxb->total_nsmpl;
 }
 
-// 100% matching!
-Sint32 ADXB_GetCof(ADXB adxb)
-{
-    return adxb->cof;
-}
 
-// 100% matching!
-Sint32 ADXB_GetLpInsNsmpl(ADXB adxb)
-{
-    return adxb->lp_ins_nsmpl;
-}
 
 // 100% matching!
 Sint32 ADXB_GetNumLoop(ADXB adxb)
@@ -393,11 +367,6 @@ Sint32 ADXB_GetDecNumSmpl(ADXB adxb)
     return adxb->total_decsmpl;
 }
 
-// 100% matching!
-ADXPD ADXB_GetAdxpd(ADXB adxb) 
-{
-    return adxb->xpd;
-}
 
 // 100% matching!
 void ADXB_EvokeExpandMono(ADXB adxb, Sint32 nblk) 
@@ -640,19 +609,3 @@ void ADXB_ExecHndl(ADXB adxb)
     }
 }
 
-// 100% matching!
-void ADXB_ExecServer(void) 
-{
-    ADXB adxb;
-	Sint32 no;
-    
-    for (no = 0; no < 8; no++) 
-    {
-        adxb = &adxb_obj[no];
-        
-        if (adxb->used == TRUE)
-        {
-            ADXB_ExecHndl(adxb);
-        }
-    }
-}

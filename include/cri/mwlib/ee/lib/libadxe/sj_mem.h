@@ -21,13 +21,9 @@ typedef struct
 } SJMEM_OBJ;
 typedef SJMEM_OBJ *SJMEM;
 
-SJ SJMEM_Create(Sint8 *data, Sint32 dtsize);
 void SJMEM_Destroy(SJ sj);
 void SJMEM_EntryErrFunc(SJ sj, SJMEM_ERRFN func, void *obj);
-void SJMEM_Error(void *obj, Sint32 errcode);
 void SJMEM_Finish(void);
-Sint8* SJMEM_GetBufPtr(SJMEM sjmem);
-Sint32 SJMEM_GetBufSize(SJMEM sjmem);
 void SJMEM_GetChunk(SJ sj, Sint32 id, Sint32 nbyte, SJCK *ck);
 Sint32 SJMEM_GetNumData(SJ sj, Sint32 id);
 const UUID* SJMEM_GetUuid(SJ sj);

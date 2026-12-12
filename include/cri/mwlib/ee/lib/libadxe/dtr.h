@@ -37,13 +37,5 @@ typedef struct dtr_obj
 } DTR_OBJ;
 typedef DTR_OBJ *DTR;
 
-DTR DTR_Create(SJ sjsrc, SJ sjdst);
-void DTR_Destroy(DTR dtr);
-void DTR_ExecHndl(DTR dtr);
-void DTR_ExecServer(void);
-void DTR_Finish(void);
-void DTR_Init(void);
-void DTR_Start(DTR dtr);
-void DTR_Stop(DTR dtr);
 
 #endif

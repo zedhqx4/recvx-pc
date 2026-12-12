@@ -12,18 +12,7 @@ Sint32 adxstmf_num_rtry = -1;
 Sint32 adxstm_sj_internal_error_cnt = 0;
 ADXSTM_FILE adxstmf_obj[40] = { 0 };
 
-// 100% matching!
-void ADXT_SetupRtimeNumStm(Sint32 num)
-{
-    adxstmf_rtim_num = num;
-}
 
-// 100% matching!
-void ADXT_SetupNrmlNumStm(Sint32 num)
-{
-    adxstmf_nrml_num = num;
-    adxstmf_nrml_ofst = 40 - num;
-}
 
 // 100% matching!
 Sint32 ADXSTM_Init(void)
@@ -33,11 +22,6 @@ Sint32 ADXSTM_Init(void)
     return 1;
 }
 
-// 100% matching!
-void ADXSTM_Reset(void) 
-{
-
-}
 
 // 100% matching!
 void ADXSTM_Finish(void)
@@ -216,39 +200,7 @@ ADXSTM ADXSTM_OpenFnameEx(const Sint8 *fname, void *dir, SJ sj)
     return stmf;
 }
 
-// 100% matching!
-ADXSTM ADXSTM_OpenFname(const Sint8 *fname, SJ sj)
-{
-    Sint32 fsize;
-    ADXSTMF stmf;
-	CVFS fp;
 
-    fsize = cvFsGetFileSize(fname);
-
-    fp = cvFsOpen(fname, NULL, CVE_FS_OP_READ);
-    
-    if (fp == NULL) 
-    {
-        ADXERR_CallErrFunc2((const Sint8*)"E00041205 ADXSTM_OpenFnameEx: can't open ", fname);
-        
-        return NULL;
-    }
-    
-    stmf = ADXSTMF_CreateCvfsRt(fp, 0, fsize, sj);
-    
-    if (stmf != NULL)
-    {
-        ADXSTM_Seek(stmf, 0);
-    }
-    
-    return stmf;
-}
-
-// 100% matching!
-ADXSTM ADXSTM_OpenFileRange(const Sint8 *fname, Sint32 ofst, Sint32 nsct, SJ sj)
-{
-    return ADXSTM_OpenFileRangeExRt(fname, NULL, ofst, nsct, sj);
-}
 
 // 100% matching!
 void ADXSTM_Close(ADXSTM stm) 
@@ -554,28 +506,7 @@ Sint32 ADXSTM_GetCurOfst(ADXSTM stm, Sint32 *ofst)
     return 1;
 }
 
-// 100% matching!
-Sint32 ADXSTM_GetBufSize(ADXSTM stm, Sint32 *min, Sint32 *max) 
-{
-    ADXSTMF stmf;
 
-    stmf = stm;
-    
-    *min = stmf->minsize;
-    *max = stmf->maxsize;
-    
-    return 1;
-}
-
-// 100% matching!
-SJ ADXSTM_GetSj(ADXSTM stm) 
-{
-    ADXSTMF stmf;
-
-    stmf = stm;
-    
-    return stmf->sj;
-}
 
 // 100% matching!
 Sint32 ADXSTM_SetBufSize(ADXSTM stm, Sint32 min, Sint32 max)
@@ -602,11 +533,6 @@ Sint32 ADXSTM_SetReqRdSize(ADXSTM stm, Sint32 sct)
     return 1;
 }
 
-// 100% matching!
-void ADXSTM_EntryErrFunc(void (*errfn)(), void *obj)
-{
-
-}
 
 // 100% matching!
 Sint32 ADXSTM_GetFileLen(ADXSTM stm)
@@ -618,43 +544,9 @@ Sint32 ADXSTM_GetFileLen(ADXSTM stm)
     return stmf->fsize;
 }
 
-// 100% matching!
-void ADXSTM_GetCvdfsStat(ADXSTM stm, Sint32 *cvfsst) 
-{
-    ADXSTMF stmf;
 
-    stmf = stm;
-    
-    *cvfsst = cvFsGetStat(stmf->fp);
-}
 
-// 100% matching!
-Sint32 ADXSTM_GetFad(const Sint8 *fname, Sint32 *fad)
-{
-    *fad = 0;
-    
-    return 1;
-}
 
-// 100% matching!
-Sint32 ADXSTM_GetFsizeSct(const Sint8 *fname, Sint32 *fnsct) 
-{
-    Sint32 fsize;
-
-    fsize = cvFsGetFileSize(fname);
-    
-    *fnsct = (fsize + 2047) / 2048;
-    
-    return 1;
-}
-
-// 100% matching!
-Sint32 ADXSTM_GetFsizeByte(const Sint8 *fname, Sint32 *fsize) 
-{
-    *fsize = cvFsGetFileSize(fname);
-    
-    return 1;
-}
 
 // 100% matching!
 void ADXSTM_SetSj(ADXSTM stm, SJ sj)
@@ -678,17 +570,6 @@ void ADXSTM_SetRdSct(ADXSTM stm, Sint32 nsct)
     stmf->fsize = nsct * 2048;
 }
 
-// 100% matching!
-void ADXSTM_SetOfst(ADXSTM stm, Sint32 ofst) 
-{
-    ADXSTMF stmf;
-
-    stmf = stm;
-    
-    stmf->fofst = ofst;
-    
-    ADXSTM_Seek(stm, 0);
-}
 
 // 100% matching!
 void ADXT_SetNumRetry(Sint32 num) 
