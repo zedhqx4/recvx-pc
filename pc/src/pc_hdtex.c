@@ -38,6 +38,7 @@ static HdRep* reps;
 static int nreps, repcap;
 static int state = -1;   /* -1 sin iniciar, 0 desactivado, 1 con reemplazos */
 static int log_keys;
+static int any_palette = 1;   /* hd_textures_any_palette: si no hay reemplazo exacto, usar la misma imagen con otra paleta */
 static unsigned long long cache_bytes;
 #define HD_CACHE_MAX (192ull << 20)
 static unsigned char* transient;
@@ -133,6 +134,7 @@ static void hdtex_init(void)
     int explicit_dir = 1;
     state = 0;
     log_keys = pcIniGetInt("hd_textures_log", 0) != 0;
+    any_palette = pcIniGetInt("hd_textures_any_palette", 1) != 0;
     folder[0] = 0;
     if (!pcIniGet("hd_textures", folder, sizeof folder) || !folder[0]) {
         const char* e = getenv("RECVX_HDTEX");
@@ -299,6 +301,27 @@ const unsigned char* pcHdTexLookup(unsigned long long tex_hash, unsigned long lo
     if (!r) {   /* sin paleta en el nombre: vale para cualquier paleta */
         key.has_clut = 0; key.clut = 0;
         r = (HdRep*)bsearch(&key, reps, (size_t)nreps, sizeof *reps, cmp_rep);
+    }
+    if (!r) {
+        /* Misma imagen y bits pero otra paleta (fundidos, variantes de color): el primer archivo de ese hash. */
+        int lo = 0, hi = nreps;
+        while (lo < hi) {
+            int mid = (lo + hi) / 2;
+            if (reps[mid].tex < tex_hash || (reps[mid].tex == tex_hash && reps[mid].bits < bits)) lo = mid + 1; else hi = mid;
+        }
+        if (lo < nreps && reps[lo].tex == tex_hash && reps[lo].bits == bits) {
+            static unsigned long long seen[256];
+            static int nseen;
+            int i, known = 0;
+            unsigned long long mark = clut_hash ^ (tex_hash * 0x9E3779B97F4A7C15ull);
+            for (i = 0; i < nseen; i++) if (seen[i] == mark) { known = 1; break; }
+            if (!known && nseen < 256) {
+                seen[nseen++] = mark;
+                pcLog("hd_textures: %016llx-%016llx-%08x no tiene reemplazo exacto; el pack tiene esa imagen con otra paleta (%s)%s",
+                      tex_hash, clut_hash, bits, reps[lo].path, any_palette ? ", se usa igual" : ", hd_textures_any_palette=0: se ignora");
+            }
+            if (any_palette) r = &reps[lo];
+        }
     }
     if (!r || r->failed) return NULL;
     if (!r->px) {
