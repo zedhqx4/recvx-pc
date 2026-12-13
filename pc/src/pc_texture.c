@@ -405,6 +405,24 @@ static int hd_block_hash(const unsigned char* idx, unsigned int w, unsigned int 
     return 1;
 }
 
+/* Paleta tal como la ve la GS (32 bits crudos, orden de indice, alfa 0..0x80): la de la VRAM tal cual, o la del archivo TIM2 en RGB32 con
+ * la misma permutacion CSM1 que build_palette. Devuelve el numero de entradas (16 u 256) o 0 si no se puede (paleta de 16/24 bits o corta). */
+static unsigned int hd_raw_palette(const TIM2_PICTUREHEADER* ph, const unsigned char* clut, int clut_in_vram, unsigned char* out)
+{
+    int is8 = ph->ImageType == TIM2_IDTEX8;
+    unsigned int want = is8 ? 256u : 16u, i;
+    int csm1;
+    if (!clut) return 0;
+    if (clut_in_vram) { memcpy(out, clut, (size_t)want * 4u); return want; }
+    if ((ph->ClutType & 0x7Fu) != (unsigned)TIM2_RGB32 || ph->ClutColors < want) return 0;
+    csm1 = (ph->ClutType & 0x80u) == 0 && ((is8 && ph->ClutColors >= 256) || (!is8 && ph->ClutSize >= 128));
+    for (i = 0; i < want; i++) {
+        unsigned int si = csm1 ? ((i & 0xE7u) | ((i & 8u) << 1) | ((i & 16u) >> 1)) : i;
+        memcpy(out + (size_t)i * 4u, clut + (size_t)si * 4u, 4);
+    }
+    return want;
+}
+
 static unsigned int hd_logged_lines;   /* lineas hd_textures: ya escritas (tope 3000) */
 
 static unsigned int log2_pow2(unsigned int v) { unsigned int n = 0; while (v > 1u) { v >>= 1; n++; } return n; }
@@ -769,11 +787,11 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
             int attempt, stable = 0;
             decoded_ok = 0;
             if (pcHdTexWantKeys()) {
-                if (clut_in_vram && (ph->ImageType == TIM2_IDTEX4 || ph->ImageType == TIM2_IDTEX8))
+                if ((ph->ImageType == TIM2_IDTEX4 || ph->ImageType == TIM2_IDTEX8) && (clut_in_vram || (ph->ClutType & 0x7Fu) == (unsigned)TIM2_RGB32))
                     hd_idx = (unsigned char*)malloc(pixels);   /* raster de indices para la clave PCSX2 */
                 else if (pcHdTexLogKeys() && hd_logged_lines < 3000u) {
                     hd_logged_lines++;
-                    pcLog("hd_textures: Gindex=%u bank=%u %ux%u ImageType=%u paleta_en_VRAM=%d: sin clave PCSX2 (solo se soportan 4 y 8 bits con paleta de la VRAM)",
+                    pcLog("hd_textures: Gindex=%u bank=%u %ux%u ImageType=%u paleta_en_VRAM=%d: sin clave PCSX2 (solo se soportan 4 y 8 bits con paleta RGB32)",
                           gindex, bank, (unsigned)ph->ImageWidth, (unsigned)ph->ImageHeight, (unsigned)ph->ImageType, clut_in_vram ? 1 : 0);
                 }
             }
@@ -825,8 +843,10 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
                 /* Packs en formato PCSX2: <hash textura>-<hash paleta>-<bits>. */
                 int is8 = ph->ImageType == TIM2_IDTEX8;
                 unsigned long long th = 0;
-                if (hd_block_hash(hd_idx, ph->ImageWidth, ph->ImageHeight, is8, &th)) {
-                    unsigned long long chh = XXH3_64bits(clut, (size_t)(is8 ? 256u : 16u) * 4u);
+                unsigned char hd_pal[1024];
+                unsigned int hd_pal_n = hd_raw_palette(ph, clut, clut_in_vram, hd_pal);
+                if (hd_pal_n && hd_block_hash(hd_idx, ph->ImageWidth, ph->ImageHeight, is8, &th)) {
+                    unsigned long long chh = XXH3_64bits(hd_pal, (size_t)hd_pal_n * 4u);
                     unsigned int bits = (is8 ? 0x13u : 0x14u) | (log2_pow2(ph->ImageWidth) << 6) | (log2_pow2(ph->ImageHeight) << 10);
                     hd = pcHdTexLookup(th, chh, bits, &hdw, &hdh);
                     if (pcHdTexLogKeys()) {
@@ -838,8 +858,9 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
                     }
                 } else if (pcHdTexLogKeys() && hd_logged_lines < 3000u) {
                     hd_logged_lines++;
-                    pcLog("hd_textures: Gindex=%u bank=%u %ux%u %d bits: sin clave PCSX2 (ancho y alto deben ser potencia de dos y multiplo de un bloque, %u x 16)",
-                          gindex, bank, (unsigned)ph->ImageWidth, (unsigned)ph->ImageHeight, is8 ? 8 : 4, is8 ? 16u : 32u);
+                    pcLog("hd_textures: Gindex=%u bank=%u %ux%u %d bits: sin clave PCSX2 (%s)",
+                          gindex, bank, (unsigned)ph->ImageWidth, (unsigned)ph->ImageHeight, is8 ? 8 : 4,
+                          hd_pal_n ? "ancho y alto deben ser potencia de dos y multiplo de un bloque (32x16 en 4 bits, 16x16 en 8)" : "paleta incompleta o no RGB32");
                 }
             }
             if (hd) rep = NULL;
