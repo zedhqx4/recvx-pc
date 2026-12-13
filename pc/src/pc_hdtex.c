@@ -130,6 +130,7 @@ static void scan_dir(const char* dir, int depth)
 static void hdtex_init(void)
 {
     char folder[900], dir[1000], exe[900];
+    int explicit_dir = 1;
     state = 0;
     log_keys = pcIniGetInt("hd_textures_log", 0) != 0;
     folder[0] = 0;
@@ -137,11 +138,15 @@ static void hdtex_init(void)
         const char* e = getenv("RECVX_HDTEX");
         if (e && e[0]) snprintf(folder, sizeof folder, "%s", e);
     }
-    if (!folder[0]) { if (log_keys) pcLog("hd_textures_log=1: se escribira la clave PCSX2 de cada textura paletizada"); return; }
+    if (!folder[0]) { snprintf(folder, sizeof folder, "textures"); explicit_dir = 0; }   /* sin INI: la carpeta textures/ junto al exe */
+    if (log_keys) pcLog("hd_textures_log=1: se escribira la clave PCSX2 de cada textura paletizada");
     if (folder[0] == '/' || folder[0] == '\\' || (folder[0] && folder[1] == ':')) snprintf(dir, sizeof dir, "%s", folder);
     else { pcPlatformExeDir(exe, sizeof exe); snprintf(dir, sizeof dir, "%s/%s", exe, folder); }
     scan_dir(dir, 0);
-    if (nreps == 0) { pcLog("hd_textures: no hay reemplazos con nombre PCSX2 (<hash>-<paleta>-<bits>.dds|png) en %s", dir); return; }
+    if (nreps == 0) {
+        if (explicit_dir) pcLog("hd_textures: no hay reemplazos con nombre PCSX2 (<hash>-<paleta>-<bits>.dds|png) en %s", dir);
+        return;
+    }
     qsort(reps, (size_t)nreps, sizeof *reps, cmp_rep);
     state = 1;
     pcLog("hd_textures: %d reemplazos en %s", nreps, dir);
