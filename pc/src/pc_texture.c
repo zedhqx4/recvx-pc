@@ -405,6 +405,8 @@ static int hd_block_hash(const unsigned char* idx, unsigned int w, unsigned int 
     return 1;
 }
 
+static unsigned int hd_logged_lines;   /* lineas hd_textures: ya escritas (tope 3000) */
+
 static unsigned int log2_pow2(unsigned int v) { unsigned int n = 0; while (v > 1u) { v >>= 1; n++; } return n; }
 
 static int decode_tim2(const TIM2_PICTUREHEADER_EX* ext, const TIM2_PICTUREHEADER* ph,
@@ -766,8 +768,15 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
              * juego la vuelve a pedir en el siguiente frame. */
             int attempt, stable = 0;
             decoded_ok = 0;
-            if (clut_in_vram && (ph->ImageType == TIM2_IDTEX4 || ph->ImageType == TIM2_IDTEX8) && pcHdTexWantKeys())
-                hd_idx = (unsigned char*)malloc(pixels);   /* raster de indices para la clave PCSX2 */
+            if (pcHdTexWantKeys()) {
+                if (clut_in_vram && (ph->ImageType == TIM2_IDTEX4 || ph->ImageType == TIM2_IDTEX8))
+                    hd_idx = (unsigned char*)malloc(pixels);   /* raster de indices para la clave PCSX2 */
+                else if (pcHdTexLogKeys() && hd_logged_lines < 3000u) {
+                    hd_logged_lines++;
+                    pcLog("hd_textures: Gindex=%u bank=%u %ux%u ImageType=%u paleta_en_VRAM=%d: sin clave PCSX2 (solo se soportan 4 y 8 bits con paleta de la VRAM)",
+                          gindex, bank, (unsigned)ph->ImageWidth, (unsigned)ph->ImageHeight, (unsigned)ph->ImageType, clut_in_vram ? 1 : 0);
+                }
+            }
             for (attempt = 0; attempt < 3 && !stable; attempt++) {
                 decoded_ok = decode_tim2(ext, ph, image, clut, clut_in_vram, rgba, hd_idx);
                 if (!decoded_ok) break;
@@ -821,13 +830,16 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
                     unsigned int bits = (is8 ? 0x13u : 0x14u) | (log2_pow2(ph->ImageWidth) << 6) | (log2_pow2(ph->ImageHeight) << 10);
                     hd = pcHdTexLookup(th, chh, bits, &hdw, &hdh);
                     if (pcHdTexLogKeys()) {
-                        static unsigned int logged_keys;
-                        if (logged_keys < 3000u) {
-                            logged_keys++;
+                        if (hd_logged_lines < 3000u) {
+                            hd_logged_lines++;
                             pcLog("hd_textures: Gindex=%u bank=%u %ux%u clave PCSX2 %016llx-%016llx-%08x %s", gindex, bank,
                                   (unsigned)ph->ImageWidth, (unsigned)ph->ImageHeight, th, chh, bits, hd ? "(reemplazada)" : "");
                         }
                     }
+                } else if (pcHdTexLogKeys() && hd_logged_lines < 3000u) {
+                    hd_logged_lines++;
+                    pcLog("hd_textures: Gindex=%u bank=%u %ux%u %d bits: sin clave PCSX2 (ancho y alto deben ser potencia de dos y multiplo de un bloque, %u x 16)",
+                          gindex, bank, (unsigned)ph->ImageWidth, (unsigned)ph->ImageHeight, is8 ? 8 : 4, is8 ? 16u : 32u);
                 }
             }
             if (hd) rep = NULL;
