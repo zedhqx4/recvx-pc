@@ -37,6 +37,33 @@ static int vb_sync;
 static double vb_ratio = 1.0;
 static unsigned int vb_start, vb_pause_start, vb_paused;
 
+/* Ritmo de los frames de video que llegan a pantalla (resumen en el log al cerrar): vblanks del juego entre dos frames nuevos, frames
+ * decodificados y no mostrados, e intervalo real entre frames nuevos. */
+static unsigned int st_shown, st_skipped, st_gap[5];    /* gap[0..3] = 1, 2, 3, 4+ vblanks; gap[4] = otros (primer frame) */
+static unsigned int st_last_vb;
+static double st_last_t, st_sum, st_sum2, st_max;
+static unsigned int st_n;
+
+static void stats_reset(void)
+{
+    st_shown = st_skipped = st_n = 0;
+    memset(st_gap, 0, sizeof(st_gap));
+    st_last_vb = 0;
+    st_last_t = st_sum = st_sum2 = st_max = 0.0;
+}
+
+static void stats_log(void)
+{
+    if (st_shown > 1)
+    {
+        double mean = (st_n > 0) ? st_sum / st_n : 0.0;
+        double var = (st_n > 0) ? st_sum2 / st_n - mean * mean : 0.0;
+
+        pcLog("movie: ritmo: %u frames mostrados, %u saltados; vblanks entre frames: 1=%u 2=%u 3=%u 4+=%u; intervalo %.2f ms (desv %.2f, max %.1f)",
+              st_shown, st_skipped, st_gap[0], st_gap[1], st_gap[2], st_gap[3], mean, sqrt(var > 0.0 ? var : 0.0), st_max);
+    }
+}
+
 void pcMpegClose(void);
 
 int pcMpegOpen(const char* path)
@@ -59,6 +86,7 @@ int pcMpegOpen(const char* path)
     }
 
     start_time = pcOsTime();
+    stats_reset();
     vb_sync = 0;
     vb_ratio = 1.0;
 
@@ -110,6 +138,7 @@ void pcMpegClose(void)
 {
     if (plm != NULL)
     {
+        stats_log();
         pcLog("movie: closed after %.1f s, %.1f s of sound queued, volume %d", pcOsTime() - start_time - paused_total,
               audio_fed, volume);
     }
@@ -182,6 +211,7 @@ int pcMpegUpdate(unsigned char* rgba, int max_bytes, int* w, int* h)
 {
     double now;
     plm_frame_t* frame = NULL;
+    unsigned int decoded = 0;
 
     if (plm == NULL || ended)
     {
@@ -227,6 +257,7 @@ int pcMpegUpdate(unsigned char* rgba, int max_bytes, int* w, int* h)
         }
 
         frame = f;
+        decoded++;
         video_time = f->time - base_time;
     }
 
@@ -241,6 +272,26 @@ int pcMpegUpdate(unsigned char* rgba, int max_bytes, int* w, int* h)
     }
 
     plm_frame_to_rgba(frame, rgba, frame->width * 4);
+
+    {
+        unsigned int vb = pcKernelVblankCount();
+        double t = pcOsTime();
+
+        if (st_shown > 0)
+        {
+            unsigned int g = vb - st_last_vb;
+            double dt = (t - st_last_t) * 1000.0;
+
+            st_gap[(g >= 1 && g <= 3) ? g - 1 : (g >= 4 ? 3 : 4)]++;
+            st_sum += dt; st_sum2 += dt * dt; st_n++;
+            if (dt > st_max) st_max = dt;
+        }
+
+        if (decoded > 1) st_skipped += decoded - 1;
+        st_shown++;
+        st_last_vb = vb;
+        st_last_t = t;
+    }
 
     {
         unsigned int i, n = frame->width * frame->height;
