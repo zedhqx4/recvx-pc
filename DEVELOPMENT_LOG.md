@@ -51,6 +51,7 @@ Display configuration is read from `recvx.ini`:
 - `render=WxH`: optional backing render dimensions at scale 1 (width 320–640, height 240–480). Game coordinates remain 640×480.
 - `window=WxH`, `window_pos`, `window_max`: window geometry/state.
 - `fullscreen=0|1|desktop`: windowed, exclusive fullscreen or desktop fullscreen.
+- `fullscreen_hz=59.94` (con `fullscreen=1`): en pantalla completa exclusiva elige el modo de la pantalla mas cercano a esa frecuencia (a menos de 0.05 Hz; si no existe, se queda con el actual). El log lista siempre las frecuencias disponibles a la resolucion actual. Con un modo elegido, `vsync_lock` se desactiva (DwmFlush sigue el reloj del escritorio) y el juego usa el reloj de software de 59.94 Hz.
 - `aspect=W:H`: display aspect; the 2D layout retains its 4:3 design.
 - `vsync=0|1`: controls the OpenGL swap interval; default is enabled.
 - `pause_unfocused`: controls focus-loss pause behavior.

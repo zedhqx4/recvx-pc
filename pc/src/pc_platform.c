@@ -1,4 +1,5 @@
 /* PC port: SDL window, frame presentation, logging and controller input. */
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -624,6 +625,31 @@ float pcVideoWideScale(void)
     return (4.0f / 3.0f) / video_cfg.aspect;
 }
 
+/* INI fullscreen_hz=59.94 (solo con fullscreen=1, pantalla completa exclusiva): elige el modo de la pantalla mas cercano a esa frecuencia, con la
+ * resolucion del modo actual. Si la pantalla no ofrece un modo a menos de 0.05 Hz, se queda con el actual. Siempre escribe en el log los modos
+ * disponibles a esa resolucion. fs_forced_hz > 0 cuando se logro. */
+static double fs_forced_hz;
+
+static void log_fullscreen_modes(SDL_DisplayID display, const SDL_DisplayMode* cur)
+{
+    int n = 0, i;
+    SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(display, &n);
+    char buf[512];
+    size_t len = 0;
+
+    buf[0] = 0;
+    for (i = 0; modes != NULL && i < n && len + 24 < sizeof(buf); i++)
+    {
+        if (modes[i]->w == cur->w && modes[i]->h == cur->h)
+        {
+            len += (size_t)snprintf(buf + len, sizeof(buf) - len, " %.3f", (double)modes[i]->refresh_rate);
+        }
+    }
+    pcLog("video: pantalla %u, modo actual %dx%d a %.4f Hz; frecuencias disponibles a esa resolucion:%s", (unsigned)display, cur->w, cur->h,
+          (double)cur->refresh_rate, buf[0] ? buf : " (ninguna)");
+    SDL_free(modes);
+}
+
 static void set_fullscreen(int enable)
 {
     if (enable)
@@ -632,6 +658,30 @@ static void set_fullscreen(int enable)
         {
             SDL_DisplayID display = SDL_GetDisplayForWindow(window);
             const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(display);
+            SDL_DisplayMode best;
+            char hv[32];
+
+            fs_forced_hz = 0.0;
+            if (mode != NULL)
+            {
+                log_fullscreen_modes(display, mode);
+                if (pcIniGet("fullscreen_hz", hv, sizeof(hv)) && atof(hv) > 1.0)
+                {
+                    double want = atof(hv);
+
+                    if (SDL_GetClosestFullscreenDisplayMode(display, mode->w, mode->h, (float)want, false, &best) &&
+                        fabs((double)best.refresh_rate - want) < 0.05)
+                    {
+                        mode = &best;
+                        fs_forced_hz = want;
+                        pcLog("video: fullscreen_hz=%.3f: modo exclusivo %dx%d a %.4f Hz", want, best.w, best.h, (double)best.refresh_rate);
+                    }
+                    else
+                    {
+                        pcLog("video: fullscreen_hz=%.3f: la pantalla no ofrece ese modo, se queda con el actual", want);
+                    }
+                }
+            }
             if ((mode != NULL) && !SDL_SetWindowFullscreenMode(window, mode))
                 pcLog("video: could not select exclusive fullscreen mode: %s", SDL_GetError());
         }
@@ -834,7 +884,13 @@ void pcVideoInit(void)
 
     /* INI vsync_lock=1 (opt-in, needs vsync=1): the game's virtual VBLANK follows the monitor's real refresh instead of a free-running 59.94 Hz timer */
     perf.lock_k = 0;
-    if (video_cfg.vsync && pcIniGetInt("vsync_lock", 0) != 0)
+    if (fs_forced_hz > 0.0 && pcIniGetInt("vsync_lock", 0) != 0)
+    {
+        /* DwmFlush sigue el reloj del escritorio, no el del modo exclusivo elegido: con fullscreen_hz el juego usa el reloj de software de
+         * 59.94 Hz y es el intercambio con vsync el que lo acompasa con la pantalla. */
+        pcLog("vsync_lock: desactivado porque fullscreen_hz=%.3f fija el modo exclusivo (reloj de software de 59.94 Hz)", fs_forced_hz);
+    }
+    else if (video_cfg.vsync && pcIniGetInt("vsync_lock", 0) != 0)
     {
         if (pcOsVblankInit())
         {
