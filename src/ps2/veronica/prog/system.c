@@ -1736,6 +1736,13 @@ void bhSysCallMonitor()
                         unsigned char* packed = sys->rdtp;
 
                         pcRandoRoomLoaded(sys->stg_no, sys->rom_no, sys->rcase);
+                        {
+                            extern void pcTextureRoomSummary(void);
+                            extern void pcTextureRoomPhase(int loading);
+
+                            pcTextureRoomSummary();
+                            pcTextureRoomPhase(1);
+                        }
 
                         sys->rdtsz = Expand((char*)sys->rdtp, sys->memp);
 
@@ -1781,6 +1788,11 @@ void bhSysCallMonitor()
 
                         /* room memory: what is left above the room and its work areas */
                         pcLog("room %s: %d KB free after setup", sys->mes, (int)(sys->endp - sys->memp) >> 10);
+                        {
+                            extern void pcTextureRoomPhase(int loading);
+
+                            pcTextureRoomPhase(0);
+                        }
                     }
                     
                     if ((sys->cb_flg & 0x80)) 

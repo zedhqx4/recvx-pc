@@ -627,6 +627,24 @@ static void debug_dump_texture(const TIM2_PICTUREHEADER_EX* ext, const TIM2_PICT
  * sampler depende de quien la cargo ultima. */
 static int native_texture_load_impl(NJS_TEXMEMLIST* addr);
 
+/* Texturas nuevas (fallo de cache) repartidas entre la carga de sala (entre "bytes expanded" y "free after setup") y el juego. Solo cuentas: el
+ * resumen sale en el log en la siguiente carga de sala. */
+extern double pcOsTime(void);
+static int room_phase;
+static unsigned int new_load_n, new_play_n;
+static double new_load_ms, new_play_ms, new_play_max_ms;
+
+void pcTextureRoomPhase(int loading) { room_phase = loading ? 1 : 0; }
+
+void pcTextureRoomSummary(void)
+{
+    if (new_load_n + new_play_n != 0u)
+        pcLog("texturas nuevas desde la carga anterior: %u durante la carga (%.1f ms), %u ya en juego (%.1f ms, la peor %.1f ms)",
+              new_load_n, new_load_ms, new_play_n, new_play_ms, new_play_max_ms);
+    new_load_n = new_play_n = 0u;
+    new_load_ms = new_play_ms = new_play_max_ms = 0.0;
+}
+
 /* Perfil (profile_game=1): CPU de pcNativeTextureLoad por frame, repartido en hash de contenido, decodificacion+subida y enlace. */
 static double tex_ms_total, tex_ms_hash, tex_ms_new, tex_ms_bind;
 static unsigned tex_calls, tex_calls_new, tex_logged_frame;
@@ -773,6 +791,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         texture = entry->texture;
     } else {
         double tn0 = pcGameProfileEnabled() ? pcGameProfileNowMs() : 0.0;
+        double new_t0 = pcOsTime();
         pixels = (size_t)ph->ImageWidth * ph->ImageHeight;
         if (pixels > (size_t)2048 * 2048 || pixels > SIZE_MAX / 4u) {
             pcRendererBindTexture(0);
@@ -903,6 +922,11 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         entry->pict_format = ph->PictFormat;
         entry->texture = texture;
         if (tn0 != 0.0) { tex_ms_new += pcGameProfileNowMs() - tn0; tex_calls_new++; }
+        {
+            double dt = (pcOsTime() - new_t0) * 1000.0;
+            if (room_phase) { new_load_n++; new_load_ms += dt; }
+            else { new_play_n++; new_play_ms += dt; if (dt > new_play_max_ms) new_play_max_ms = dt; }
+        }
     }
 
     bind_memo.surface = ext;
