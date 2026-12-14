@@ -33,7 +33,10 @@ typedef struct {
     double d_t0;
     double d_minq_ms;     /* cola minima vista antes de rellenar */
     int d_short;          /* veces que el decodificador no tenia las muestras pedidas */
-    long d_short_n;       /* muestras que faltaron */
+    int d_short_n;        /* muestras que faltaron (int: "long" es de 64 bits en este archivo y rompia el formato del log) */
+    int d_got;            /* muestras entregadas al mezclador en la ventana */
+    int d_episodes;       /* veces que pasa de no tener nada a tener datos */
+    int d_had;            /* la llamada anterior entrego datos */
     int d_calls;
     double d_gap_max_ms;  /* mayor hueco entre dos llamadas de ExecServer */
     double d_last;
@@ -244,16 +247,20 @@ void ADXRNA_ExecServer(void)
             int got = consume(r, n);
 
             if (got < n) { r->d_short++; r->d_short_n += n - got; }
+            r->d_got += got;
+            if (got > 0 && !r->d_had) r->d_episodes++;
+            r->d_had = got > 0;
         }
 
         if (now - r->d_t0 >= 5.0)
         {
             if (r->d_short > 0 || r->d_minq_ms < 20.0)
             {
-                pcLog("adx: voz %d (%d Hz, %d canal(es)), ultimos %.0f s: cola minima %.0f ms, el decodificador no tenia las muestras %d vez/veces (faltaron %ld), %d llamadas, hueco maximo entre llamadas %.0f ms",
-                      r->voice, r->sfreq, r->nch, now - r->d_t0, r->d_minq_ms, r->d_short, r->d_short_n, r->d_calls, r->d_gap_max_ms);
+                pcLog("adx: voz %d (%d Hz, %d canal(es)), ultimos %.0f s: entrego %.0f ms de audio en %d tandas, cola minima %.0f ms, sin muestras en %d de %d llamadas, hueco maximo entre llamadas %.0f ms",
+                      r->voice, r->sfreq, r->nch, now - r->d_t0, (r->sfreq > 0) ? 1000.0 * r->d_got / r->sfreq : 0.0, r->d_episodes,
+                      r->d_minq_ms, r->d_short, r->d_calls, r->d_gap_max_ms);
             }
-            r->d_t0 = now; r->d_minq_ms = 1e9; r->d_short = 0; r->d_short_n = 0; r->d_calls = 0; r->d_gap_max_ms = 0.0;
+            r->d_t0 = now; r->d_minq_ms = 1e9; r->d_short = 0; r->d_short_n = 0; r->d_calls = 0; r->d_gap_max_ms = 0.0; r->d_got = 0; r->d_episodes = 0;
         }
     }
 }
