@@ -29,7 +29,17 @@ typedef struct {
     int pan[2];       /* -15 .. 15 */
     int bps;
     int voice;        /* pcAudio voice */
+    /* diagnostico (solo log): ventana de ~5 s */
+    double d_t0;
+    double d_minq_ms;     /* cola minima vista antes de rellenar */
+    int d_short;          /* veces que el decodificador no tenia las muestras pedidas */
+    long d_short_n;       /* muestras que faltaron */
+    int d_calls;
+    double d_gap_max_ms;  /* mayor hueco entre dos llamadas de ExecServer */
+    double d_last;
 } PcRna;
+
+extern double pcOsTime(void);
 
 static PcRna rnas[MAX_RNA];
 static int initialized;
@@ -217,11 +227,33 @@ void ADXRNA_ExecServer(void)
         }
 
         /* keep ~100 ms queued ahead of the audio device; the device paces playback */
-        n = r->sfreq / 10 - pcAudioQueuedSamples(r->voice);
+        int queued = pcAudioQueuedSamples(r->voice);
+        double now = pcOsTime();
+        double qms = (r->sfreq > 0) ? 1000.0 * queued / r->sfreq : 0.0;
+
+        if (r->d_t0 == 0.0) { r->d_t0 = now; r->d_minq_ms = 1e9; r->d_last = now; }
+        if (now - r->d_last > r->d_gap_max_ms / 1000.0) r->d_gap_max_ms = (now - r->d_last) * 1000.0;
+        r->d_last = now;
+        r->d_calls++;
+        if (qms < r->d_minq_ms) r->d_minq_ms = qms;
+
+        n = r->sfreq / 10 - queued;
 
         if (n > 0)
         {
-            consume(r, n);
+            int got = consume(r, n);
+
+            if (got < n) { r->d_short++; r->d_short_n += n - got; }
+        }
+
+        if (now - r->d_t0 >= 5.0)
+        {
+            if (r->d_short > 0 || r->d_minq_ms < 20.0)
+            {
+                pcLog("adx: voz %d (%d Hz, %d canal(es)), ultimos %.0f s: cola minima %.0f ms, el decodificador no tenia las muestras %d vez/veces (faltaron %ld), %d llamadas, hueco maximo entre llamadas %.0f ms",
+                      r->voice, r->sfreq, r->nch, now - r->d_t0, r->d_minq_ms, r->d_short, r->d_short_n, r->d_calls, r->d_gap_max_ms);
+            }
+            r->d_t0 = now; r->d_minq_ms = 1e9; r->d_short = 0; r->d_short_n = 0; r->d_calls = 0; r->d_gap_max_ms = 0.0;
         }
     }
 }
