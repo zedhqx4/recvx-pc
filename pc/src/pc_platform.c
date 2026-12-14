@@ -1286,7 +1286,8 @@ void pcVideoPresent(void)
 
                 if (now != starved_seen[v])
                 {
-                    pcLog("audio: voice %d ran dry %ld time(s)", v, now - starved_seen[v]);
+                    extern const char* pcAudioVoiceLabel(int v);
+                    pcLog("audio: voice %d (%s) ran dry %ld time(s)", v, pcAudioVoiceLabel(v), now - starved_seen[v]);
                     starved_seen[v] = now;
                 }
             }

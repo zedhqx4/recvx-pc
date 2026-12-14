@@ -71,6 +71,7 @@ ADXRNA ADXRNA_Create(SJ* sj, Sint32 maxnch)
             }
 
             r->voice = pcAudioOpenVoice();
+            pcAudioSetVoiceLabel(r->voice, "adx");
 
             return r;
         }

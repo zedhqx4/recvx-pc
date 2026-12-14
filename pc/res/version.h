@@ -1,5 +1,5 @@
 /* PC port: version shown in the programs' file properties (recvx.rc, recvx-config.rc). */
 #pragma once
 
-#define RECVX_VERSION_NUM 0, 9, 150, 0
-#define RECVX_VERSION_STR "0.9.309"
+#define RECVX_VERSION_NUM 0, 9, 151, 0
+#define RECVX_VERSION_STR "0.9.310"

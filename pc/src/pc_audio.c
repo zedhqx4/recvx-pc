@@ -27,6 +27,7 @@ typedef struct {
     double frac;                   /* resampler phase */
     int sfreq;
     double sim_clock;              /* simulated playback without a device */
+    char label[24];                /* who opened the voice (only for the log) */
 } Voice;
 
 static Voice voices[MAX_VOICES];
@@ -234,6 +235,7 @@ int pcAudioOpenVoice(void)
             voices[v].frac = 0;
             voices[v].sfreq = 0;
             voices[v].sim_clock = pcOsTime();
+            voices[v].label[0] = 0;
             voices[v].used = 1;
             break;
         }
@@ -372,6 +374,20 @@ int pcAudioQueuedSamples(int voice)
     unlock();
 
     return n;
+}
+
+/* Name the owner of a voice for the "ran dry" log lines. */
+void pcAudioSetVoiceLabel(int v, const char* label)
+{
+    if ((v >= 0) && (v < MAX_VOICES) && (label != NULL))
+    {
+        snprintf(voices[v].label, sizeof(voices[v].label), "%s", label);
+    }
+}
+
+const char* pcAudioVoiceLabel(int v)
+{
+    return ((v >= 0) && (v < MAX_VOICES) && voices[v].label[0]) ? voices[v].label : "?";
 }
 
 /* times voice v ran dry since the start (see the mixer) */

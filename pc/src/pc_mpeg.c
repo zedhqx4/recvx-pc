@@ -85,6 +85,7 @@ int pcMpegOpen(const char* path)
     if (plm_get_num_audio_streams(plm) > 0)
     {
         voice = pcAudioOpenVoice();
+        pcAudioSetVoiceLabel(voice, "movie");
     }
 
     start_time = pcOsTime();
