@@ -36,6 +36,8 @@ static double audio_fed;        /* seconds of sound queued for the open movie */
 static int vb_sync;
 static double vb_ratio = 1.0;
 static unsigned int vb_start, vb_pause_start, vb_paused;
+static unsigned int vb_calls;   /* llamadas a pcMpegUpdate (frames del juego) desde que empezo el video */
+static long vb_target;          /* indice del ultimo frame de video que ya toca mostrar */
 
 /* Ritmo de los frames de video que llegan a pantalla (resumen en el log al cerrar): vblanks del juego entre dos frames nuevos, frames
  * decodificados y no mostrados, e intervalo real entre frames nuevos. */
@@ -101,6 +103,8 @@ int pcMpegOpen(const char* path)
             vb_ratio = r;
             vb_start = pcKernelVblankCount();
             vb_paused = 0;
+            vb_calls = 0;
+            vb_target = 0;
             pcLog("movie: sincronizada con el vblank (%.4f Hz de juego, el video y el sonido van x%.5f)", hz, r);
         }
     }
@@ -227,7 +231,16 @@ int pcMpegUpdate(unsigned char* rgba, int max_bytes, int* w, int* h)
 
     if (vb_sync)
     {
-        now = (double)(unsigned int)(pcKernelVblankCount() - vb_start - vb_paused) / MOVIE_NOMINAL_HZ;
+        /* Un frame de video por frame del juego (2 vblanks): contar los vblanks en cada llamada no sirve, porque el contador va 1 por delante o por
+         * detras segun el instante exacto de la llamada y el frame se mostraba un ciclo tarde o se saltaba. El contador solo corrige despues de
+         * un ttiron grande (mas de 1.5 frames de diferencia). */
+        double fps = plm_get_framerate(plm);
+        double by_vb = (double)(unsigned int)(pcKernelVblankCount() - vb_start - vb_paused) * fps / MOVIE_NOMINAL_HZ;
+
+        if (vb_calls == 0) vb_target = 0; else vb_target++;
+        vb_calls++;
+        if (by_vb - (double)vb_target >= 1.5 || (double)vb_target - by_vb > 1.5) vb_target = (long)(by_vb + 0.5);
+        now = ((double)vb_target + 0.25) / fps;
     }
     else
     {
