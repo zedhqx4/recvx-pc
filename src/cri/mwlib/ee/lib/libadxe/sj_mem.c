@@ -7,11 +7,6 @@ SJ_IF sjmem_vtbl = { NULL, NULL, NULL, (void*)SJMEM_Destroy, (void*)SJMEM_GetUui
 Sint32 sjmem_init_cnt = 0;
 SJMEM_OBJ sjmem_obj[32] = { 0 };
 
-// 99.29% matching
-void SJMEM_Error(void *obj, Sint32 errcode)
-{
-    while (TRUE);
-}
 
 // 100% matching!
 void SJMEM_Init(void) 
@@ -33,43 +28,6 @@ void SJMEM_Finish(void)
     }
 }
 
-// 100% matching!
-SJ SJMEM_Create(Sint8 *data, Sint32 dtsize)
-{
-    Sint32 no;
-    SJMEM sjmem;
-
-    for (no = 0; no < 32; no++) 
-    {
-        if (sjmem_obj[no].used == FALSE) 
-        {
-            break;
-        }
-    }
-
-    if (no == 32) 
-    {
-        return NULL;
-    }
-
-    sjmem = &sjmem_obj[no];
-    
-    sjmem->used = TRUE;
-    
-    sjmem->vtbl = &sjmem_vtbl; 
-    
-    sjmem->buf = data;
-    sjmem->bsize = dtsize;
-    
-    sjmem->uuid = &sjmem_uuid;
-    
-    sjmem->errfunc = (void*)SJMEM_Error;
-    sjmem->errobj = sjmem;
-    
-    SJMEM_Reset((SJ)sjmem);
-    
-    return (SJ)sjmem;
-}
 
 // 100% matching!
 void SJMEM_Destroy(SJ sj)
@@ -300,14 +258,4 @@ Sint32 SJMEM_IsGetChunk(SJ sj, Sint32 id, Sint32 nbyte, Sint32 *rbyte)
     return cklen == nbyte;
 }
 
-// 100% matching!
-Sint8* SJMEM_GetBufPtr(SJMEM sjmem)
-{
-    return sjmem->buf;
-}
 
-// 100% matching!
-Sint32 SJMEM_GetBufSize(SJMEM sjmem) 
-{
-    return sjmem->bsize;
-}

@@ -27,23 +27,4 @@ void ADXT_SetupDvdFs(ADXT_SPRM *sprm)
     }
 }
 
-// 100% matching!
-Sint32 ADXT_LoadFpCacheDvd(ADXT_SPRM *sprm)
-{
-    Sint32 size;
 
-    size = 0;
-    
-    if (sprm != NULL) 
-    {
-        size = dvCiLoadFpCache((Sint8*)sprm->fname, (Sint8*)sprm->fpc, sprm->size);
-    }
-    
-    return size;
-}
-
-// 100% matching!
-void ADXT_SetRdMode(ADXT_SPRM *sprm)
-{
-    dvCiSetRdMode(sprm->nrtry, sprm->speed, sprm->dtype);
-}

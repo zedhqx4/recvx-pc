@@ -98,11 +98,6 @@ void StoreRenderTex(void* tex_adr)
     }
 }
 
-// 100% matching!
-void *UncAddr(void *val)
-{
-    return val;
-}
 
 // 99.83% matching
 int Send_1024_Clut_data(void* clt_adr, unsigned long send_clut_adr)

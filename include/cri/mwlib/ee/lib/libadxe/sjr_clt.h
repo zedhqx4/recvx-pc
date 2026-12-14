@@ -22,18 +22,5 @@ typedef enum
 	SJRMT_CMD_END = 45
 } SJRMT_CMD;
 
-SJ SJMEM_CreateRmt(Sint8 *data, Sint32 dtsize);
-SJ SJRBF_CreateRmt(Sint8 *buf, Sint32 bsize, Sint32 xsize);
-void SJRMT_Destroy(SJ sj);
-void SJRMT_Finish(void);
-void SJRMT_GetChunk(SJ sj, Sint32 id, Sint32 nbyte, SJCK *ck);
-Sint32 SJRMT_GetNumData(SJ sj, Sint32 id);
-const UUID* SJRMT_GetUuid(SJ sj);
-void SJRMT_Init(void);
-Sint32 SJRMT_IsGetChunk(SJ sj, Sint32 id, Sint32 nbyte, Sint32 *rbyte);
-void SJRMT_PutChunk(SJ sj, Sint32 id, SJCK *ck);
-void SJRMT_Reset(SJ sj);
-void SJRMT_UngetChunk(SJ sj, Sint32 id, SJCK *ck);
-SJ SJUNI_CreateRmt(Sint32 mode, Sint8 *wk, Sint32 wksize);
 
 #endif

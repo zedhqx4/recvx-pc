@@ -81,3 +81,15 @@ No aparece ninguna referencia real al scratchpad en datos legibles. Limites: lo 
 Comprobacion: `gcc -fsyntax-only` sobre cada archivo da el mismo numero de errores que antes (los errores previos vienen de los stubs de SDL locales) y no aparecen avisos nuevos de funcion o variable sin usar. Sin compilar en MSVC.
 
 **Pendiente (no tocado, no se puede comprobar aqui):** ~190 funciones sin llamadas en el codigo del juego y en `libadxe` (la mayoria API de la biblioteca CRI: adx_tlk 35, adx_bsc 16, adx_amp 13, lsc 13, sjr_clt 13, adx_sjd 11, adx_stmc 10...), y en el juego `pdVibMx*`, `UncAddr`, `DisplayOptionPlateLevel0-3`, `ExecuteMemoryCardStandby`, etc. Son codigo compilado del juego: borrarlos sin MSVC es arriesgado; mejor tras confirmar que el build de esta rama pasa.
+
+## 10. Purga del segundo grupo (rama purga-2, 0.9.296)
+
+Se borraron **218 funciones** sin llamadas (y sus prototipos) de los .c del juego y de libadxe, en 5 pasadas hasta punto fijo (177 + 28 + 8 + 5, mas las que solo usaban las ya borradas). 4254 lineas menos en 52 archivos.
+
+Criterio: el nombre solo aparece en su definicion y en prototipos de nivel superior, contando todo el codigo del repo (.c, .h, .s, .py, .json, sin comentarios, sin config/ ni docs). Excluidas a proposito: `pcGameProfile*` de game.c (ganchos de medicion de subidas de texturas para la investigacion de rendimiento). Archivos: casi todo libadxe (adx_tlk 36, cri_cvfs 20, sjr_clt 13, lsc 13, adx_fs 13, adx_amp 13...), mas `UncAddr` (ps2_loadtim2.c) y `Pad_init` (ps2_sg_pad.c).
+
+Comprobado: ningun nombre borrado aparece ya en el repo; llaves y parentesis balanceados en los 52 archivos; las guardas de los encabezados siguen; el diff no quita ninguna linea de preprocesador. No se pudo compilar nada localmente (gcc falla igual antes y despues por falta de cabeceras del SDK), asi que la prueba real es el CI: un nombre referenciado de forma que mi busqueda no ve (pegado de tokens, por ejemplo) saldria como error de enlace.
+
+Primer intento descartado: el script quitaba tambien lineas #include/#ifndef pegadas encima de un prototipo; se detecto por el diff y se repitio desde cero con el inicio de sentencia corregido.
+
+Lista completa: coord/purga2_funciones.txt

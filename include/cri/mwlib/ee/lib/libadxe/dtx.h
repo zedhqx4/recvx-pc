@@ -62,22 +62,5 @@ typedef struct dtx_obj
 } DTX_OBJ;
 typedef DTX_OBJ *DTX;
 
-Sint32 DTX_CallUrpc(Sint32 fno, Sint32 *in, Sint32 nin, Sint32 *out, Sint32 nout);
-void DTX_Close(DTX dtx);
-DTX DTX_Create(Sint32 id, Sint8 *eewk, Sint8 *iopwk, Sint32 wklen);
-DTX dtx_create_rmt(Sint32 id, Sint8 *eewk, Sint8 *iopwk, Sint32 wklen);
-void dtx_def_rcvcbf(void *obj, void *dt, Sint32 dtlen);
-void dtx_def_sndcbf(void *obj, void *dt, Sint32 dtlen);
-void DTX_Destroy(DTX dtx);
-void dtx_destroy_rmt(DTX dtx);
-void DTX_ExecHndl(DTX dtx);
-void DTX_ExecServer(void);
-void DTX_Finish(void);
-void DTX_Init(void);
-DTX DTX_Open(Sint32 id);
-void* dtx_rpc_func(unsigned int fno, void *data, int size);
-void DTX_SetRcvCbf(DTX dtx, DTX_RCVCBF fn, void *obj);
-void DTX_SetSndCbf(DTX dtx, DTX_SNDCBF fn, void *obj);
-int dtx_svr_proc(void);
 
 #endif

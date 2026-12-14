@@ -8,9 +8,5 @@
 #include "macros.h"
 
 void ADXT_StartAfs(ADXT adxt, Sint32 patid, Sint32 fid);
-void ADXT_StartFname(ADXT adxt, Char8 *fname);
-void ADXT_StartMem(ADXT adxt, void *adxdat);
-void ADXT_StartMem2(ADXT adxt, void *adxdat, Sint32 datlen);
-void ADXT_StartMemIdx(ADXT adxt, void *acx, Sint32 no);
 
 #endif

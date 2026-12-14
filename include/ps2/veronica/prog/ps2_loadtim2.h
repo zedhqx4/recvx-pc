@@ -15,7 +15,6 @@ typedef struct TIM2_FILEHEADER
 
 u_long128* MakeRenderTexHeader(void* tex_adr);
 void StoreRenderTex(void* tex_adr);
-void *UncAddr(void *val);
 int Send_1024_Clut_data(void* clt_adr, unsigned long send_clut_adr);
 void Ps2PxlconvCheck(void* timadr);
 

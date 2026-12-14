@@ -148,29 +148,6 @@ void ADXPS2_SetupThrd(ADXPS2_TPRM *tprm)
     ADXPS2_RestoreVsyncCallback();
 }
 
-// 100% matching!
-void ADXPS2_ShutdownThrd(void)
-{
-    SuspendThread(adxps2_id_adx);
-    
-    adxps2_id_adx;
-    
-    DeleteThread(adxps2_id_adx);
-    
-    adxps2_id_adx;
-    
-    SuspendThread(adxps2_id_safe);
-    
-    adxps2_id_safe;
-    
-    DeleteThread(adxps2_id_safe);
-    
-    adxps2_id_safe;
-    
-    adxps2_id_main = GetThreadId();
-    
-    ChangeThreadPriority(adxps2_id_main, adxps2_main_prio_def);
-}
 
 // 100% matching!
 void ADXPS2_Lock(void)
@@ -230,21 +207,5 @@ void ADXPS2_Unlock(void)
     }
 }
 
-// 100% matching!
-void ADXPS2_ExecServer(void) 
-{
-    ADXT_ExecServer();
-    ADXT_ExecFsSvr();
-}
 
-// 100% matching!
-void ADXPS2_SetupUsvr(void) 
-{
 
-}
-
-// 100% matching!
-void ADXPS2_Shutdown(void) 
-{
-
-}

@@ -48,13 +48,5 @@ typedef struct sjx_obj
 } SJX_OBJ;
 typedef SJX_OBJ *SJX;
 
-SJX SJX_Create(SJ sjsrc, SJ sjdst, Sint32 lin);
-void SJX_Destroy(SJX sjx);
-void SJX_ExecServer(void);
-void SJX_Finish(void);
-void SJX_Init(void);
-void sjx_rcvcbf(void *obj, void *dt, Sint32 dtlen);
-void SJX_Reset(SJX sjx);
-void sjx_sndcbf(void *obj, void *dt, Sint32 dtlen);
 
 #endif
