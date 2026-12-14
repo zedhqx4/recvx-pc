@@ -103,6 +103,11 @@ static int lock_active(void)
     return lock_k > 0 && lock_ok && !pcFastForward;
 }
 
+double pcKernelGameVblankHz(void)
+{
+    return lock_active() ? lock_hz / (double)lock_k : 0.0;
+}
+
 static double vblank_period(void)
 {
     static double base;
