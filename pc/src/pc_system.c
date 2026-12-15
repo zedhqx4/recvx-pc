@@ -74,6 +74,33 @@ int pcGameInTitle(void)
     return ((sys->tk_flg & ~sys->ts_flg) & (1 << 3)) != 0;
 }
 
+/* Estado de salud del jugador actual, el mismo que muestra el electrocardiograma del HUD
+ * (sub1.c): 0 Fine (hp >= 120), 1 Caution amarillo (>= 60), 2 Caution naranja (>= 30),
+ * 3 Danger, 4 Poison (stflg 0x280000, tiene prioridad). La vida maxima del juego es 160.
+ * -1 si no hay jugador que mostrar (arranque, pantalla de titulo). Lo usa gamepad_led. */
+int pcGamePlayerHudState(void)
+{
+    extern SYS_WORK* sys;
+
+    if ((sys == NULL) || (plp == NULL) || pcGameInTitle())
+    {
+        return -1;
+    }
+    if ((plp->stflg & 0x280000) != 0)
+    {
+        return 4;
+    }
+    if (plp->hp >= 120)
+    {
+        return 0;
+    }
+    if (plp->hp >= 60)
+    {
+        return 1;
+    }
+    return (plp->hp >= 30) ? 2 : 3;
+}
+
 /* debug: nonzero while the status screen (item select task) is running */
 int pcGameInStatusScreen(void)
 {

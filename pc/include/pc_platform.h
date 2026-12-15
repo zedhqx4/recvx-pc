@@ -43,6 +43,7 @@ int   pcCdOpen(void);
 
 /* Controller */
 void pcPadInit(void);
+void pcPadLedUpdate(void);
 void pcPadUpdate(void);
 void pcPadGetState(int port, unsigned char* rdata);  /* 32-byte DualShock 2 report */
 int  pcPadHasRumble(void);

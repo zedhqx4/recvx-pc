@@ -1080,6 +1080,7 @@ int pcVideoPumpEvents(void)
         }
     }
 
+    pcPadLedUpdate();
     return 1;
 }
 
@@ -1646,6 +1647,95 @@ static void load_gamepad_mapping_database(void)
     pcLog("controller: accepted %d custom mapping(s) from %s", added, path);
 }
 
+/* gamepad_led=1 (apagado por defecto): la barra de luz del DualShock 4 / DualSense sigue el
+ * estado de salud del personaje con los colores del HUD: verde Fine, amarillo y naranja
+ * Caution, rojo Danger y rosa Poison. SDL no deja leer el color que tenia el mando, asi que
+ * al salir (y mientras no haya jugador, como en el titulo) se pone gamepad_led_restore=R,G,B,
+ * por defecto azul, el color del jugador 1. Si el proceso muere de golpe la luz se queda en
+ * el ultimo color hasta que el mando se apague o se reconecte. */
+static const Uint8 led_color[5][3] = { { 20, 145, 20 }, { 168, 176, 48 }, { 210, 113, 45 },
+                                       { 151, 13, 21 }, { 167, 18, 119 } };
+static Uint8 led_restore[3] = { 0, 0, 255 };
+static int led_enabled = -1;
+static int led_applied = -2;     /* ultimo estado enviado; -2 = nada todavia */
+static int led_has_rgb;
+static SDL_Gamepad* led_pad;
+
+static void pad_led_send(SDL_Gamepad* pad, int state)
+{
+    const Uint8* c = ((state >= 0) && (state < 5)) ? led_color[state] : led_restore;
+
+    if (!SDL_SetGamepadLED(pad, c[0], c[1], c[2]))
+    {
+        static int warned;
+
+        if (!warned)
+        {
+            warned = 1;
+            pcLog("gamepad_led: SDL_SetGamepadLED fallo: %s", SDL_GetError());
+        }
+    }
+}
+
+static void pad_led_at_exit(void)
+{
+    if ((controller != NULL) && led_has_rgb)
+    {
+        pad_led_send(controller, -1);
+    }
+}
+
+void pcPadLedUpdate(void)
+{
+    extern int pcGamePlayerHudState(void);
+    int st;
+
+    if (led_enabled < 0)
+    {
+        char v[64];
+        int r, g, b;
+
+        led_enabled = pcIniGetInt("gamepad_led", 0) != 0;
+        if (pcIniGet("gamepad_led_restore", v, sizeof(v)) && (sscanf(v, "%d , %d , %d", &r, &g, &b) == 3))
+        {
+            led_restore[0] = (Uint8)(r < 0 ? 0 : r > 255 ? 255 : r);
+            led_restore[1] = (Uint8)(g < 0 ? 0 : g > 255 ? 255 : g);
+            led_restore[2] = (Uint8)(b < 0 ? 0 : b > 255 ? 255 : b);
+        }
+        if (led_enabled)
+        {
+            atexit(pad_led_at_exit);
+        }
+    }
+    if (!led_enabled)
+    {
+        return;
+    }
+    if (controller != led_pad)
+    {
+        led_pad = controller;
+        led_applied = -2;
+        led_has_rgb = (controller != NULL) &&
+                      SDL_GetBooleanProperty(SDL_GetGamepadProperties(controller),
+                                             SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN, false);
+        if (controller != NULL)
+        {
+            pcLog("gamepad_led: %s %s", SDL_GetGamepadName(controller),
+                  led_has_rgb ? "tiene barra de luz RGB" : "no tiene barra de luz RGB, no se usa");
+        }
+    }
+    if (!led_has_rgb)
+    {
+        return;
+    }
+    st = pcGamePlayerHudState();
+    if (st != led_applied)
+    {
+        led_applied = st;
+        pad_led_send(controller, st);
+    }
+}
+
 void pcPadInit(void)
 {
     SDL_JoystickID* joysticks;
@@ -1659,6 +1749,7 @@ void pcPadInit(void)
         SDL_CloseGamepad(controller);
         controller = NULL;
     }
+    led_applied = -2;
 
     joysticks = SDL_GetJoysticks(&joystick_count);
     pcLog("controller: SDL enumerated %d joystick(s)", joystick_count);
