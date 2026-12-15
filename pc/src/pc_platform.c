@@ -1648,13 +1648,15 @@ static void load_gamepad_mapping_database(void)
 }
 
 /* gamepad_led=1 (apagado por defecto): la barra de luz del DualShock 4 / DualSense sigue el
- * estado de salud del personaje con los colores del HUD: verde Fine, amarillo y naranja
- * Caution, rojo Danger y rosa Poison. SDL no deja leer el color que tenia el mando, asi que
- * al salir (y mientras no haya jugador, como en el titulo) se pone gamepad_led_restore=R,G,B,
- * por defecto azul, el color del jugador 1. Si el proceso muere de golpe la luz se queda en
- * el ultimo color hasta que el mando se apague o se reconecte. */
-static const Uint8 led_color[5][3] = { { 20, 145, 20 }, { 168, 176, 48 }, { 210, 113, 45 },
-                                       { 151, 13, 21 }, { 167, 18, 119 } };
+ * estado de salud del personaje: verde Fine, amarillo y naranja Caution, rojo Danger y rosa
+ * Poison. gamepad_led_brightness (0 a 100, 100 por defecto) escala esos cinco colores. Mientras
+ * el juego no este en modo JUGANDO (titulo, menus, cargas) y al salir se pone
+ * gamepad_led_restore=R,G,B, por defecto azul (el del jugador 1); no se escala. SDL no deja
+ * leer el color que tenia el mando, por eso no se puede devolver el anterior. Si el proceso
+ * muere de golpe la luz se queda en el ultimo color hasta que el mando se apague o se reconecte. */
+static const Uint8 led_color[5][3] = { { 0, 255, 0 }, { 255, 255, 0 }, { 255, 64, 0 },
+                                       { 255, 0, 0 }, { 189, 0, 140 } };
+static int led_brightness = 100;
 static Uint8 led_restore[3] = { 0, 0, 255 };
 static int led_enabled = -1;
 static int led_applied = -2;     /* ultimo estado enviado; -2 = nada todavia */
@@ -1664,8 +1666,9 @@ static SDL_Gamepad* led_pad;
 static void pad_led_send(SDL_Gamepad* pad, int state)
 {
     const Uint8* c = ((state >= 0) && (state < 5)) ? led_color[state] : led_restore;
+    int k = ((state >= 0) && (state < 5)) ? led_brightness : 100;
 
-    if (!SDL_SetGamepadLED(pad, c[0], c[1], c[2]))
+    if (!SDL_SetGamepadLED(pad, (Uint8)(c[0] * k / 100), (Uint8)(c[1] * k / 100), (Uint8)(c[2] * k / 100)))
     {
         static int warned;
 
@@ -1696,6 +1699,8 @@ void pcPadLedUpdate(void)
         int r, g, b;
 
         led_enabled = pcIniGetInt("gamepad_led", 0) != 0;
+        led_brightness = pcIniGetInt("gamepad_led_brightness", 100);
+        led_brightness = (led_brightness < 0) ? 0 : (led_brightness > 100) ? 100 : led_brightness;
         if (pcIniGet("gamepad_led_restore", v, sizeof(v)) && (sscanf(v, "%d , %d , %d", &r, &g, &b) == 3))
         {
             led_restore[0] = (Uint8)(r < 0 ? 0 : r > 255 ? 255 : r);

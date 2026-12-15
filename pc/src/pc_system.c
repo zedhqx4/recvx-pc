@@ -77,12 +77,16 @@ int pcGameInTitle(void)
 /* Estado de salud del jugador actual, el mismo que muestra el electrocardiograma del HUD
  * (sub1.c): 0 Fine (hp >= 120), 1 Caution amarillo (>= 60), 2 Caution naranja (>= 30),
  * 3 Danger, 4 Poison (stflg 0x280000, tiene prioridad). La vida maxima del juego es 160.
- * -1 si no hay jugador que mostrar (arranque, pantalla de titulo). Lo usa gamepad_led. */
+ * -1 si el juego no esta en modo JUGANDO: titulo, menus de arranque, cargas entre salas.
+ * "Jugando" = estan activas todas las tareas de juego (tk_flg 0x73DFC0, lo que pone
+ * system.c al empezar la partida) y gm_flg tiene el bit 2 que pone room.c al montar la
+ * sala. En los logs ambas condiciones coinciden salvo en unos instantes de cambio de sala.
+ * Lo usa gamepad_led. */
 int pcGamePlayerHudState(void)
 {
     extern SYS_WORK* sys;
 
-    if ((sys == NULL) || (plp == NULL) || pcGameInTitle())
+    if ((sys == NULL) || (plp == NULL) || ((sys->tk_flg & 0x73DFC0) != 0x73DFC0) || ((sys->gm_flg & 0x2) == 0))
     {
         return -1;
     }
