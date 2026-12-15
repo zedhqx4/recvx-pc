@@ -1668,7 +1668,8 @@ static void pad_led_send(SDL_Gamepad* pad, int state)
     const Uint8* c = ((state >= 0) && (state < 5)) ? led_color[state] : led_restore;
     int k = ((state >= 0) && (state < 5)) ? led_brightness : 100;
 
-    if (!SDL_SetGamepadLED(pad, (Uint8)(c[0] * k / 100), (Uint8)(c[1] * k / 100), (Uint8)(c[2] * k / 100)))
+    if (!SDL_SetGamepadLED(pad, (Uint8)((c[0] * k + 50) / 100), (Uint8)((c[1] * k + 50) / 100),
+                           (Uint8)((c[2] * k + 50) / 100)))
     {
         static int warned;
 
