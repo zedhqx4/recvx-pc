@@ -61,6 +61,9 @@ typedef struct {
  * opacos y da fragmentos de alfa intermedio en los bordes. */
 typedef struct { GLuint id; int width, height; int translucent; } NativeTextureInfo;
 static NativeQueuedDraw* transparent_queue;
+static int cap_request, cap_active, cap_serial;   /* captura de UI (F10), ver cap_begin / cap_finish */
+static void cap_begin(void);
+static void cap_finish(void);
 static int transparent_count, transparent_capacity;
 static unsigned long long transparent_sequence;
 static NativeTextureInfo* native_textures;
@@ -687,6 +690,7 @@ void pcRendererBeginFrame(void)
     stream_cursor = 0;
     if (!ready) return;
     frame_number++;
+    if (cap_request) cap_begin();
     if (debug_magenta < 0) { const char* e = getenv("RECVX_CLEAR_DEBUG"); debug_magenta = (e && *e && *e != '0'); }
     if (pcLogDebug() && frame_number % 120 == 0) {
         /* A frame with 0 draws means the problem is before the renderer; >0 means it is in the renderer. */
@@ -1366,8 +1370,274 @@ static int compare_transparent(const void* a, const void* b)
     return 0;
 }
 
+
+/* ==== Captura de UI (F10), rama diag/ui-capture ====
+ * Guarda UN frame completo en ui_capture_NNN/: capture.json (todos los draws con sus vertices, UV, estado, mezcla, scissor, orden real
+ * de pintado y la tabla de texturas con su origen en el juego), screen.png (el frame a resolucion de render) y tex_<id>.png (cada
+ * textura usada, tal como esta en la GPU). Sirve para ver como se ensambla cada pantalla de UI y decidir el reemplazo por pieza. */
+typedef struct {
+    unsigned long long seq, qseq;
+    int path;                      /* 0 inmediato, 1 cola OT, 2 interno del renderer */
+    int exec;                      /* orden real de pintado (0 = no se llego a pintar) */
+    unsigned topology;
+    int count, stored, target, scope;
+    float sort_depth;
+    PcNativeDrawState st;
+    NativeFrameState fr;
+    PcNativeVertex* v;
+} CapDraw;
+static CapDraw* cap_draws;
+static int cap_count, cap_capacity, cap_exec;
+static unsigned cap_vertex_budget;
+extern int pcGameProfileScope;
+#define CAP_MAX_DRAWS 30000
+#define CAP_MAX_VERTICES 600000u
+
+void pcRendererUiCapture(void)
+{
+    cap_request = 1;
+    pcLog("ui_capture: solicitada; se guardara el siguiente frame completo");
+}
+
+static void cap_begin(void)
+{
+    cap_request = 0;
+    cap_active = 1;
+    cap_count = 0;
+    cap_exec = 0;
+    cap_vertex_budget = 0;
+}
+
+static void cap_record(const PcNativeVertex* v, int n, const PcNativeDrawState* st, GLenum topology, int path)
+{
+    CapDraw* d;
+    if (!cap_active || !v || n <= 0 || !st || cap_count >= CAP_MAX_DRAWS) return;
+    if (cap_count == cap_capacity) {
+        int cap = cap_capacity ? cap_capacity * 2 : 256;
+        CapDraw* g = (CapDraw*)realloc(cap_draws, (size_t)cap * sizeof(*g));
+        if (!g) return;
+        cap_draws = g; cap_capacity = cap;
+    }
+    d = &cap_draws[cap_count];
+    memset(d, 0, sizeof(*d));
+    d->seq = (unsigned long long)cap_count;
+    d->path = path;
+    d->qseq = (path == 1) ? transparent_sequence : 0;
+    d->topology = (unsigned)topology;
+    d->count = n;
+    d->target = active_target;
+    d->scope = pcGameProfileScope;
+    d->st = *st;
+    capture_frame_state(&d->fr);
+    if (cap_vertex_budget + (unsigned)n <= CAP_MAX_VERTICES) {
+        d->v = (PcNativeVertex*)malloc((size_t)n * sizeof(*v));
+        if (d->v) { memcpy(d->v, v, (size_t)n * sizeof(*v)); d->stored = n; cap_vertex_budget += (unsigned)n; }
+    }
+    if (path != 1) d->exec = ++cap_exec;
+    cap_count++;
+}
+
+/* un elemento de la cola OT se pinta ahora: fija su orden real */
+static void cap_painted(const NativeQueuedDraw* q)
+{
+    int i;
+    if (!cap_active) return;
+    for (i = cap_count - 1; i >= 0; i--)
+        if (cap_draws[i].path == 1 && cap_draws[i].qseq == q->sequence) {
+            cap_draws[i].exec = ++cap_exec;
+            cap_draws[i].sort_depth = q->sort_depth;
+            return;
+        }
+}
+
+static unsigned cap_crc_table[256];
+static unsigned cap_crc(unsigned crc, const unsigned char* p, size_t n)
+{
+    size_t i;
+    if (!cap_crc_table[1]) {
+        unsigned k, c, b;
+        for (k = 0; k < 256; k++) { c = k; for (b = 0; b < 8; b++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1; cap_crc_table[k] = c; }
+    }
+    crc = ~crc;
+    for (i = 0; i < n; i++) crc = cap_crc_table[(crc ^ p[i]) & 255u] ^ (crc >> 8);
+    return ~crc;
+}
+
+static void cap_png_chunk(FILE* f, const char* type, const unsigned char* data, unsigned len)
+{
+    unsigned char hdr[8], tail[4];
+    unsigned crc;
+    hdr[0] = (unsigned char)(len >> 24); hdr[1] = (unsigned char)(len >> 16); hdr[2] = (unsigned char)(len >> 8); hdr[3] = (unsigned char)len;
+    memcpy(hdr + 4, type, 4);
+    fwrite(hdr, 1, 8, f);
+    if (len) fwrite(data, 1, len, f);
+    crc = cap_crc(0, (const unsigned char*)type, 4);
+    if (len) crc = cap_crc(crc, data, len);
+    tail[0] = (unsigned char)(crc >> 24); tail[1] = (unsigned char)(crc >> 16); tail[2] = (unsigned char)(crc >> 8); tail[3] = (unsigned char)crc;
+    fwrite(tail, 1, 4, f);
+}
+
+/* PNG RGBA8 sin compresion (bloques "stored" de deflate): grande pero sin dependencias. flip = la fila 0 de rgba es la de abajo (glReadPixels). */
+static int cap_write_png(const char* path, const unsigned char* rgba, int w, int h, int flip)
+{
+    FILE* f = fopen(path, "wb");
+    size_t rowlen = (size_t)w * 4u + 1u, rawlen = rowlen * (size_t)h, pos = 0, i;
+    unsigned char* raw;
+    unsigned char ihdr[13], *z;
+    size_t zlen, zpos = 2;
+    unsigned a = 1, b = 0;
+    static const unsigned char sig[8] = { 137, 80, 78, 71, 13, 10, 26, 10 };
+    if (!f) return 0;
+    raw = (unsigned char*)malloc(rawlen);
+    zlen = 2 + (rawlen / 65535u + 1u) * 5u + rawlen + 4u;
+    z = (unsigned char*)malloc(zlen);
+    if (!raw || !z) { free(raw); free(z); fclose(f); return 0; }
+    for (i = 0; i < (size_t)h; i++) {
+        const unsigned char* src = rgba + (flip ? (size_t)(h - 1 - (int)i) : i) * (size_t)w * 4u;
+        raw[i * rowlen] = 0;
+        memcpy(raw + i * rowlen + 1, src, (size_t)w * 4u);
+    }
+    z[0] = 0x78; z[1] = 0x01;
+    while (pos < rawlen) {
+        size_t chunk = rawlen - pos > 65535u ? 65535u : rawlen - pos;
+        z[zpos++] = (pos + chunk >= rawlen) ? 1 : 0;
+        z[zpos++] = (unsigned char)(chunk & 255u); z[zpos++] = (unsigned char)(chunk >> 8);
+        z[zpos++] = (unsigned char)(~chunk & 255u); z[zpos++] = (unsigned char)((~chunk >> 8) & 255u);
+        memcpy(z + zpos, raw + pos, chunk);
+        zpos += chunk; pos += chunk;
+    }
+    for (i = 0; i < rawlen; i++) { a = (a + raw[i]) % 65521u; b = (b + a) % 65521u; }
+    z[zpos++] = (unsigned char)(b >> 8); z[zpos++] = (unsigned char)b; z[zpos++] = (unsigned char)(a >> 8); z[zpos++] = (unsigned char)a;
+    ihdr[0] = (unsigned char)(w >> 24); ihdr[1] = (unsigned char)(w >> 16); ihdr[2] = (unsigned char)(w >> 8); ihdr[3] = (unsigned char)w;
+    ihdr[4] = (unsigned char)(h >> 24); ihdr[5] = (unsigned char)(h >> 16); ihdr[6] = (unsigned char)(h >> 8); ihdr[7] = (unsigned char)h;
+    ihdr[8] = 8; ihdr[9] = 6; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+    fwrite(sig, 1, 8, f);
+    cap_png_chunk(f, "IHDR", ihdr, 13);
+    cap_png_chunk(f, "IDAT", z, (unsigned)zpos);
+    cap_png_chunk(f, "IEND", NULL, 0);
+    fclose(f);
+    free(raw); free(z);
+    return 1;
+}
+
+extern void pcGameStateString(char* out, int size);
+extern int pcTextureDescribe(unsigned int handle, char* out, int size);
+
+static void cap_json_state(FILE* f, const PcNativeDrawState* s)
+{
+    fprintf(f, "{\"texture\":%u,\"texture_width\":%g,\"texture_height\":%g,\"texture_function\":%d,\"texture_alpha\":%d,"
+               "\"texture_perspective\":%d,\"premultiplied_alpha\":%d,\"textured\":%d,\"blend\":%d,\"depth_test\":%d,\"depth_write\":%d,"
+               "\"alpha_test\":%d,\"alpha_ref\":%g,\"linear_filter\":%d,\"ui_premul_filter\":%d,\"screen_space\":%d,\"cull_backfaces\":%d,"
+               "\"ot_z_valid\":%d,\"ot_z\":%g,\"ot_coarse\":%d,\"fog\":%d,\"ot_queue\":%d,\"immediate\":%d,\"zbuff_a\":%g,\"zbuff_b\":%g,"
+               "\"uv_clamp\":%d,\"uv_clamp_rect\":[%g,%g,%g,%g]}",
+            s->texture, s->texture_width, s->texture_height, s->texture_function, s->texture_alpha, s->texture_perspective,
+            s->premultiplied_alpha, s->textured, s->blend, s->depth_test, s->depth_write, s->alpha_test, s->alpha_ref, s->linear_filter,
+            s->ui_premul_filter, s->screen_space, s->cull_backfaces, s->ot_z_valid, s->ot_z, s->ot_coarse, s->fog, s->ot_queue,
+            s->immediate, s->zbuff_a, s->zbuff_b, s->uv_clamp, s->uv_clamp_rect[0], s->uv_clamp_rect[1], s->uv_clamp_rect[2], s->uv_clamp_rect[3]);
+}
+
+static void cap_finish(void)
+{
+    char dir[64], path[128], desc[256], gstate[512];
+    FILE* f;
+    unsigned* ids = NULL;
+    int nids = 0, i, j;
+    unsigned char* px;
+    if (!cap_active) return;
+    cap_active = 0;
+    do {
+        snprintf(dir, sizeof(dir), "ui_capture_%03d", ++cap_serial);
+        snprintf(path, sizeof(path), "%s/capture.json", dir);
+        f = fopen(path, "rb");
+        if (f) fclose(f);
+    } while (f);
+    SDL_CreateDirectory(dir);
+    /* texturas usadas */
+    ids = (unsigned*)malloc((size_t)(cap_count + 1) * sizeof(unsigned));
+    for (i = 0; ids && i < cap_count; i++) {
+        unsigned t = cap_draws[i].st.texture;
+        if (!cap_draws[i].st.textured || !t) continue;
+        for (j = 0; j < nids; j++) if (ids[j] == t) break;
+        if (j == nids) ids[nids++] = t;
+    }
+    snprintf(path, sizeof(path), "%s/capture.json", dir);
+    f = fopen(path, "wb");
+    if (!f) { pcLog("ui_capture: no se pudo crear %s", path); goto done; }
+    gstate[0] = 0;
+    pcGameStateString(gstate, sizeof(gstate));
+    fprintf(f, "{\n\"format\":1,\"build\":\"%s %s\",\"frame\":%llu,\"render\":[%d,%d],\"game_state\":\"%s\",\n",
+            __DATE__, __TIME__, (unsigned long long)frame_number, render_width, render_height, gstate);
+    fprintf(f, "\"projection\":{\"projection\":%g,\"aspect_w\":%g,\"aspect_h\":%g,\"offset_x\":%g,\"offset_y\":%g,\"near\":%g,\"far\":%g},\n",
+            projection_value, aspect_w, aspect_h, offset_x, offset_y, near_clip, far_clip);
+    fprintf(f, "\"draw_count\":%d,\"vertex_budget_used\":%u,\"vertex_budget_max\":%u,\n\"textures\":[\n", cap_count, cap_vertex_budget, CAP_MAX_VERTICES);
+    px = NULL;
+    for (i = 0; i < nids; i++) {
+        int tw = 0, th = 0;
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, ids[i]);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &tw);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &th);
+        desc[0] = 0;
+        if (!pcTextureDescribe(ids[i], desc, sizeof(desc))) snprintf(desc, sizeof(desc), "sin origen conocido (textura propia del renderer, video o destino de render)");
+        fprintf(f, "%s{\"id\":%u,\"width\":%d,\"height\":%d,\"file\":\"tex_%u.png\",\"origin\":\"%s\"}", i ? ",\n" : "", ids[i], tw, th, ids[i], desc);
+        if (tw > 0 && th > 0 && tw <= 4096 && th <= 4096) {
+            px = (unsigned char*)malloc((size_t)tw * (size_t)th * 4u);
+            if (px) {
+                glPixelStorei(GL_PACK_ALIGNMENT, 1);
+                glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+                snprintf(path, sizeof(path), "%s/tex_%u.png", dir, ids[i]);
+                cap_write_png(path, px, tw, th, 0);
+                free(px);
+            }
+        }
+    }
+    fprintf(f, "\n],\n\"draws\":[\n");
+    for (i = 0; i < cap_count; i++) {
+        const CapDraw* d = &cap_draws[i];
+        int k;
+        fprintf(f, "%s{\"seq\":%d,\"exec\":%d,\"path\":\"%s\",\"qseq\":%llu,\"sort_depth\":%g,\"topology\":%u,\"count\":%d,\"stored\":%d,\"target\":%d,\"scope\":%d,\n \"state\":",
+                i ? ",\n" : "", i, d->exec, d->path == 0 ? "immediate" : d->path == 1 ? "queued" : "internal", d->qseq, d->sort_depth,
+                d->topology, d->count, d->stored, d->target, d->scope);
+        cap_json_state(f, &d->st);
+        fprintf(f, ",\n \"frame\":{\"scissor_enabled\":%d,\"scissor\":[%d,%d,%d,%d],\"blend\":{\"equation\":%u,\"src\":%u,\"dst\":%u,\"fix\":%g},"
+                   "\"fog_enabled\":%d,\"depth_test\":%d,\"depth_write\":%d,\"projection\":%g,\"offset\":[%g,%g]},\n \"v\":[",
+                d->fr.scissor_enabled, d->fr.scissor_rect[0], d->fr.scissor_rect[1], d->fr.scissor_rect[2], d->fr.scissor_rect[3],
+                (unsigned)d->fr.blend.equation, (unsigned)d->fr.blend.src, (unsigned)d->fr.blend.dst, d->fr.blend.fix,
+                d->fr.fog_enabled, d->fr.depth_test, d->fr.depth_write, d->fr.projection, d->fr.offset_x, d->fr.offset_y);
+        for (k = 0; k < d->stored; k++) {
+            const PcNativeVertex* v = &d->v[k];
+            fprintf(f, "%s[%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g]", k ? "," : "", v->x, v->y, v->z, v->r, v->g, v->b, v->a, v->u, v->v, v->q, v->fog);
+        }
+        fprintf(f, "]}");
+        free(cap_draws[i].v);
+        cap_draws[i].v = NULL;
+    }
+    fprintf(f, "\n]}\n");
+    fclose(f);
+    /* captura de pantalla a resolucion de render */
+    {
+        size_t n = (size_t)render_width * (size_t)render_height;
+        px = (unsigned char*)malloc(n * 4u);
+        if (px) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            glReadPixels(0, 0, render_width, render_height, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            snprintf(path, sizeof(path), "%s/screen.png", dir);
+            cap_write_png(path, px, render_width, render_height, 1);
+            free(px);
+        }
+    }
+    pcLog("ui_capture: %s guardada (%d draws, %d texturas, %u vertices)", dir, cap_count, nids, cap_vertex_budget);
+done:
+    for (i = 0; i < cap_count; i++) { free(cap_draws[i].v); cap_draws[i].v = NULL; }
+    free(ids);
+    cap_count = 0;
+    gl_shadow_invalidate();
+}
+
 static void draw(const PcNativeVertex* v, int n, const PcNativeDrawState* state, GLenum topology)
 {
+    if (cap_active) cap_record(v, n, state, topology, (state && ((state->blend && !state->immediate) || state->ot_queue) && active_target == TARGET_SCREEN) ? 1 : 0);
     if (state && ((state->blend && !state->immediate) || state->ot_queue) && active_target == TARGET_SCREEN) queue_transparent(v, n, state, topology);
     else draw_immediate(v, n, state, topology);
 }
@@ -1500,6 +1770,7 @@ static void draw_queued_item(NativeQueuedDraw* item, int pass)
     restore_frame_state(&item->frame);
     depth_override_test = 1;   /* ZTE=1 GEQUAL */
     depth_override_write = ot_writes_depth ? 1 : 0;   /* ZMSK = 0 / 1 */
+    cap_painted(item);
     draw_immediate(item->vertices, item->count, &item->state, item->topology);
 }
 
@@ -1716,6 +1987,7 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
             blend_decode(&shadow_fill, &gs_blend);
         }
         active_target = TARGET_SCREEN;
+        cap_record(v, 6, &st, GL_TRIANGLES, 2);
         draw_immediate(v, 6, &st, GL_TRIANGLES);
         batch_flush();
         gs_blend = saved_blend;
@@ -2690,7 +2962,7 @@ void pcRendererPresent(void)
     SDL_Window* window;
     int ww = 0, wh = 0;
     float aspect;
-    if (ready) debug_dump_frame();
+    if (ready) { debug_dump_frame(); cap_finish(); }
     int vw, vh, x, y;
     GLuint present_source;
     if (!ready) return;

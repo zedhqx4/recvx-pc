@@ -97,6 +97,7 @@ int pcRendererGetOutputSize(int* width, int* height);
 void pcRendererCopyScreenToRenderTexture(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1);
 void pcRendererBindRenderTexture(void);
 uint64_t pcRendererFrameNumber(void);
+void pcRendererUiCapture(void);   /* F10: guarda el siguiente frame completo en ui_capture_NNN/ (draws, vertices, UV, texturas, pantalla) */
 void pcRendererCaptureBurst(int frames);   /* guarda los N frames siguientes como recvx_burst_K.bmp (F8) */
 int pcRendererReadScreenRect(int x, int y, int w, int h, unsigned char* rgba);
 /* Copy a screen rectangle directly into a persistent GPU texture; no CPU readback. */

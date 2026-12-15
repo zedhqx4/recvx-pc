@@ -25,6 +25,8 @@ typedef struct {
     unsigned char image_type, clut_type, pict_format;
     unsigned int texture;
     int used;
+    char hdkey[40];            /* clave PCSX2 de esta textura, si la tiene (para las capturas de UI) */
+    unsigned char replaced;    /* 0 original, 1 paquete PCSX2, 2 tex_replace */
 } PcNativeTextureEntry;
 
 static PcNativeTextureEntry texture_cache[PC_TEX_CACHE_MAX];
@@ -38,6 +40,35 @@ typedef struct {
 } PcRenderTargetEntry;
 
 static PcRenderTargetEntry render_targets[PC_RENDER_TARGET_MAX];
+
+/* Origen de una textura GL para las capturas de UI (F10): "gindex=.. bank=.. WxH psm=.. ..." o 0 si no es de la cache de texturas del juego. */
+int pcTextureDescribe(unsigned int handle, char* out, int size)
+{
+    int i;
+
+    for (i = 0; i < PC_TEX_CACHE_MAX; i++)
+    {
+        const PcNativeTextureEntry* e = &texture_cache[i];
+
+        if (e->used && e->texture == handle)
+        {
+            snprintf(out, (size_t)size, "gindex=%u bank=%u logical=%ux%u image_type=%u clut_type=%u pict_format=%u image_hash=%016llx clut_hash=%016llx pcsx2_key=%s replaced=%s",
+                     e->gindex, e->bank, (unsigned)e->width, (unsigned)e->height, (unsigned)e->image_type, (unsigned)e->clut_type,
+                     (unsigned)e->pict_format, (unsigned long long)e->image_hash, (unsigned long long)e->clut_hash,
+                     e->hdkey[0] ? e->hdkey : "none", e->replaced == 1 ? "pcsx2_pack" : (e->replaced == 2 ? "tex_replace" : "no"));
+            return 1;
+        }
+    }
+    for (i = 0; i < PC_RENDER_TARGET_MAX; i++)
+    {
+        if (render_targets[i].used && render_targets[i].texture == handle)
+        {
+            snprintf(out, (size_t)size, "render_target %ux%u (copia de pantalla)", (unsigned)render_targets[i].width, (unsigned)render_targets[i].height);
+            return 1;
+        }
+    }
+    return 0;
+}
 
 static PcRenderTargetEntry* find_render_target(const unsigned char* image)
 {
@@ -696,6 +727,8 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
     double bind_t0 = 0.0;
     int decoded_ok;
     unsigned char* hd_idx = NULL;
+    char hdkey_local[40] = "";
+    int hd_used = 0, rep_used = 0;
 
     if (addr == NULL || addr->texinfo.texsurface.pSurface == NULL) {
         pcRendererBindTexture(0);
@@ -856,6 +889,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         {
             int rw = 0, rh = 0;
             const unsigned char* hd = NULL;
+            hdkey_local[0] = 0;
             int hdw = 0, hdh = 0;
             unsigned char* rep = NULL;
             if (hd_idx) {
@@ -868,6 +902,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
                     unsigned long long chh = XXH3_64bits(hd_pal, (size_t)hd_pal_n * 4u);
                     unsigned int bits = (is8 ? 0x13u : 0x14u) | (log2_pow2(ph->ImageWidth) << 6) | (log2_pow2(ph->ImageHeight) << 10);
                     hd = pcHdTexLookup(th, chh, bits, &hdw, &hdh);
+                    snprintf(hdkey_local, sizeof(hdkey_local), "%016llx-%016llx-%08x", th, chh, bits);
                     if (pcHdTexLogKeys()) {
                         if (hd_logged_lines < 3000u) {
                             hd_logged_lines++;
@@ -884,6 +919,8 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
             }
             if (hd) rep = NULL;
             else rep = pcTexReplaceLoad(gindex, (unsigned)ph->PictFormat, bank, rgba, (int)ph->ImageWidth, (int)ph->ImageHeight, (unsigned long long)ih, &rw, &rh);
+            hd_used = hd != NULL;
+            rep_used = rep != NULL;
             if (hd) {
                 texture = pcRendererLoadTextureRGBA(hd, hdw, hdh, linear);
                 if (texture) pcRendererSetTextureLogicalSize(texture, (int)ph->ImageWidth, (int)ph->ImageHeight);
@@ -921,6 +958,8 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         entry->clut_type = ph->ClutType;
         entry->pict_format = ph->PictFormat;
         entry->texture = texture;
+        snprintf(entry->hdkey, sizeof(entry->hdkey), "%s", hdkey_local);
+        entry->replaced = hd_used ? 1 : (rep_used ? 2 : 0);
         if (tn0 != 0.0) { tex_ms_new += pcGameProfileNowMs() - tn0; tex_calls_new++; }
         {
             double dt = (pcOsTime() - new_t0) * 1000.0;

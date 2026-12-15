@@ -1044,6 +1044,14 @@ int pcVideoPumpEvents(void)
             continue;
         }
 
+        /* F10: captura de UI del siguiente frame (ui_capture_NNN/: draws, vertices, UV, texturas y pantalla) */
+        if ((ev.type == SDL_EVENT_KEY_DOWN) && !ev.key.repeat && (ev.key.scancode == SDL_SCANCODE_F10))
+        {
+            pcRendererUiCapture();
+            title_notice_show("UI CAPTURE (ui_capture_NNN)");
+            continue;
+        }
+
         /* F12: toggle a wireframe overlay on textured 2D primitives for graphics diagnosis.
          * F12 is not one of the default game bindings (F11 fullscreen, F9 title, F5 save). */
         if ((ev.type == SDL_EVENT_KEY_DOWN) && !ev.key.repeat && (ev.key.scancode == SDL_SCANCODE_F12))

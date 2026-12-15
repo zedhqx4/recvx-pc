@@ -66,6 +66,21 @@ void pcGameStateLog(void)
     }
 }
 
+/* Estado del juego para las capturas de UI (F10): los mismos flags que pcGameStateLog mas ss/cb/sdm y el tipo de teclas. */
+void pcGameStateString(char* out, int size)
+{
+    extern SYS_WORK* sys;
+
+    if (sys == NULL)
+    {
+        snprintf(out, (size_t)size, "sys=NULL");
+        return;
+    }
+    snprintf(out, (size_t)size, "tk %06x ts %06x gm %08x st %08x ss %08x cb %08x sdm %08x stg %d rom %d gm_mode %d keytype %d",
+             sys->tk_flg, sys->ts_flg, sys->gm_flg, sys->st_flg, sys->ss_flg, sys->cb_flg, sys->sdm_flg, sys->stg_no, sys->rom_no,
+             sys->gm_mode, (int)sys->keytype);
+}
+
 /* debug: nonzero while the title screen task is running */
 int pcGameInTitle(void)
 {
