@@ -43,6 +43,20 @@ static unsigned long long cache_bytes;
 #define HD_CACHE_MAX (192ull << 20)
 static unsigned char* transient;
 
+/* Glifos de mando (INI controller_glyphs=1): dos texturas fijas del juego que dibujan botones de PS2/Dreamcast se sustituyen por un atlas
+ * completo hecho para el mando conectado: <carpeta>/<pantalla>_<familia>.<ext>. Si no hay archivo para esa familia se prueba el grupo
+ * ("ps", "xbox", "nintendo"), luego "default", y si no hay ninguno se deja la textura del juego. */
+typedef struct { unsigned long long tex; unsigned int bits; const char* slot; } GlyphSlot;
+static const GlyphSlot glyph_slots[] = {
+    { 0x2898f35ad5f8aa00ull, 0x1dd3u, "map" },        /* mapa: botones de accion y bloque ZOOM L1 R1 (128x128, 8 bits) */
+    { 0x5ba3e22e4f39a94bull, 0x2653u, "keyconfig" },  /* KEY CONFIG: mando y etiquetas de botones (512x512, 8 bits) */
+};
+#define GLYPH_NSLOTS ((int)(sizeof glyph_slots / sizeof glyph_slots[0]))
+static int glyphs_on;
+static char glyph_dir[1000];
+static char glyph_force[24];
+static char glyph_logged[GLYPH_NSLOTS][64];   /* ultimo mensaje por pantalla, para no repetirlo */
+
 static int cmp_rep(const void* a, const void* b)
 {
     const HdRep* x = (const HdRep*)a;
@@ -134,6 +148,19 @@ static void hdtex_init(void)
     int explicit_dir = 1;
     state = 0;
     log_keys = pcIniGetInt("hd_textures_log", 0) != 0;
+    glyphs_on = pcIniGetInt("controller_glyphs", 0) != 0;
+    if (glyphs_on) {
+        char gf[900];
+        glyph_force[0] = 0;
+        if (pcIniGet("controller_glyphs_family", glyph_force, sizeof glyph_force) && glyph_force[0]) {
+            char* c;
+            for (c = glyph_force; *c; c++) if (*c >= 'A' && *c <= 'Z') *c = (char)(*c + 32);
+        }
+        if (!pcIniGet("controller_glyphs_dir", gf, sizeof gf) || !gf[0]) snprintf(gf, sizeof gf, "textures/controller_presets");
+        if (gf[0] == '/' || gf[0] == '\\' || (gf[0] && gf[1] == ':')) snprintf(glyph_dir, sizeof glyph_dir, "%s", gf);
+        else { char ex[900]; pcPlatformExeDir(ex, sizeof ex); snprintf(glyph_dir, sizeof glyph_dir, "%s/%s", ex, gf); }
+        pcLog("controller_glyphs=1: carpeta %s, familia %s", glyph_dir, glyph_force[0] ? glyph_force : "del mando conectado");
+    }
     any_palette = pcIniGetInt("hd_textures_any_palette", 1) != 0;
     folder[0] = 0;
     if (!pcIniGet("hd_textures", folder, sizeof folder) || !folder[0]) {
@@ -157,7 +184,7 @@ static void hdtex_init(void)
 int pcHdTexWantKeys(void)
 {
     if (state < 0) hdtex_init();
-    return state == 1 || log_keys;
+    return state == 1 || log_keys || glyphs_on;
 }
 
 int pcHdTexLogKeys(void)
@@ -290,10 +317,65 @@ static unsigned char* load_file(const char* path, int* w, int* h)
     return px;
 }
 
+static const char* glyph_group(const char* family)
+{
+    if (!strcmp(family, "ps3") || !strcmp(family, "ps4") || !strcmp(family, "ps5")) return "ps";
+    if (!strcmp(family, "xbox360") || !strcmp(family, "xboxone")) return "xbox";
+    if (!strcmp(family, "switch") || !strcmp(family, "gamecube")) return "nintendo";
+    return NULL;
+}
+
+/* Atlas de glifos para una de las texturas fijas; NULL si no es una de ellas o no hay archivo (se usa entonces la del juego). */
+static const unsigned char* glyph_lookup(unsigned long long tex_hash, unsigned int bits, int* w, int* h)
+{
+    static const char* exts[] = { "png", "dds", "jpg", "tga", "bmp" };
+    const char* chain[3];
+    const char* family;
+    int s, c, e, nchain = 0;
+    for (s = 0; s < GLYPH_NSLOTS; s++) if (glyph_slots[s].tex == tex_hash && glyph_slots[s].bits == bits) break;
+    if (s == GLYPH_NSLOTS) return NULL;
+    family = glyph_force[0] ? glyph_force : pcPadGlyphFamily();
+    if (!family || !family[0]) family = "default";
+    chain[nchain++] = family;
+    if (glyph_group(family)) chain[nchain++] = glyph_group(family);
+    if (strcmp(family, "default") != 0) chain[nchain++] = "default";
+    for (c = 0; c < nchain; c++) {
+        for (e = 0; e < 5; e++) {
+            char path[1100], msg[64];
+            unsigned char* px;
+            int pw = 0, ph = 0;
+            snprintf(path, sizeof path, "%s/%s_%s.%s", glyph_dir, glyph_slots[s].slot, chain[c], exts[e]);
+            px = load_file(path, &pw, &ph);
+            if (!px) continue;
+            free(transient);
+            transient = px;
+            *w = pw; *h = ph;
+            snprintf(msg, sizeof msg, "%s_%s.%s", glyph_slots[s].slot, chain[c], exts[e]);
+            if (strcmp(glyph_logged[s], msg) != 0) {
+                snprintf(glyph_logged[s], sizeof glyph_logged[s], "%s", msg);
+                pcLog("controller_glyphs: %s (%dx%d) para la pantalla %s, mando: %s", path, pw, ph, glyph_slots[s].slot, family);
+            }
+            return transient;
+        }
+    }
+    if (strcmp(glyph_logged[s], "-") != 0) {
+        snprintf(glyph_logged[s], sizeof glyph_logged[s], "-");
+        if (strcmp(family, "default") != 0)
+            pcLog("controller_glyphs: no hay %s_%s ni %s_default en %s; se usa la textura del juego", glyph_slots[s].slot, family, glyph_slots[s].slot, glyph_dir);
+        else
+            pcLog("controller_glyphs: no hay %s_default en %s (sin mando reconocido); se usa la textura del juego", glyph_slots[s].slot, glyph_dir);
+    }
+    return NULL;
+}
+
 const unsigned char* pcHdTexLookup(unsigned long long tex_hash, unsigned long long clut_hash, unsigned int bits, int* w, int* h)
 {
     HdRep key, *r;
     if (state < 0) hdtex_init();
+    if (glyphs_on) {
+        const unsigned char* g = glyph_lookup(tex_hash, bits, w, h);
+        if (g) return g;
+    }
     if (state != 1) return NULL;
     memset(&key, 0, sizeof key);
     key.tex = tex_hash; key.bits = bits; key.has_clut = 1; key.clut = clut_hash;

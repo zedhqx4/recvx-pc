@@ -44,6 +44,8 @@ int   pcCdOpen(void);
 /* Controller */
 void pcPadInit(void);
 void pcPadLedUpdate(void);
+/* Familia del mando 1 para glifos de interfaz ("ps4", "xboxone", "gamecube"...), NULL si no hay o no se reconoce. */
+const char* pcPadGlyphFamily(void);
 void pcPadUpdate(void);
 void pcPadGetState(int port, unsigned char* rdata);  /* 32-byte DualShock 2 report */
 int  pcPadHasRumble(void);
