@@ -22,3 +22,23 @@
 
 ## Descartado
 - Salto del pelo de Claire (el usuario no lo ve) y el escalonado del pasillo (resuelto con color 16 bits + dither).
+
+## Bug: un frame de otra escena al cambiar de camara (anotado 2026-12-16, sin investigar)
+- Lo ve el usuario en cada corte de camara, no una sola vez. Cree que es del render target: un frame que no debe va al render principal y luego el correcto va a su sitio.
+- Log `39251304-recvx.log` (ultima sala cargada: rm_1050), rafaga de 8 frames (renderer 13412 a 13419) con capturas `recvx_burst_0..7`:
+  - Frames 0 a 3: unos 986 a 988 draws, 9 en cola (cuarto de Claire, camara 1).
+  - Frames 4, 6 y 7: 1593 draws, 34 en cola (camara nueva).
+  - **Frame 5: 2765 draws, 147 en cola, y la imagen es otra escena distinta** (personaje con dos pistolas visto desde arriba, frente a una puerta).
+- Hipotesis, sin comprobar: durante un frame del corte se dibuja en el framebuffer principal contenido que debia ir a un render target o a una copia de fondo, o se muestra una textura de la camara anterior o siguiente.
+- Por hacer: comparar los draws del frame 5 con los de 4 y 6 (el log trae el volcado de cada frame de la rafaga con `burst_log_frames`), ver que texturas y destinos de render usa el frame 5 y desde que punto del juego se manda. No se sabe si pasa tambien en la PS2 original.
+
+## Entrada y mandos (pendiente de decidir y hacer; discusion del 2026-12-16)
+- Rama `feat/controller-glyphs` (0.9.316, `controller_glyphs`): sin fusionar hasta probar los atlas del usuario. La familia se lee al crear la textura; falta refrescarla si cambia el mando activo (invalidar las dos entradas del cache).
+- Mando activo = el ultimo que dio una pulsacion o un stick fuerte. Solo ese vibra, lleva la barra de luz y da la familia de glifos. Cualquier mando puede mover al jugador 1. El teclado queda fuera. Opt propuesto: `gamepad_primary=first|last_used` (por defecto `first`).
+- Barra de luz: si no se ve al conectar un mando con el juego abierto, probable que el driver HIDAPI pise el color. Idea: reenviar el color cada 2 a 3 s. Falta un log de una conexion en caliente para confirmarlo.
+- Presets de GameCube dentro del juego (el usuario no quiere un mapeo estandar):
+  - El juego ya tiene la capa de acciones: `pad_tab_a/b/c/d` en `pad.c:8-12`, usada en `pad.c:150`; los menus usan `ButtonDef` fijos en `adv.c:562/570` y `ps2_SystemSaveScreen.c:1294/1302`; el mapa elige la pieza del boton con `spr + typ` en `map.c:2804`.
+  - Idea: tablas por familia en archivos de texto, con `keytype` 0, 1 y 2 = tipos A, B y C de GameCube, con contexto para START (logica de `experimental/gamecube-start-context`).
+  - Pantalla KEY CONFIG (`DisplayOptionPlateLevel1`, `adv.c:2990`): 12 etiquetas con posiciones fijas. Decision pendiente: una imagen completa por tipo, o armarla por piezas desde el atlas de GameCube.
+  - Por verificar: nombres de las 18 acciones, donde se lee SELECT (no esta en las tablas A a C), y el tipo C (el gatillo R hace de forward y run, necesita emular un stick analogico).
+- Capa de acciones tipo Steam Input, mas general: para despues de los glifos y los presets de GameCube.
