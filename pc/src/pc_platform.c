@@ -786,11 +786,12 @@ void pcVideoInit(void)
     pcOsInstallDiagnostics();
     pcOsStartupLog("pcVideoInit: diagnostics ready");
     SDL_SetMainReady();
-    pcOsStartupLog("pcVideoInit: enabling HIDAPI/libusb GameCube adapter support");
+    pcOsStartupLog("pcVideoInit: enabling HIDAPI Wii/Wii U and libusb GameCube adapter support");
 
-    /* Built with HIDAPI/libusb support: explicitly enable the Nintendo Wii U GameCube adapter. */
-    pcLog("controller: enabling HIDAPI/libusb GameCube adapter support");
+    /* SDL disables its Wii/Wii U HIDAPI driver by default; opt in before SDL_Init(). */
+    pcLog("controller: enabling HIDAPI Wii/Wii U and libusb GameCube adapter support");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_WII, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_GAMECUBE, "1");
     SDL_SetHint(SDL_HINT_HIDAPI_LIBUSB, "1");
     SDL_SetHint(SDL_HINT_HIDAPI_LIBUSB_GAMECUBE, "1");
