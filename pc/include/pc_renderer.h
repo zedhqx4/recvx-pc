@@ -48,6 +48,11 @@ int pcRendererInit(int width, int height);
 void pcRendererShutdown(void);
 void pcRendererBeginFrame(void);
 void pcRendererPresent(void);
+/* Runtime presentation: RGB range 0 = unchanged, 1 = limited-to-full, 2 = full-to-limited; brightness/contrast/gamma applied in the final pass. */
+int pcRendererGetRgbRange(void);
+int pcRendererSetRgbRange(int mode);
+void pcRendererGetImageAdjustments(float* brightness, float* contrast, float* gamma);
+int pcRendererSetImageAdjustments(float brightness, float contrast, float gamma);
 void pcRendererPerfInfo(char* out, int size);   /* perf_log: GL strings and sizes */
 void pcRendererPerfTake(unsigned* uploads, unsigned* kb, int* rw, int* rh);   /* perf_log */
 float pcRendererDepthFromViewZ(float view_z);

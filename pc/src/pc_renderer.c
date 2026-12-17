@@ -324,6 +324,36 @@ static int color_buffer_bits = 8;
 /* Presentacion final (ver present_post mas abajo): present_dither, present_dither_amp (%), present_ntsc, present_ntsc_pct (%). */
 static int present_dither = 0, present_ntsc = 0;
 static float present_dither_amp = 1.0f, present_ntsc_mix = 1.0f;
+/* Rango RGB de salida (INI RGBRange, tambien con teclas si RGBRangedebug=1): 0 = sin cambio, 1 = expande 16..235 a 0..255, 2 = comprime 0..255 a 16..235.
+ * Brillo, contraste y gamma (INI image_brightness -0.5..0.5, image_contrast 0..2, image_gamma 0.5..2; teclado numerico si image_adjustment_debug=1)
+ * se aplican en el pase final de presentacion, nunca al framebuffer del juego ni a las capturas. De la rama experimental/RGB_Range. */
+static int RGBRange = 0;
+static float image_brightness = 0.0f, image_contrast = 1.0f, image_gamma = 1.0f;
+
+static float read_ini_float(const char* key, float fallback)
+{
+    char text[64], *end;
+    double value;
+    if (!pcIniGet(key, text, sizeof(text))) return fallback;
+    value = strtod(text, &end);
+    if (end == text || value != value || value > 1e9 || value < -1e9) return fallback;
+    return (float)value;
+}
+
+static float clamp_adjustment(float v, float lo, float hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+static int image_adjustments_active(void)
+{
+    return fabsf(image_brightness) > 0.0001f || fabsf(image_contrast - 1.0f) > 0.0001f || fabsf(image_gamma - 1.0f) > 0.0001f;
+}
+
+static int post_needed(void)
+{
+    return present_dither || present_ntsc || RGBRange != 0 || image_adjustments_active();
+}
 
 static int create_targets(int width, int height)
 {
@@ -413,6 +443,13 @@ int pcRendererInit(int width, int height)
     present_ntsc_mix = (float)pcIniGetInt("present_ntsc_pct", 100) / 100.0f;
     if (present_ntsc_mix < 0.0f) present_ntsc_mix = 0.0f;
     if (present_ntsc_mix > 1.0f) present_ntsc_mix = 1.0f;
+    RGBRange = pcIniGetInt("RGBRange", 0);
+    if (RGBRange < 0 || RGBRange > 2) RGBRange = 0;
+    image_brightness = clamp_adjustment(read_ini_float("image_brightness", 0.0f), -0.5f, 0.5f);
+    image_contrast = clamp_adjustment(read_ini_float("image_contrast", 1.0f), 0.0f, 2.0f);
+    image_gamma = clamp_adjustment(read_ini_float("image_gamma", 1.0f), 0.5f, 2.0f);
+    if (RGBRange != 0 || image_adjustments_active())
+        pcLog("native renderer: RGBRange=%d brillo=%.3f contraste=%.3f gamma=%.3f (pase final de presentacion)", RGBRange, image_brightness, image_contrast, image_gamma);
     if (present_dither) pcLog("native renderer: present_dither=1 amp=%.2f (Bayer 8x8)", present_dither_amp);
     if (present_ntsc) pcLog("native renderer: present_ntsc=1 mezcla=%.2f (prueba)", present_ntsc_mix);
     color_buffer_bits = (pcIniGetInt("color_buffer_bits", 16) == 16) ? 16 : 8;
@@ -2541,7 +2578,7 @@ static GLuint blur_apply(void)
  * present_ntsc_pct % (defecto 100). Es el shader "ntsc-colors" de libretro (colorspace-tools.h, de Asmodean/PsxFX y SimoneT, GPL v2+): las matrices y
  * la secuencia NTSC() -> XYZtoSRGB() -> DecodeGamma(2.4) son las del original. */
 static GLuint post_program, post_vao;
-static GLint post_u_org, post_u_vp, post_u_amp, post_u_ntsc;
+static GLint post_u_org, post_u_vp, post_u_amp, post_u_ntsc, post_u_mode, post_u_bri, post_u_con, post_u_gam;
 
 static int post_prepare(void)
 {
@@ -2549,7 +2586,7 @@ static int post_prepare(void)
         "#version 330 core\n"
         "void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
     static const char* fs_src =
-        "#version 330 core\nuniform sampler2D uSrc; uniform vec2 uOrg; uniform vec2 uVp; uniform float uAmp; uniform float uNtsc; out vec4 o;\n"
+        "#version 330 core\nuniform sampler2D uSrc; uniform vec2 uOrg; uniform vec2 uVp; uniform float uAmp; uniform float uNtsc; uniform int uMode; uniform float uBri, uCon, uGam; out vec4 o;\n"
         "vec3 decodeGamma(vec3 c, float g){ c=clamp(c,0.0,1.0); vec3 lo=c*12.92; vec3 hi=1.055*pow(c,vec3(1.0/g))-0.055;\n"
         "  return vec3(c.r<=0.00313066844250063?lo.r:hi.r, c.g<=0.00313066844250063?lo.g:hi.g, c.b<=0.00313066844250063?lo.b:hi.b); }\n"
         "vec3 ntscToSrgb(vec3 c){\n"
@@ -2560,6 +2597,8 @@ static int post_prepare(void)
         "  int v=((a&1)<<5)|((y&1)<<4)|((a&2)<<2)|((y&2)<<1)|((a&4)>>1)|((y&4)>>2); return (float(v)+0.5)/64.0; }\n"
         "void main(){ vec2 uv=(gl_FragCoord.xy-uOrg)/uVp; vec3 c=texture(uSrc,uv).rgb;\n"
         "  if(uNtsc>0.0) c=mix(c,ntscToSrgb(c),uNtsc);\n"
+        "  if(uMode==1) c=clamp((c*255.0-16.0)/219.0,0.0,1.0); else if(uMode==2) c=c*(219.0/255.0)+(16.0/255.0);\n"
+        "  c=clamp((c-vec3(0.5))*uCon+vec3(0.5+uBri),0.0,1.0); c=pow(c,vec3(1.0/max(uGam,0.01)));\n"
         "  c+=(bayer8(ivec2(gl_FragCoord.xy))-0.5)*uAmp/255.0; o=vec4(c,1.0); }\n";
     if (!post_program) {
         GLuint vs = compile_shader(GL_VERTEX_SHADER, vs_src), fs = compile_shader(GL_FRAGMENT_SHADER, fs_src);
@@ -2579,6 +2618,10 @@ static int post_prepare(void)
         post_u_vp = glGetUniformLocation(post_program, "uVp");
         post_u_amp = glGetUniformLocation(post_program, "uAmp");
         post_u_ntsc = glGetUniformLocation(post_program, "uNtsc");
+        post_u_mode = glGetUniformLocation(post_program, "uMode");
+        post_u_bri = glGetUniformLocation(post_program, "uBri");
+        post_u_con = glGetUniformLocation(post_program, "uCon");
+        post_u_gam = glGetUniformLocation(post_program, "uGam");
         glGenVertexArrays(1, &post_vao);
     }
     return post_program != 0;
@@ -2593,6 +2636,10 @@ static int present_post(int x, int y, int vw, int vh)
     glUniform2f(post_u_vp, (float)vw, (float)vh);
     glUniform1f(post_u_amp, present_dither ? present_dither_amp : 0.0f);
     glUniform1f(post_u_ntsc, present_ntsc ? present_ntsc_mix : 0.0f);
+    glUniform1i(post_u_mode, RGBRange);
+    glUniform1f(post_u_bri, image_brightness);
+    glUniform1f(post_u_con, image_contrast);
+    glUniform1f(post_u_gam, image_gamma);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, color_target);
     glBindVertexArray(post_vao);
@@ -2708,7 +2755,7 @@ void pcRendererPresent(void)
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glClearColor(0, 0, 0, 1);
+    { float black = (RGBRange == 2) ? (16.0f / 255.0f) : 0.0f; glClearColor(black, black, black, 1.0f); }
     glClear(GL_COLOR_BUFFER_BIT);
 
     aspect = pcVideoAspect();
@@ -2720,11 +2767,51 @@ void pcRendererPresent(void)
     }
     x = (ww - vw) / 2;
     y = (wh - vh) / 2;
-    if (!((present_dither || present_ntsc) && present_source == framebuffer && present_post(x, y, vw, vh)))
+    if (!(post_needed() && present_source == framebuffer && present_post(x, y, vw, vh)))
         glBlitFramebuffer(0, 0, render_width, render_height,
                           x, y, x + vw, y + vh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     gl_shadow_invalidate();
+}
+
+int pcRendererGetRgbRange(void)
+{
+    return RGBRange;
+}
+
+int pcRendererSetRgbRange(int mode)
+{
+    if (mode < 0 || mode > 2) {
+        pcLog("native renderer: RGBRange %d invalido (0..2)", mode);
+        return 0;
+    }
+    if (RGBRange != mode) {
+        RGBRange = mode;
+        pcLog("native renderer: RGBRange cambiado en vivo a %d (%s)", RGBRange,
+              RGBRange == 0 ? "sin cambio" : RGBRange == 1 ? "16-235 -> 0-255" : "0-255 -> 16-235");
+    }
+    return 1;
+}
+
+void pcRendererGetImageAdjustments(float* brightness, float* contrast, float* gamma)
+{
+    if (brightness) *brightness = image_brightness;
+    if (contrast) *contrast = image_contrast;
+    if (gamma) *gamma = image_gamma;
+}
+
+int pcRendererSetImageAdjustments(float brightness, float contrast, float gamma)
+{
+    char value[32];
+    if (!(brightness == brightness) || !(contrast == contrast) || !(gamma == gamma)) return 0;
+    image_brightness = clamp_adjustment(brightness, -0.5f, 0.5f);
+    image_contrast = clamp_adjustment(contrast, 0.0f, 2.0f);
+    image_gamma = clamp_adjustment(gamma, 0.5f, 2.0f);
+    snprintf(value, sizeof value, "%.3f", image_brightness); pcIniSet("image_brightness", value);
+    snprintf(value, sizeof value, "%.3f", image_contrast); pcIniSet("image_contrast", value);
+    snprintf(value, sizeof value, "%.3f", image_gamma); pcIniSet("image_gamma", value);
+    pcLog("native renderer: imagen brillo=%.3f contraste=%.3f gamma=%.3f", image_brightness, image_contrast, image_gamma);
+    return 1;
 }
 
 void pcRendererSetTextureCombine(int function, int texture_alpha)

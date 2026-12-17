@@ -984,6 +984,69 @@ static int pause_until_active(void)
 
 static Uint64 last_mouse_move;
 
+/* Prueba (rama RGB_Range): brillo, contraste y gamma de la imagen final con el teclado numerico, solo si image_adjustment_debug=1.
+ * 2/3 brillo, 5/6 contraste, 8/9 gamma. Se guardan en recvx.ini. Devuelve 1 si consume el evento (no llega al juego). */
+static int pc_image_adjustment_handle_event(const SDL_Event* ev)
+{
+    static int enabled = -1;
+    int control = -1;
+    float delta = 0.0f, bri, con, gam;
+    char notice[160];
+
+    if (enabled < 0) {
+        enabled = pcIniGetInt("image_adjustment_debug", 0) != 0;
+        pcLog("video: image adjustment hotkeys %s (image_adjustment_debug=%d; numpad 2/3 brightness, 5/6 contrast, 8/9 gamma)",
+              enabled ? "enabled" : "disabled", enabled);
+    }
+    if (!enabled || (ev->type != SDL_EVENT_KEY_DOWN && ev->type != SDL_EVENT_KEY_UP)) return 0;
+    switch (ev->key.scancode) {
+    case SDL_SCANCODE_KP_2: control = 0; delta = -0.02f; break;
+    case SDL_SCANCODE_KP_3: control = 0; delta =  0.02f; break;
+    case SDL_SCANCODE_KP_5: control = 1; delta = -0.05f; break;
+    case SDL_SCANCODE_KP_6: control = 1; delta =  0.05f; break;
+    case SDL_SCANCODE_KP_8: control = 2; delta = -0.05f; break;
+    case SDL_SCANCODE_KP_9: control = 2; delta =  0.05f; break;
+    default: return 0;
+    }
+    if (ev->type == SDL_EVENT_KEY_UP || ev->key.repeat) return 1;
+    pcRendererGetImageAdjustments(&bri, &con, &gam);
+    if (control == 0) bri += delta; else if (control == 1) con += delta; else gam += delta;
+    if (pcRendererSetImageAdjustments(bri, con, gam)) {
+        pcRendererGetImageAdjustments(&bri, &con, &gam);
+        snprintf(notice, sizeof notice, "IMAGE BRI %+.2f  CON %.2f  GAM %.2f", bri, con, gam);
+        title_notice_show(notice);
+    }
+    return 1;
+}
+
+/* Prueba (rama RGB_Range): rango RGB de salida con las teclas 0/1/2 (fila superior y teclado numerico), solo si RGBRangedebug=1.
+ * El cambio es temporal; el valor de arranque sale del INI RGBRange. */
+static int pc_rgb_range_handle_event(const SDL_Event* ev)
+{
+    static int enabled = -1;
+    int mode = -1;
+    char notice[128];
+
+    if (enabled < 0) {
+        enabled = pcIniGetInt("RGBRangedebug", 0) != 0;
+        pcLog("video: RGB range hotkeys %s (RGBRangedebug=%d; keys 0/1/2)", enabled ? "enabled" : "disabled", enabled);
+    }
+    if (!enabled || (ev->type != SDL_EVENT_KEY_DOWN && ev->type != SDL_EVENT_KEY_UP)) return 0;
+    switch (ev->key.scancode) {
+    case SDL_SCANCODE_0: case SDL_SCANCODE_KP_0: mode = 0; break;
+    case SDL_SCANCODE_1: case SDL_SCANCODE_KP_1: mode = 1; break;
+    case SDL_SCANCODE_2: case SDL_SCANCODE_KP_2: mode = 2; break;
+    default: return 0;
+    }
+    if (ev->type == SDL_EVENT_KEY_UP || ev->key.repeat) return 1;
+    if (pcRendererSetRgbRange(mode)) {
+        snprintf(notice, sizeof notice, "RGB RANGE %d: %s", mode,
+                 mode == 0 ? "UNCHANGED" : mode == 1 ? "EXPAND 16-235 TO 0-255" : "COMPRESS 0-255 TO 16-235");
+        title_notice_show(notice);
+    }
+    return 1;
+}
+
 int pcVideoPumpEvents(void)
 {
     SDL_Event ev;
@@ -1020,6 +1083,12 @@ int pcVideoPumpEvents(void)
             {
                 return 0;
             }
+        }
+
+        /* El ajuste de imagen tiene la primera opcion: con ambos modos activos, el 2 del teclado numerico es brillo (el 2 de la fila superior sigue siendo rango RGB). */
+        if (pc_image_adjustment_handle_event(&ev) || pc_rgb_range_handle_event(&ev))
+        {
+            continue;
         }
 
         /* the mouse is not used by the game: it hides after 2 seconds without moving */
