@@ -25,9 +25,12 @@ static int memo_count;
 static int enabled = -1;
 static int si_enabled = -1;
 
-/* Textura de la pantalla de estado (altura y peso): el cambio a unidades SI es una opcion propia (units_si) y no depende de tex_replace. */
+/* Textura de la pantalla de estado (altura y peso): el cambio a unidades SI es una opcion propia (units_si) y no depende de tex_replace.
+ * Se reconoce por Gindex, formato e image_hash (todos fijos en el juego), asi que el archivo se llama simplemente textures/units_si.png|jpg|bmp|tga. */
 #define SI_GINDEX 2147683652u
 #define SI_FORMAT 7u
+#define SI_HASH 0x949b409d1fc651cdull
+static int si_absent;
 
 static int memo_absent(unsigned int g, unsigned int f, unsigned int bank, unsigned long long hash)
 {
@@ -45,33 +48,44 @@ static void memo_set_absent(unsigned int g, unsigned int f, unsigned int bank, u
     }
 }
 
-static unsigned char* try_load(unsigned int g, unsigned int f, unsigned int bank, unsigned long long hash, int hash_only, int* w, int* h, int* has_alpha, char* used, size_t used_n)
+/* Busca textures/<name>.(png|jpg|bmp|tga) junto al exe. */
+static unsigned char* load_named(const char* name, int* w, int* h, int* has_alpha, char* used, size_t used_n)
 {
     static const char* const ext[] = { "png", "jpg", "bmp", "tga" };
-    int pass, e;
-    for (pass = 0; pass < 3; pass++) {
-        if (hash_only && pass != 0) break;   /* la pantalla de estado solo acepta el nombre con el hash de la imagen original */
-        for (e = 0; e < 4; e++) {
-            char path[1100], dir[900];
-            FILE* fp;
-            pcPlatformExeDir(dir, sizeof dir);   /* junto al exe, no relativo al directorio de trabajo */
-            if (pass == 0) snprintf(path, sizeof path, "%s/textures/g%u_f%u_i%016llx.%s", dir, g, f, hash, ext[e]);
-            else if (pass == 1) snprintf(path, sizeof path, "%s/textures/g%u_f%u_b%u.%s", dir, g, f, bank, ext[e]);
-            else snprintf(path, sizeof path, "%s/textures/g%u_f%u.%s", dir, g, f, ext[e]);
-            fp = fopen(path, "rb");
-            if (fp) {
-                int comp = 0;
-                unsigned char* px;
-                fclose(fp);
-                px = stbi_load(path, w, h, &comp, 4);
-                if (px) {
-                    *has_alpha = (comp == 2 || comp == 4);
-                    snprintf(used, used_n, "%s", path);
-                    return px;
-                }
-                pcLog("tex_replace: no se pudo leer %s", path);
+    int e;
+    for (e = 0; e < 4; e++) {
+        char path[1100], dir[900];
+        FILE* fp;
+        pcPlatformExeDir(dir, sizeof dir);   /* junto al exe, no relativo al directorio de trabajo */
+        snprintf(path, sizeof path, "%s/textures/%s.%s", dir, name, ext[e]);
+        fp = fopen(path, "rb");
+        if (fp) {
+            int comp = 0;
+            unsigned char* px;
+            fclose(fp);
+            px = stbi_load(path, w, h, &comp, 4);
+            if (px) {
+                *has_alpha = (comp == 2 || comp == 4);
+                snprintf(used, used_n, "%s", path);
+                return px;
             }
+            pcLog("tex_replace: no se pudo leer %s", path);
         }
+    }
+    return NULL;
+}
+
+static unsigned char* try_load(unsigned int g, unsigned int f, unsigned int bank, unsigned long long hash, int* w, int* h, int* has_alpha, char* used, size_t used_n)
+{
+    int pass;
+    for (pass = 0; pass < 3; pass++) {
+        char name[96];
+        unsigned char* px;
+        if (pass == 0) snprintf(name, sizeof name, "g%u_f%u_i%016llx", g, f, hash);
+        else if (pass == 1) snprintf(name, sizeof name, "g%u_f%u_b%u", g, f, bank);
+        else snprintf(name, sizeof name, "g%u_f%u", g, f);
+        px = load_named(name, w, h, has_alpha, used, used_n);
+        if (px) return px;
     }
     return NULL;
 }
@@ -82,22 +96,30 @@ unsigned char* pcTexReplaceLoad(unsigned int gindex, unsigned int pict_format, u
     int w = 0, h = 0, has_alpha = 0;
     char used[1100];
     unsigned char* px;
-    int is_si = gindex == SI_GINDEX && pict_format == SI_FORMAT;
     if (enabled < 0) {
         enabled = pcIniGetInt("tex_replace", 0) != 0;
         si_enabled = pcIniGetInt("units_si", 0) != 0;
         if (enabled) pcLog("tex_replace=1: carpeta textures/ (g<Gindex>_f<PictFormat>.png|jpg|bmp|tga)");
-        if (si_enabled) pcLog("units_si=1: pantalla de estado en unidades SI (textures/g%u_f%u_i<hash>.*; el hash sale en el log)", SI_GINDEX, SI_FORMAT);
+        if (si_enabled) pcLog("units_si=1: pantalla de estado en unidades SI (textures/units_si.png|jpg|bmp|tga; tiene prioridad sobre tex_replace)");
     }
-    if (!(is_si ? si_enabled : enabled) || !orig_rgba || orig_w <= 0 || orig_h <= 0) return NULL;
-    if (memo_absent(gindex, pict_format, bank, image_hash)) return NULL;
-    px = try_load(gindex, pict_format, bank, image_hash, is_si, &w, &h, &has_alpha, used, sizeof used);
+    if (!orig_rgba || orig_w <= 0 || orig_h <= 0) return NULL;
+    px = NULL;
+    /* units_si va primero y tiene prioridad sobre tex_replace para esa misma textura. */
+    if (si_enabled && !si_absent && gindex == SI_GINDEX && pict_format == SI_FORMAT && image_hash == SI_HASH) {
+        px = load_named("units_si", &w, &h, &has_alpha, used, sizeof used);
+        if (!px) {
+            si_absent = 1;
+            pcLog("units_si: no hay textures/units_si.png (ni jpg, bmp, tga); se usa tex_replace si esta activo, o la textura del juego");
+        }
+    }
     if (!px) {
-        memo_set_absent(gindex, pict_format, bank, image_hash);
-        if (is_si)
-            pcLog("units_si: la textura Gindex=%u formato=%u con image_hash=%016llx no tiene reemplazo. Si es la pantalla de estado, nombra tu imagen textures/g%u_f%u_i%016llx.png",
-                  gindex, pict_format, image_hash, gindex, pict_format, image_hash);
-        return NULL;
+        if (!enabled) return NULL;
+        if (memo_absent(gindex, pict_format, bank, image_hash)) return NULL;
+        px = try_load(gindex, pict_format, bank, image_hash, &w, &h, &has_alpha, used, sizeof used);
+        if (!px) {
+            memo_set_absent(gindex, pict_format, bank, image_hash);
+            return NULL;
+        }
     }
     if (!has_alpha) {
         int x, y;
