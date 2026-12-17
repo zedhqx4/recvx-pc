@@ -306,3 +306,10 @@ Other operational variables for input replay, screenshots, logging, audio dumps,
 ---
 
 **Maintenance rule:** update this file when a change lands in `alpha`, and describe the behavior verified in the resulting tree. Mark experiments as experiments, and explicitly mark them reverted when that happens. Keep GPU texture-content caching, TIM2 image-upload avoidance, OpenGL state caching, GS VRAM transfer optimizations, CNK profiling and movie playback as separate topics unless the implementation actually couples them.
+
+### 0.9.316: PS2_Render_Tex_Sub limpia el framebuffer tras copiar (corte de camara)
+En los cortes de camara de salas con monitor (rm_1050) un frame traia dos escenas: la camara de corte
+(`bhDrawSmallScreenRenderTexture`) se dibujaba en el framebuffer principal y `PS2_Render_Tex_Sub` solo copiaba,
+sin el `Ps2ScreenClear()` del original (no-op en el port). Color y profundidad de esa escena quedaban y la
+escena real fallaba el test de profundidad. Ahora limpia color y profundidad tras la copia, como `StoreRenderTex`.
+Sin prueba en juego: CI solo verifica compilacion.

@@ -1871,5 +1871,14 @@ void PS2_Render_Tex_Sub()
     /* La GS copiaba la pantalla (sprite UV 0..640x480 -> XY 0,-16..320,240) a la zona de VRAM de 256x256 que despues se
      * enlazaba como textura (bind de textura PS2 con el flag activo, ya retirado). Ver pcRendererCopyScreenToRenderTexture. */
     pcRendererCopyScreenToRenderTexture(0, 0, SCR_WIDTH2, SCR_HEIGHT2, 0, -16, SCR_WIDTH2 / 2, SCR_HEIGHT2 / 2);
+    /* El original termina con Ps2ScreenClear(): la escena de la camara de corte
+     * se dibujaba en un buffer oculto de la GS. Aqui va al framebuffer principal,
+     * asi que hay que limpiar color y profundidad tras copiarla o la escena real
+     * (dibujada despues en el mismo frame) falla el test de profundidad contra ella.
+     * Igual que StoreRenderTex. */
+    {
+        extern void pcRendererClear(float r, float g, float b, float a, int clear_depth);
+        pcRendererClear(0.0f, 0.0f, 0.0f, 0.0f, 1);
+    }
     return;
 }
