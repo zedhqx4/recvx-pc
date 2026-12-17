@@ -1689,6 +1689,27 @@ static void pad_led_at_exit(void)
     }
 }
 
+/* Familia del mando del jugador 1 para los glifos de la interfaz (controller_glyphs): "ps3", "ps4", "ps5", "xbox360", "xboxone",
+ * "switch", "gamecube", "steam" o NULL si no hay mando o SDL no lo reconoce (teclado, mandos genericos). */
+const char* pcPadGlyphFamily(void)
+{
+    if (controller == NULL) return NULL;
+    switch (SDL_GetGamepadType(controller)) {
+    case SDL_GAMEPAD_TYPE_PS3: return "ps3";
+    case SDL_GAMEPAD_TYPE_PS4: return "ps4";
+    case SDL_GAMEPAD_TYPE_PS5: return "ps5";
+    case SDL_GAMEPAD_TYPE_XBOX360: return "xbox360";
+    case SDL_GAMEPAD_TYPE_XBOXONE: return "xboxone";
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: return "switch";
+    case SDL_GAMEPAD_TYPE_GAMECUBE: return "gamecube";
+    case SDL_GAMEPAD_TYPE_STEAM: return "steam";
+    default: return NULL;
+    }
+}
+
 void pcPadLedUpdate(void)
 {
     extern int pcGamePlayerHudState(void);
