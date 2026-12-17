@@ -1,0 +1,215 @@
+/* Ajuste de imagen dentro del juego (INI ingame_tuning=1): sustituye el texto de la pantalla "color bar" del menu de opciones por cuatro
+ * filas (RGB Range, Brightness, Contrast, Gamma) que cambian el pase final de presentacion (pcRendererSet*). Los graficos salen de un atlas
+ * de 512x512 que se coloca en textures/ingame_tuning.png (INI ingame_tuning_image= para otra ruta) y se dibuja encima con
+ * pcUiOverlayPiece (ps2_dummy.c), en el espacio de 640x480 del juego. Sin el atlas la pantalla queda como el original.
+ *
+ * Valores mostrados (el atlas no trae signo): brillo 0..100 (50 = neutro), contraste 0..200 y gamma 50..200 en % (100 = neutro).
+ * Pasos de uno en uno; mantener pulsado repite. Izquierda/derecha cambian el valor, arriba/abajo la fila, triangulo restablece todo,
+ * el boton de cancelar o START vuelven. Todo se guarda en recvx.ini al cambiarlo. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include "pc_platform.h"
+#include "pc_renderer.h"
+#include "../third_party/stb_image.h"
+
+void pcUiOverlayPiece(unsigned int tex, float tw, float th, float x, float y, float w, float h,
+                      float u0, float v0, float u1, float v1, unsigned int rgba, float pri);
+
+typedef struct { int x0, y0, x1, y1; } Rect;
+
+/* Rectangulos del atlas (texels). Las celdas de digitos son de 32 px a partir de x = 0. */
+static const Rect R_RANGE_LABEL = { 188, 349, 349, 377 };
+static const Rect R_BRIGHT_LABEL = { 187, 283, 336, 311 };
+static const Rect R_CONTRAST_LABEL = { 187, 314, 304, 338 };
+static const Rect R_GAMMA_LABEL = { 19, 282, 119, 306 };
+static const Rect R_LIMITED = { 21, 315, 124, 338 };
+static const Rect R_COMPLETE = { 20, 348, 146, 377 };
+static const Rect R_ARROW_R = { 143, 425, 160, 443 };   /* triangulo que apunta a la derecha (mitad izquierda del lazo) */
+static const Rect R_ARROW_L = { 161, 425, 178, 443 };   /* triangulo que apunta a la izquierda */
+static const Rect R_BACK = { 0, 424, 134, 446 };
+#define DIGIT_Y0 445
+#define DIGIT_H 36
+#define DIGIT_W 32
+
+static int state = -1;          /* -1 sin iniciar, 0 apagado o sin atlas, 1 activo */
+static unsigned int atlas;
+static int atlas_w, atlas_h;
+static int row;                 /* 0 rango, 1 brillo, 2 contraste, 3 gamma */
+static int hold[4];             /* frames con cada direccion pulsada: arriba, derecha, abajo, izquierda */
+
+static void init(void)
+{
+    char path[1100], dir[900], custom[600];
+    int w = 0, h = 0, comp = 0, x, y;
+    unsigned char* px;
+
+    state = 0;
+    if (!pcIniGetInt("ingame_tuning", 0))
+        return;
+    if (pcIniGet("ingame_tuning_image", custom, sizeof custom) && custom[0]) {
+        snprintf(path, sizeof path, "%s", custom);
+    } else {
+        pcPlatformExeDir(dir, sizeof dir);
+        snprintf(path, sizeof path, "%s/textures/ingame_tuning.png", dir);
+    }
+    px = stbi_load(path, &w, &h, &comp, 4);
+    if (!px) {
+        pcLog("ingame_tuning=1: no se pudo leer %s; la pantalla queda como el original", path);
+        return;
+    }
+    if (w != 512 || h != 512)
+        pcLog("ingame_tuning: %s mide %dx%d y las posiciones del atlas esperan 512x512", path, w, h);
+    /* la tira de digitos es blanco sobre negro opaco: el brillo pasa a ser el alfa */
+    for (y = DIGIT_Y0; y < DIGIT_Y0 + DIGIT_H && y < h; y++) {
+        for (x = 0; x < DIGIT_W * 10 && x < w; x++) {
+            unsigned char* p = px + ((size_t)y * w + x) * 4u;
+            unsigned char m = p[0] > p[1] ? p[0] : p[1];
+            if (p[2] > m) m = p[2];
+            p[0] = p[1] = p[2] = 255;
+            p[3] = m;
+        }
+    }
+    atlas = pcRendererLoadTextureRGBA(px, w, h, 1);
+    stbi_image_free(px);
+    if (!atlas) {
+        pcLog("ingame_tuning: no se pudo subir el atlas a la GPU");
+        return;
+    }
+    atlas_w = w;
+    atlas_h = h;
+    state = 1;
+    pcLog("ingame_tuning=1: atlas %s (%dx%d)", path, w, h);
+}
+
+int pcTuningUiActive(void)
+{
+    if (state < 0) init();
+    return state == 1;
+}
+
+static int to_disp_brightness(float b) { return (int)floorf(b * 100.0f + 50.5f); }
+static int to_disp_percent(float v) { return (int)floorf(v * 100.0f + 0.5f); }
+
+static void apply(int bri_d, int con_d, int gam_d)
+{
+    if (bri_d < 0) bri_d = 0;
+    if (bri_d > 100) bri_d = 100;
+    if (con_d < 0) con_d = 0;
+    if (con_d > 200) con_d = 200;
+    if (gam_d < 50) gam_d = 50;
+    if (gam_d > 200) gam_d = 200;
+    pcRendererSetImageAdjustments((float)(bri_d - 50) / 100.0f, (float)con_d / 100.0f, (float)gam_d / 100.0f);
+}
+
+static void step_value(int dir)
+{
+    float b, c, g;
+    int bd, cd, gd;
+
+    if (row == 0) {
+        int mode = pcRendererGetRgbRange() == 0 ? 1 : 0;   /* limited (0) <-> complete (1) */
+        char v[8];
+        pcRendererSetRgbRange(mode);
+        snprintf(v, sizeof v, "%d", mode);
+        pcIniSet("RGBRange", v);
+        return;
+    }
+    pcRendererGetImageAdjustments(&b, &c, &g);
+    bd = to_disp_brightness(b);
+    cd = to_disp_percent(c);
+    gd = to_disp_percent(g);
+    if (row == 1) bd += dir;
+    else if (row == 2) cd += dir;
+    else gd += dir;
+    apply(bd, cd, gd);
+}
+
+/* on: mascara de botones apretados (DualShock 2: 0x1000 arriba, 0x2000 derecha, 0x4000 abajo, 0x8000 izquierda, 0x10 triangulo, 0x8 START);
+ * cancel_mask: el boton de cancelar del tipo de mando elegido. Devuelve 1 si hay que cerrar la pantalla. */
+int pcTuningUiInput(unsigned int on, unsigned int press, unsigned int cancel_mask)
+{
+    static const unsigned int dir_mask[4] = { 0x1000u, 0x2000u, 0x4000u, 0x8000u };
+    int i;
+
+    if (state != 1) return 0;
+    if (press & (cancel_mask | 0x8u)) return 1;
+    if (press & 0x10u) {
+        char v[8];
+        pcRendererSetImageAdjustments(0.0f, 1.0f, 1.0f);
+        pcRendererSetRgbRange(0);
+        snprintf(v, sizeof v, "%d", 0);
+        pcIniSet("RGBRange", v);
+        return 0;
+    }
+    for (i = 0; i < 4; i++) {
+        int fire = 0;
+        if (on & dir_mask[i]) {
+            hold[i]++;
+            fire = (hold[i] == 1) || (hold[i] > 18 && ((hold[i] - 18) % 3) == 0);
+        } else {
+            hold[i] = 0;
+        }
+        if (!fire) continue;
+        if (i == 0) { if (row > 0) row--; }
+        else if (i == 2) { if (row < 3) row++; }
+        else step_value(i == 1 ? 1 : -1);
+    }
+    return 0;
+}
+
+static void piece(const Rect* r, float x, float y, float scale, unsigned int rgba)
+{
+    float w = (float)(r->x1 - r->x0), h = (float)(r->y1 - r->y0);
+    pcUiOverlayPiece(atlas, (float)atlas_w, (float)atlas_h, x, y, w * scale, h * scale,
+                     (float)r->x0, (float)r->y0, (float)r->x1, (float)r->y1, rgba, -16.0f);
+}
+
+static void number(int value, float cx, float y, unsigned int rgba)
+{
+    char text[8];
+    int n, i;
+    float scale = 0.75f, cw = DIGIT_W * scale, x;
+
+    snprintf(text, sizeof text, "%d", value);
+    n = (int)strlen(text);
+    x = cx - cw * (float)n * 0.5f;
+    for (i = 0; i < n; i++) {
+        float u0 = (float)((text[i] - '0') * DIGIT_W);
+        pcUiOverlayPiece(atlas, (float)atlas_w, (float)atlas_h, x + cw * (float)i, y, cw, DIGIT_H * scale,
+                         u0, (float)DIGIT_Y0, u0 + DIGIT_W, (float)(DIGIT_Y0 + DIGIT_H), rgba, -16.0f);
+    }
+}
+
+void pcTuningUiDraw(void)
+{
+    static const Rect* const labels[4] = { &R_RANGE_LABEL, &R_BRIGHT_LABEL, &R_CONTRAST_LABEL, &R_GAMMA_LABEL };
+    const float label_x = 64.0f, value_cx = 440.0f, row_y0 = 236.0f, row_h = 36.0f;
+    float b, c, g;
+    int i;
+
+    if (state != 1) return;
+    pcRendererGetImageAdjustments(&b, &c, &g);
+    for (i = 0; i < 4; i++) {
+        const Rect* lab = labels[i];
+        float y = row_y0 + row_h * (float)i;
+        unsigned int col = (i == row) ? 0xFFFFFFFFu : 0xFF8C8C8Cu;
+        float lh = (float)(lab->y1 - lab->y0);
+
+        piece(lab, label_x, y + (row_h - lh) * 0.5f, 1.0f, col);
+        if (i == 0) {
+            const Rect* word = pcRendererGetRgbRange() == 0 ? &R_LIMITED : &R_COMPLETE;
+            float ww = (float)(word->x1 - word->x0), wh = (float)(word->y1 - word->y0);
+            piece(word, value_cx - ww * 0.5f, y + (row_h - wh) * 0.5f, 1.0f, col);
+        } else {
+            int v = (i == 1) ? to_disp_brightness(b) : (i == 2) ? to_disp_percent(c) : to_disp_percent(g);
+            number(v, value_cx, y + 4.0f, col);
+        }
+        if (i == row) {
+            piece(&R_ARROW_L, value_cx - 96.0f, y + 8.0f, 1.0f, 0xFFFFFFFFu);
+            piece(&R_ARROW_R, value_cx + 80.0f, y + 8.0f, 1.0f, 0xFFFFFFFFu);
+        }
+    }
+    piece(&R_BACK, 253.0f, 400.0f, 1.0f, 0xFFFFFFFFu);
+}

@@ -3334,6 +3334,11 @@ float ColorBarSizeY = 229.0f;
 float RedLinePosY = 181.0f;
 unsigned int ColorBarBright = 68;
 
+/* pc_tuning_ui.c (INI ingame_tuning=1): filas de ajuste de imagen en lugar del texto de esta pantalla */
+extern int pcTuningUiActive(void);
+extern int pcTuningUiInput(unsigned int on, unsigned int press, unsigned int cancel_mask);
+extern void pcTuningUiDraw(void);
+
 // 99.65% matching
 int DisplayOptionPlateLevel3(int PortId, int Flag)
 {
@@ -3350,7 +3355,16 @@ int DisplayOptionPlateLevel3(int PortId, int Flag)
 
     ReturnCode = 3;
     
-    if ((Flag != 0) && ((Pad[PortId].press & 0x8F0))) 
+    if (pcTuningUiActive())
+    {
+        if ((Flag != 0) && pcTuningUiInput(Pad[PortId].on, Pad[PortId].press, AdvGetCancelButton()))
+        {
+            CallSystemSe(0, 0);
+            
+            ReturnCode = 0;
+        }
+    }
+    else if ((Flag != 0) && ((Pad[PortId].press & 0x8F0))) 
     {
         CallSystemSe(0, 0);
         
@@ -3364,15 +3378,18 @@ int DisplayOptionPlateLevel3(int PortId, int Flag)
     
     AdvEasyDrawTexture(1, -1, qp, 0.05f, 1);
     
-    SetQuadPos(32.0f, 408.0f, 576.0f, 32.0f, qp);
-    SetQuadUv2(400.0f, 320.0f, 576.0f, 32.0f, 0, qp);
-    
-    AdvEasyDrawTexture(0, (((unsigned int)ap->FlushCount2 + 255) << 24) | 0xBFBFBF, qp, 0.05f, 1);
-    
-    SetQuadPos(56.0f, 232.0f, 528.0f, 160.0f, qp);
-    SetQuadUv2(400.0f, 0, 528.0f, 160.0f, 0, qp);
-    
-    AdvEasyDrawTexture(0, 0xFFBFBFBF, qp, 0.05f, 1);
+    if (!pcTuningUiActive())
+    {
+        SetQuadPos(32.0f, 408.0f, 576.0f, 32.0f, qp);
+        SetQuadUv2(400.0f, 320.0f, 576.0f, 32.0f, 0, qp);
+        
+        AdvEasyDrawTexture(0, (((unsigned int)ap->FlushCount2 + 255) << 24) | 0xBFBFBF, qp, 0.05f, 1);
+        
+        SetQuadPos(56.0f, 232.0f, 528.0f, 160.0f, qp);
+        SetQuadUv2(400.0f, 0, 528.0f, 160.0f, 0, qp);
+        
+        AdvEasyDrawTexture(0, 0xFFBFBFBF, qp, 0.05f, 1);
+    }
 
     poly[0].y = poly[2].y = 32.0f;
     poly[1].y = poly[3].y = ColorBarSizeY;
@@ -3434,6 +3451,8 @@ int DisplayOptionPlateLevel3(int PortId, int Flag)
     BotRigt.z = 0.04f;
     
     AdvEasyDrawWindow(&TopLeft, &BotRigt, 0xFFAFAFAF, 0x3F5F5F5F);
+    
+    pcTuningUiDraw();
     
     FlushPlate();
     

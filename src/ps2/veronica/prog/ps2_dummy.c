@@ -790,6 +790,71 @@ void Ps2AddPrim2D(unsigned long prim, void* dp, unsigned int num)
 }
 
 
+/* Pieza 2D de una textura propia del port (pantalla de ajuste de imagen, pc_tuning_ui.c): un rectangulo en el espacio de 640x480 del juego,
+ * con UV en texels, que va por el mismo camino que un sprite del juego (OT por prioridad, pantalla ancha). pri es la prioridad del juego
+ * (negativa; mas cerca de 0 = mas cerca de la camara). No pasa por Ps2_now_tex ni por la tabla de UV. */
+void pcUiOverlayPiece(unsigned int tex, float tw, float th, float x, float y, float w, float h,
+                      float u0, float v0, float u1, float v1, unsigned int rgba, float pri)
+{
+    extern float pcVideoWideScale(void);
+    PcNativeVertex v[6];
+    PcNativeDrawState state;
+    PcBlendEquation eq;
+    static const unsigned char corner_map[6] = { 0, 1, 2, 0, 2, 3 };
+    float wide = pcVideoWideScale();
+    float xa = x, xb = x + w, zv;
+    int i;
+
+    if (tex == 0 || tw < 1.0f || th < 1.0f)
+        return;
+    if (wide > 0.0f && wide < 1.0f)
+    {
+        xa = 320.0f + (xa - 320.0f) * wide;
+        xb = 320.0f + (xb - 320.0f) * wide;
+    }
+    zv = pcPriToViewZ(pri);
+    memset(v, 0, sizeof(v));
+    for (i = 0; i < 6; i++)
+    {
+        const int c = corner_map[i];   /* 0:(x0,y0) 1:(x1,y0) 2:(x1,y1) 3:(x0,y1) */
+        v[i].x = (c == 1 || c == 2) ? xb : xa;
+        v[i].y = (c == 2 || c == 3) ? y + h : y;
+        v[i].z = pcRendererDepthFromViewZ(zv);
+        v[i].r = (float)((rgba >> 16) & 0xFFu) / 255.0f;
+        v[i].g = (float)((rgba >> 8) & 0xFFu) / 255.0f;
+        v[i].b = (float)(rgba & 0xFFu) / 255.0f;
+        v[i].a = (float)((rgba >> 24) & 0xFFu) / 255.0f;
+        v[i].u = (c == 1 || c == 2) ? u1 : u0;
+        v[i].v = (c == 2 || c == 3) ? v1 : v0;
+        v[i].q = 1.0f;
+        v[i].fog = 1.0f;
+    }
+    memset(&state, 0, sizeof(state));
+    state.texture = tex;
+    state.texture_width = tw;
+    state.texture_height = th;
+    state.texture_function = 0;
+    state.texture_alpha = 1;
+    state.textured = 1;
+    state.blend = 1;
+    state.depth_test = 1;
+    state.depth_write = 1;
+    state.alpha_test = 1;
+    state.alpha_ref = 0.004f;
+    state.linear_filter = 1;
+    state.screen_space = 1;
+    state.uv_clamp = 1;
+    state.uv_clamp_rect[0] = u0 + 0.5f; state.uv_clamp_rect[1] = v0 + 0.5f;
+    state.uv_clamp_rect[2] = u1 - 0.5f; state.uv_clamp_rect[3] = v1 - 0.5f;
+    state.ot_z_valid = 1;
+    state.ot_z = 65537.0f / zv + 1.0f;
+    state.ot_queue = 1;
+    eq.a = PC_BLEND_CS; eq.b = PC_BLEND_CD; eq.c = PC_BLEND_AS; eq.d = PC_BLEND_CD; eq.fix = 0;
+    pcRendererSetBlend(&eq);
+    pcRendererDrawTriangles(v, 6, &state);
+}
+
+
 /* Etapa final del pipeline 3D (Ps2AddPrim3D*): lo que la GS recibia tras el empaquetador VU0.
  *
  * El juego (vu1DrawTriangleStrip*, njCnk*) entrega vertices ya proyectados a coordenadas de la GS: ST/Q, color y XYZ + fog,
