@@ -44,6 +44,7 @@ static int tab;                 /* 0 = pantalla original (barra de colores y tex
 static int editing;             /* en la pestana de ajuste: 0 = eligiendo fila, 1 = cambiando el valor de la fila elegida */
 static int armed;               /* 0 hasta que se suelten todos los botones (el que abrio la pantalla no cuenta) */
 static unsigned int prev_cur;
+static unsigned int latch;      /* direcciones pulsadas de nuevo desde que se abrio (para el repetir al mantener) */
 static int dim_percent = 50;    /* opacidad de lo que no esta seleccionado (INI ingame_tuning_dim) */
 static int events_logged;
 static int hold[4];             /* frames con cada direccion pulsada: arriba, derecha, abajo, izquierda */
@@ -158,6 +159,7 @@ static void leave(void)
     row = 0;
     editing = 0;
     armed = 0;
+    latch = 0;
     memset(hold, 0, sizeof hold);
 }
 
@@ -178,12 +180,20 @@ int pcTuningUiInput(unsigned int on, unsigned int press, unsigned int ok_mask, u
     edge = cur & ~prev_cur;
     prev_cur = cur;
     if (!armed) {
-        if (cur == 0) armed = 1;
+        /* primera llamada tras abrir: lo que ya esta pulsado (el boton que abrio la pantalla, o un bit
+           que el mando mantenga siempre activo) no cuenta como pulsacion nueva */
+        char v[48];
+        armed = 1;
+        latch = 0;
+        prev_cur = cur;
+        snprintf(v, sizeof v, "abierta, botones=0x%04X", cur);
+        tuning_event(v);
         return 0;
     }
+    latch = (latch | edge) & cur;
     for (i = 0; i < 4; i++) {
         fire[i] = 0;
-        if (cur & dir_mask[i]) {
+        if ((cur & latch) & dir_mask[i]) {
             hold[i]++;
             fire[i] = (edge & dir_mask[i]) || (hold[i] > 18 && ((hold[i] - 18) % 3) == 0);
         } else {
