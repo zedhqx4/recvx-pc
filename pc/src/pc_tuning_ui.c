@@ -29,6 +29,7 @@ static const Rect R_COMPLETE = { 20, 348, 146, 377 };
 static const Rect R_ARROW_R = { 143, 425, 160, 443 };   /* triangulo que apunta a la derecha (mitad izquierda del lazo) */
 static const Rect R_ARROW_L = { 161, 425, 178, 443 };   /* triangulo que apunta a la izquierda */
 static const Rect R_BACK = { 0, 424, 134, 446 };
+static const Rect R_HINT_EDIT = { 0, 424, 134, 446 };   /* pendiente: grafico de "cancelar" para el modo edicion; mientras tanto el mismo que R_BACK */
 static const Rect R_TAB_TV = { 0, 40, 256, 77 };        /* "ADJUST VIA TV MONITOR" */
 static const Rect R_TAB_GAME = { 68, 78, 322, 118 };    /* "ADJUST VIA GAME" */
 #define DIGIT_Y0 445
@@ -40,6 +41,11 @@ static unsigned int atlas;
 static int atlas_w, atlas_h;
 static int row;                 /* 0 rango, 1 brillo, 2 contraste, 3 gamma */
 static int tab;                 /* 0 = pantalla original (barra de colores y texto), 1 = ajuste en el juego */
+static int editing;             /* en la pestana de ajuste: 0 = eligiendo fila, 1 = cambiando el valor de la fila elegida */
+static int armed;               /* 0 hasta que se suelten todos los botones (el que abrio la pantalla no cuenta) */
+static unsigned int prev_cur;
+static int dim_percent = 50;    /* opacidad de lo que no esta seleccionado (INI ingame_tuning_dim) */
+static int events_logged;
 static int hold[4];             /* frames con cada direccion pulsada: arriba, derecha, abajo, izquierda */
 
 static void init(void)
@@ -51,6 +57,9 @@ static void init(void)
     state = 0;
     if (!pcIniGetInt("ingame_tuning", 0))
         return;
+    dim_percent = pcIniGetInt("ingame_tuning_dim", 50);
+    if (dim_percent < 0) dim_percent = 0;
+    if (dim_percent > 100) dim_percent = 100;
     if (pcIniGet("ingame_tuning_image", custom, sizeof custom) && custom[0]) {
         snprintf(path, sizeof path, "%s", custom);
     } else {
@@ -135,59 +144,86 @@ static void step_value(int dir)
     apply(bd, cd, gd);
 }
 
-/* on/press: mascaras de botones del DualShock 2 (0x1000 arriba, 0x2000 derecha, 0x4000 abajo, 0x8000 izquierda, 0x400 L1, 0x800 R1,
- * 0x10 triangulo, 0x8 START); cancel_mask: el boton de cancelar del tipo de mando elegido. Devuelve 1 si hay que cerrar la pantalla.
+static void tuning_event(const char* what)
+{
+    if (events_logged < 60) {
+        events_logged++;
+        pcLog("ingame_tuning: %s (pestana %d, fila %d, edicion %d)", what, tab, row, editing);
+    }
+}
+
+static void leave(void)
+{
+    tab = 0;
+    row = 0;
+    editing = 0;
+    armed = 0;
+    memset(hold, 0, sizeof hold);
+}
+
+/* on/press: botones del DualShock 2 que da el juego (0x1000 arriba, 0x2000 derecha, 0x4000 abajo, 0x8000 izquierda, 0x400 L1, 0x800 R1,
+ * 0x10 triangulo, 0x8 START); ok_mask y cancel_mask: los botones de aceptar y cancelar del tipo de mando elegido. Devuelve 1 si hay que
+ * cerrar la pantalla. Los flancos se calculan aqui (on | press contra el cuadro anterior), asi no dependen de como entrega el juego "press".
  * Pestana 0 (original): los botones de cara cierran como antes; izquierda, derecha, L1 y R1 pasan a la pestana de ajuste.
- * Pestana 1: arriba/abajo eligen la fila, izquierda/derecha cambian el valor, L1/R1 vuelven a la pestana original. */
-int pcTuningUiInput(unsigned int on, unsigned int press, unsigned int cancel_mask)
+ * Pestana 1, eligiendo: arriba/abajo cambian de fila, aceptar entra a editar, izquierda/derecha/L1/R1 vuelven a la pestana original,
+ *   triangulo restablece, cancelar o START cierran la pantalla.
+ * Pestana 1, editando: izquierda/derecha cambian el valor (repite al mantener), aceptar o cancelar terminan la edicion. */
+int pcTuningUiInput(unsigned int on, unsigned int press, unsigned int ok_mask, unsigned int cancel_mask)
 {
     static const unsigned int dir_mask[4] = { 0x1000u, 0x2000u, 0x4000u, 0x8000u };
-    static int logged;
-    int i;
+    unsigned int cur = (on | press) & 0xFFFFu, edge;
+    int fire[4], i;
 
     if (state != 1) return 0;
-    if (logged < 24 && (press & 0xF000u)) {
-        logged++;
-        pcLog("ingame_tuning: pestana %d fila %d on=%08x press=%08x", tab, row, on, press);
+    edge = cur & ~prev_cur;
+    prev_cur = cur;
+    if (!armed) {
+        if (cur == 0) armed = 1;
+        return 0;
+    }
+    for (i = 0; i < 4; i++) {
+        fire[i] = 0;
+        if (cur & dir_mask[i]) {
+            hold[i]++;
+            fire[i] = (edge & dir_mask[i]) || (hold[i] > 18 && ((hold[i] - 18) % 3) == 0);
+        } else {
+            hold[i] = 0;
+        }
     }
     if (tab == 0) {
-        if (press & 0xF0u) { row = 0; return 1; }
-        if (press & (0x8000u | 0x2000u | 0x400u | 0x800u)) {
+        if (edge & 0xF0u) { tuning_event("salir (pantalla original)"); leave(); return 1; }
+        if (edge & (0x8000u | 0x2000u | 0x400u | 0x800u)) {
             tab = 1;
             memset(hold, 0, sizeof hold);
+            tuning_event("a la pestana de ajuste");
         }
         return 0;
     }
-    if (press & (cancel_mask | 0x8u)) { tab = 0; row = 0; memset(hold, 0, sizeof hold); return 1; }
-    if (press & (0x400u | 0x800u)) {
-        tab = 0;
-        memset(hold, 0, sizeof hold);
+    if (editing) {
+        if (edge & (ok_mask | cancel_mask)) { editing = 0; tuning_event("fin de edicion"); return 0; }
+        if (fire[1]) step_value(1);
+        if (fire[3]) step_value(-1);
         return 0;
     }
-    if (press & 0x10u) {
+    if (edge & (cancel_mask | 0x8u)) { tuning_event("salir"); leave(); return 1; }
+    if (edge & ok_mask) { editing = 1; tuning_event("editar"); return 0; }
+    if (edge & (0x8000u | 0x2000u | 0x400u | 0x800u)) {
+        tab = 0;
+        memset(hold, 0, sizeof hold);
+        tuning_event("a la pestana original");
+        return 0;
+    }
+    if (edge & 0x10u) {
         char v[8];
         pcRendererSetImageAdjustments(0.0f, 1.0f, 1.0f);
         pcRendererSetRgbRange(0);
         snprintf(v, sizeof v, "%d", 0);
         pcIniSet("RGBRange", v);
+        tuning_event("restablecer");
         return 0;
     }
-    for (i = 0; i < 4; i++) {
-        int fire = 0;
-        if (press & dir_mask[i]) {
-            hold[i] = 1;
-            fire = 1;
-        } else if ((on | press) & dir_mask[i]) {
-            hold[i]++;
-            fire = hold[i] > 18 && ((hold[i] - 18) % 3) == 0;
-        } else {
-            hold[i] = 0;
-        }
-        if (!fire) continue;
-        if (i == 0) { if (row > 0) row--; }
-        else if (i == 2) { if (row < 3) row++; }
-        else step_value(i == 1 ? 1 : -1);
-    }
+    if (fire[0] && row > 0) { row--; tuning_event("fila arriba"); }
+    if (fire[2] && row < 3) { row++; tuning_event("fila abajo"); }
     return 0;
 }
 
@@ -235,7 +271,7 @@ void pcTuningUiDraw(void)
     for (i = 0; i < 4; i++) {
         const Rect* lab = labels[i];
         float y = row_y0 + row_h * (float)i;
-        unsigned int col = (i == row) ? 0xFFBFBFBFu : 0x80BFBFBFu;   /* 0xBFBFBF es el brillo del texto original; las demas filas a la mitad */
+        unsigned int col = (i == row) ? 0xFFBFBFBFu : (((unsigned int)(dim_percent * 255 / 100)) << 24) | 0xBFBFBFu;   /* 0xBFBFBF es el brillo del texto original; las demas filas se atenuan (ingame_tuning_dim) */
         float lh = (float)(lab->y1 - lab->y0);
 
         piece(lab, label_x, y + (row_h - lh) * 0.5f, 1.0f, col);
@@ -247,10 +283,10 @@ void pcTuningUiDraw(void)
             int v = (i == 1) ? to_disp_brightness(b) : (i == 2) ? to_disp_percent(c) : to_disp_percent(g);
             number(v, value_cx, y + 4.0f, col);
         }
-        if (i == row) {
+        if (i == row && editing) {
             piece(&R_ARROW_L, value_cx - 96.0f, y + 8.0f, 1.0f, 0xFFBFBFBFu);
             piece(&R_ARROW_R, value_cx + 80.0f, y + 8.0f, 1.0f, 0xFFBFBFBFu);
         }
     }
-    piece(&R_BACK, 253.0f, 400.0f, 1.0f, 0xFFBFBFBFu);
+    piece(editing ? &R_HINT_EDIT : &R_BACK, 253.0f, 400.0f, 1.0f, 0xFFBFBFBFu);
 }
