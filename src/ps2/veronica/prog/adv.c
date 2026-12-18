@@ -3336,6 +3336,7 @@ unsigned int ColorBarBright = 68;
 
 /* pc_tuning_ui.c (INI ingame_tuning=1): filas de ajuste de imagen en lugar del texto de esta pantalla */
 extern int pcTuningUiActive(void);
+extern int pcTuningUiGameTab(void);
 extern int pcTuningUiInput(unsigned int on, unsigned int press, unsigned int cancel_mask);
 extern void pcTuningUiDraw(void);
 
@@ -3378,7 +3379,7 @@ int DisplayOptionPlateLevel3(int PortId, int Flag)
     
     AdvEasyDrawTexture(1, -1, qp, 0.05f, 1);
     
-    if (!pcTuningUiActive())
+    if (!pcTuningUiGameTab())
     {
         SetQuadPos(32.0f, 408.0f, 576.0f, 32.0f, qp);
         SetQuadUv2(400.0f, 320.0f, 576.0f, 32.0f, 0, qp);

@@ -29,6 +29,8 @@ static const Rect R_COMPLETE = { 20, 348, 146, 377 };
 static const Rect R_ARROW_R = { 143, 425, 160, 443 };   /* triangulo que apunta a la derecha (mitad izquierda del lazo) */
 static const Rect R_ARROW_L = { 161, 425, 178, 443 };   /* triangulo que apunta a la izquierda */
 static const Rect R_BACK = { 0, 424, 134, 446 };
+static const Rect R_TAB_TV = { 0, 40, 256, 77 };        /* "ADJUST VIA TV MONITOR" */
+static const Rect R_TAB_GAME = { 68, 78, 322, 118 };    /* "ADJUST VIA GAME" */
 #define DIGIT_Y0 445
 #define DIGIT_H 36
 #define DIGIT_W 32
@@ -37,6 +39,7 @@ static int state = -1;          /* -1 sin iniciar, 0 apagado o sin atlas, 1 acti
 static unsigned int atlas;
 static int atlas_w, atlas_h;
 static int row;                 /* 0 rango, 1 brillo, 2 contraste, 3 gamma */
+static int tab;                 /* 0 = pantalla original (barra de colores y texto), 1 = ajuste en el juego */
 static int hold[4];             /* frames con cada direccion pulsada: arriba, derecha, abajo, izquierda */
 
 static void init(void)
@@ -89,6 +92,12 @@ int pcTuningUiActive(void)
     return state == 1;
 }
 
+/* 1 si esta la pestana de ajuste: el texto y el aviso originales no se dibujan. */
+int pcTuningUiGameTab(void)
+{
+    return state == 1 && tab == 1;
+}
+
 static int to_disp_brightness(float b) { return (int)floorf(b * 100.0f + 50.5f); }
 static int to_disp_percent(float v) { return (int)floorf(v * 100.0f + 0.5f); }
 
@@ -126,15 +135,35 @@ static void step_value(int dir)
     apply(bd, cd, gd);
 }
 
-/* on: mascara de botones apretados (DualShock 2: 0x1000 arriba, 0x2000 derecha, 0x4000 abajo, 0x8000 izquierda, 0x10 triangulo, 0x8 START);
- * cancel_mask: el boton de cancelar del tipo de mando elegido. Devuelve 1 si hay que cerrar la pantalla. */
+/* on/press: mascaras de botones del DualShock 2 (0x1000 arriba, 0x2000 derecha, 0x4000 abajo, 0x8000 izquierda, 0x400 L1, 0x800 R1,
+ * 0x10 triangulo, 0x8 START); cancel_mask: el boton de cancelar del tipo de mando elegido. Devuelve 1 si hay que cerrar la pantalla.
+ * Pestana 0 (original): los botones de cara cierran como antes; izquierda, derecha, L1 y R1 pasan a la pestana de ajuste.
+ * Pestana 1: arriba/abajo eligen la fila, izquierda/derecha cambian el valor, L1/R1 vuelven a la pestana original. */
 int pcTuningUiInput(unsigned int on, unsigned int press, unsigned int cancel_mask)
 {
     static const unsigned int dir_mask[4] = { 0x1000u, 0x2000u, 0x4000u, 0x8000u };
+    static int logged;
     int i;
 
     if (state != 1) return 0;
-    if (press & (cancel_mask | 0x8u)) return 1;
+    if (logged < 24 && (press & 0xF000u)) {
+        logged++;
+        pcLog("ingame_tuning: pestana %d fila %d on=%08x press=%08x", tab, row, on, press);
+    }
+    if (tab == 0) {
+        if (press & 0xF0u) { row = 0; return 1; }
+        if (press & (0x8000u | 0x2000u | 0x400u | 0x800u)) {
+            tab = 1;
+            memset(hold, 0, sizeof hold);
+        }
+        return 0;
+    }
+    if (press & (cancel_mask | 0x8u)) { tab = 0; row = 0; memset(hold, 0, sizeof hold); return 1; }
+    if (press & (0x400u | 0x800u)) {
+        tab = 0;
+        memset(hold, 0, sizeof hold);
+        return 0;
+    }
     if (press & 0x10u) {
         char v[8];
         pcRendererSetImageAdjustments(0.0f, 1.0f, 1.0f);
@@ -145,9 +174,12 @@ int pcTuningUiInput(unsigned int on, unsigned int press, unsigned int cancel_mas
     }
     for (i = 0; i < 4; i++) {
         int fire = 0;
-        if (on & dir_mask[i]) {
+        if (press & dir_mask[i]) {
+            hold[i] = 1;
+            fire = 1;
+        } else if ((on | press) & dir_mask[i]) {
             hold[i]++;
-            fire = (hold[i] == 1) || (hold[i] > 18 && ((hold[i] - 18) % 3) == 0);
+            fire = hold[i] > 18 && ((hold[i] - 18) % 3) == 0;
         } else {
             hold[i] = 0;
         }
@@ -190,11 +222,20 @@ void pcTuningUiDraw(void)
     int i;
 
     if (state != 1) return;
+    /* pestanas como en la version de GameCube: la activa a todo color, la otra apagada */
+    {
+        const unsigned int on_col = 0xFFFFFFFFu, off_col = 0x59FFFFFFu;
+        float aw = (float)(R_ARROW_R.x1 - R_ARROW_R.x0);
+        piece(&R_TAB_TV, 24.0f, 0.0f, 1.0f, tab == 0 ? on_col : off_col);
+        piece(&R_TAB_GAME, 372.0f, 0.0f, 1.0f, tab == 1 ? on_col : off_col);
+        piece(tab == 0 ? &R_ARROW_R : &R_ARROW_L, 326.0f - aw * 0.5f, 10.0f, 1.0f, on_col);
+    }
+    if (tab != 1) return;
     pcRendererGetImageAdjustments(&b, &c, &g);
     for (i = 0; i < 4; i++) {
         const Rect* lab = labels[i];
         float y = row_y0 + row_h * (float)i;
-        unsigned int col = (i == row) ? 0xFFFFFFFFu : 0xFF8C8C8Cu;
+        unsigned int col = (i == row) ? 0xFFBFBFBFu : 0x80BFBFBFu;   /* 0xBFBFBF es el brillo del texto original; las demas filas a la mitad */
         float lh = (float)(lab->y1 - lab->y0);
 
         piece(lab, label_x, y + (row_h - lh) * 0.5f, 1.0f, col);
@@ -207,9 +248,9 @@ void pcTuningUiDraw(void)
             number(v, value_cx, y + 4.0f, col);
         }
         if (i == row) {
-            piece(&R_ARROW_L, value_cx - 96.0f, y + 8.0f, 1.0f, 0xFFFFFFFFu);
-            piece(&R_ARROW_R, value_cx + 80.0f, y + 8.0f, 1.0f, 0xFFFFFFFFu);
+            piece(&R_ARROW_L, value_cx - 96.0f, y + 8.0f, 1.0f, 0xFFBFBFBFu);
+            piece(&R_ARROW_R, value_cx + 80.0f, y + 8.0f, 1.0f, 0xFFBFBFBFu);
         }
     }
-    piece(&R_BACK, 253.0f, 400.0f, 1.0f, 0xFFFFFFFFu);
+    piece(&R_BACK, 253.0f, 400.0f, 1.0f, 0xFFBFBFBFu);
 }
