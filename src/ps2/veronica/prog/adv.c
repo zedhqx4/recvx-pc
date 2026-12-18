@@ -3337,7 +3337,7 @@ unsigned int ColorBarBright = 68;
 /* pc_tuning_ui.c (INI ingame_tuning=1): filas de ajuste de imagen en lugar del texto de esta pantalla */
 extern int pcTuningUiActive(void);
 extern int pcTuningUiGameTab(void);
-extern int pcTuningUiInput(unsigned int on, unsigned int press, unsigned int ok_mask, unsigned int cancel_mask);
+extern int pcTuningUiInput(unsigned int press, unsigned int rept, unsigned int ok_mask, unsigned int cancel_mask);
 extern void pcTuningUiDraw(void);
 
 // 99.65% matching
@@ -3358,7 +3358,7 @@ int DisplayOptionPlateLevel3(int PortId, int Flag)
     
     if (pcTuningUiActive())
     {
-        if ((Flag != 0) && pcTuningUiInput(Pad[PortId].on, Pad[PortId].press, AdvGetOkButton(), AdvGetCancelButton()))
+        if ((Flag != 0) && pcTuningUiInput(Pad[PortId].press, Pad[PortId].Rept, AdvGetOkButton(), AdvGetCancelButton()))
         {
             CallSystemSe(0, 0);
             
