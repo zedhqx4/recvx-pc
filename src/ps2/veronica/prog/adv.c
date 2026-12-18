@@ -3338,7 +3338,7 @@ unsigned int ColorBarBright = 68;
 extern int pcTuningUiActive(void);
 extern int pcTuningUiGameTab(void);
 extern int pcTuningUiInput(unsigned int press, unsigned int rept, unsigned int ok_mask, unsigned int cancel_mask);
-extern void pcTuningUiDraw(void);
+extern void pcTuningUiDraw(int keytype, unsigned int cancel_mask);
 
 // 99.65% matching
 int DisplayOptionPlateLevel3(int PortId, int Flag)
@@ -3453,7 +3453,7 @@ int DisplayOptionPlateLevel3(int PortId, int Flag)
     
     AdvEasyDrawWindow(&TopLeft, &BotRigt, 0xFFAFAFAF, 0x3F5F5F5F);
     
-    pcTuningUiDraw();
+    pcTuningUiDraw((int)sys->keytype, AdvGetCancelButton());
     
     FlushPlate();
     

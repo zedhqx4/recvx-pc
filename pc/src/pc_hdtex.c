@@ -368,6 +368,38 @@ static const unsigned char* glyph_lookup(unsigned long long tex_hash, unsigned i
     return NULL;
 }
 
+/* Atlas de glifos por nombre (para pantallas propias, p. ej. la de ajuste): <carpeta>/<slot>_<familia>.<ext>, luego el grupo y "default".
+ * Devuelve RGBA8 o NULL (no hay archivo, o controller_glyphs=0). El puntero vale hasta la siguiente llamada. */
+const unsigned char* pcHdTexGlyphFile(const char* slot, int* w, int* h)
+{
+    static const char* exts[] = { "png", "dds", "jpg", "tga", "bmp" };
+    const char* chain[3];
+    const char* family;
+    int c, e, nchain = 0;
+    if (state < 0) hdtex_init();
+    if (!glyphs_on || !slot || !slot[0]) return NULL;
+    family = glyph_force[0] ? glyph_force : pcPadGlyphFamily();
+    if (!family || !family[0]) family = "default";
+    chain[nchain++] = family;
+    if (glyph_group(family)) chain[nchain++] = glyph_group(family);
+    if (strcmp(family, "default") != 0) chain[nchain++] = "default";
+    for (c = 0; c < nchain; c++) {
+        for (e = 0; e < 5; e++) {
+            char path[1100];
+            unsigned char* px;
+            int pw = 0, ph = 0;
+            snprintf(path, sizeof path, "%s/%s_%s.%s", glyph_dir, slot, chain[c], exts[e]);
+            px = load_file(path, &pw, &ph);
+            if (!px) continue;
+            free(transient);
+            transient = px;
+            *w = pw; *h = ph;
+            return transient;
+        }
+    }
+    return NULL;
+}
+
 const unsigned char* pcHdTexLookup(unsigned long long tex_hash, unsigned long long clut_hash, unsigned int bits, int* w, int* h)
 {
     HdRep key, *r;

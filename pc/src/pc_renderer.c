@@ -2814,6 +2814,24 @@ int pcRendererSetImageAdjustments(float brightness, float contrast, float gamma)
     return 1;
 }
 
+int pcRendererGetNtscPct(void)
+{
+    return present_ntsc ? (int)(present_ntsc_mix * 100.0f + 0.5f) : 0;
+}
+
+int pcRendererSetNtscPct(int pct)
+{
+    char value[16];
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    present_ntsc = pct > 0;
+    if (pct > 0) present_ntsc_mix = (float)pct / 100.0f;
+    snprintf(value, sizeof value, "%d", present_ntsc ? 1 : 0); pcIniSet("present_ntsc", value);
+    if (pct > 0) { snprintf(value, sizeof value, "%d", pct); pcIniSet("present_ntsc_pct", value); }
+    pcLog("native renderer: NTSC %d%%", pct);
+    return 1;
+}
+
 void pcRendererSetTextureCombine(int function, int texture_alpha)
 {
     current_texture_function = (function >= 0 && function <= 3) ? function : 0;

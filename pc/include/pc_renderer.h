@@ -53,6 +53,9 @@ int pcRendererGetRgbRange(void);
 int pcRendererSetRgbRange(int mode);
 void pcRendererGetImageAdjustments(float* brightness, float* contrast, float* gamma);
 int pcRendererSetImageAdjustments(float brightness, float contrast, float gamma);
+/* Mezcla del filtro de colores NTSC en % (0 = apagado, 100 = completo); se guarda en present_ntsc / present_ntsc_pct. */
+int pcRendererGetNtscPct(void);
+int pcRendererSetNtscPct(int pct);
 void pcRendererPerfInfo(char* out, int size);   /* perf_log: GL strings and sizes */
 void pcRendererPerfTake(unsigned* uploads, unsigned* kb, int* rw, int* rh);   /* perf_log */
 float pcRendererDepthFromViewZ(float view_z);

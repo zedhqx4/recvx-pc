@@ -15,6 +15,9 @@ int pcHdTexLogKeys(void);
  * El puntero es del modulo y vale hasta la siguiente llamada; no se libera. */
 const unsigned char* pcHdTexLookup(unsigned long long tex_hash, unsigned long long clut_hash, unsigned int bits, int* w, int* h);
 
+/* Atlas de glifos por nombre: <carpeta de controller_glyphs>/<slot>_<familia>.<ext> (familia, grupo, default). RGBA8 o NULL; vale hasta la siguiente llamada. */
+const unsigned char* pcHdTexGlyphFile(const char* slot, int* w, int* h);
+
 #ifdef __cplusplus
 }
 #endif
