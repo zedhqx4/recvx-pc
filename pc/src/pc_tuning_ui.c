@@ -44,6 +44,7 @@ static int tab;                 /* 0 = pantalla original (barra de colores y tex
 static int editing;             /* en la pestana de ajuste: 0 = eligiendo fila, 1 = cambiando el valor de la fila elegida */
 static int armed;               /* 0 hasta que se suelten todos los botones (el que abrio la pantalla no cuenta) */
 static unsigned int prev_cur;
+static unsigned int raw_dirs;   /* direcciones del informe crudo del mando, en las mascaras del DualShock 2 */
 static unsigned int latch;      /* direcciones pulsadas de nuevo desde que se abrio (para el repetir al mantener) */
 static int dim_percent = 50;    /* opacidad de lo que no esta seleccionado (INI ingame_tuning_dim) */
 static int events_logged;
@@ -173,20 +174,29 @@ static void leave(void)
 int pcTuningUiInput(unsigned int on, unsigned int press, unsigned int ok_mask, unsigned int cancel_mask)
 {
     static const unsigned int dir_mask[4] = { 0x1000u, 0x2000u, 0x4000u, 0x8000u };
-    unsigned int cur = (on | press) & 0xFFFFu, edge;
+    unsigned int cur, edge;
     int fire[4], i;
+    unsigned char rd[32];
 
     if (state != 1) return 0;
+    /* Pad[].on trae el bit de ARRIBA (0x1000) siempre encendido: Ps2_Read_Key lo suma desde el stick
+       analogico con la condicion "y1 < Calibrate + 64" (Calibrate = 64, y1 nunca llega a 128). Por eso
+       las direcciones salen del informe crudo del mando (activo en bajo) y de las pulsaciones nuevas del
+       juego, no de "on". El resto de botones si se leen de on|press. */
+    memset(rd, 0xFF, sizeof rd);
+    pcPadGetState(0, rd);
+    raw_dirs = ((~(unsigned int)rd[2]) & 0xF0u) << 8;
+    cur = ((on | press) & 0x0FFFu) | raw_dirs | (press & 0xF000u);
     edge = cur & ~prev_cur;
     prev_cur = cur;
     if (!armed) {
         /* primera llamada tras abrir: lo que ya esta pulsado (el boton que abrio la pantalla, o un bit
            que el mando mantenga siempre activo) no cuenta como pulsacion nueva */
-        char v[48];
+        char v[96];
         armed = 1;
         latch = 0;
         prev_cur = cur;
-        snprintf(v, sizeof v, "abierta, botones=0x%04X", cur);
+        snprintf(v, sizeof v, "abierta, botones=0x%04X on=0x%04X press=0x%04X crudo=0x%04X", cur, on & 0xFFFFu, press & 0xFFFFu, raw_dirs);
         tuning_event(v);
         return 0;
     }
