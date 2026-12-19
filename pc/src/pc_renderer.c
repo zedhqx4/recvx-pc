@@ -981,6 +981,9 @@ static void apply_state(const PcNativeDrawState* st)
         int test, write;
         if (active_target == TARGET_MASK) { test = 1; write = 0; }          /* TEST_2: ZTE=1 GEQUAL, ZBUF_2.ZMSK=1 */
         else if (st->screen_space && !st->depth_test) { test = 0; write = 0; }
+        /* Mapa (z_int): capas con Z casi igual, el orden lo da el dibujado. Aun con Z entero, el Z interpolado de dos primitivos
+         * con el mismo valor difiere +-1 en el buffer de 24 bits segun su geometria: sin test ni escritura de Z no hay empates ruidosos. */
+        else if (st->z_int) { test = 0; write = 0; }
         else {
             test = st->depth_test;
             write = st->depth_write;
