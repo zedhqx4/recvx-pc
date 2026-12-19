@@ -42,3 +42,15 @@
   - Pantalla KEY CONFIG (`DisplayOptionPlateLevel1`, `adv.c:2990`): 12 etiquetas con posiciones fijas. Decision pendiente: una imagen completa por tipo, o armarla por piezas desde el atlas de GameCube.
   - Por verificar: nombres de las 18 acciones, donde se lee SELECT (no esta en las tablas A a C), y el tipo C (el gatillo R hace de forward y run, necesita emular un stick analogico).
 - Capa de acciones tipo Steam Input, mas general: para despues de los glifos y los presets de GameCube.
+
+## Notas 2026-12-18 (rama fix/map-ui, de optimizacion)
+
+### Pantalla de ajuste (feat/ingame-tuning, sin tocar por ahora; el usuario retoca el atlas)
+- Izquierda/derecha no deben ciclar: en "ADJUST VIA TV MONITOR" izquierda no hace nada y derecha va a GAME; en "ADJUST VIA GAME" derecha no hace nada e izquierda va a TV. (L1/R1 igual.)
+- Opt para que el valor por defecto de NTSC al restablecer sea 100 en vez de 0 (el defecto sigue siendo 0).
+- Brillo del texto: viene del atlas (seleccionado = pixeles del atlas sin tocar; no seleccionado = alfa al 50 %); se arregla bajando el brillo en el atlas.
+- "Complete", "Limited", "default", la pregunta y YES/NO: el usuario retoca el atlas por la mascara.
+
+### Mapa del juego (esta rama)
+1. La textura 2898f35ad5f8aa00-1fdbe140dfe539c9-00001dd3 (mapa, Gindex 0, 128x128) en un cuarto se sustituye por otra cosa: los graficos de la textura no salen. Hipotesis (sin confirmar): colision de Gindex 0 / banco -1 en la tabla de texturas, o la textura se registra con bhSetMemPvpTexture desde un puntero a un buffer (map_bufP) que se reutiliza. Hace falta el cuarto y un log con hd_textures_log=1 abriendo el mapa.
+2. Orden de profundidad del mapa: las lineas magenta de las escaleras tienen problema de profundidad/OT en un cuarto, y los marcadores de puertas, puntos de guardado y baules parpadean al entrar o salir del zoom en algunos mapas. Se ve tambien (segun el usuario) fuera del port. Hace falta una rafaga (burst) con el zoom.
