@@ -54,3 +54,5 @@
 ### Mapa del juego (esta rama)
 1. La textura 2898f35ad5f8aa00-1fdbe140dfe539c9-00001dd3 (mapa, Gindex 0, 128x128) en un cuarto se sustituye por otra cosa: los graficos de la textura no salen. Hipotesis (sin confirmar): colision de Gindex 0 / banco -1 en la tabla de texturas, o la textura se registra con bhSetMemPvpTexture desde un puntero a un buffer (map_bufP) que se reutiliza. Hace falta el cuarto y un log con hd_textures_log=1 abriendo el mapa.
 2. Orden de profundidad del mapa: las lineas magenta de las escaleras tienen problema de profundidad/OT en un cuarto, y los marcadores de puertas, puntos de guardado y baules parpadean al entrar o salir del zoom en algunos mapas. Se ve tambien (segun el usuario) fuera del port. Hace falta una rafaga (burst) con el zoom.
+
+- [2026-12-19] Mapa: parpadeo de puertas, rombo y escalones, y escalones sobre muro (PRISON 1F, MILITARY TRAINING 1F). Causa hallada en la rafaga d53589b8: model_precise=1 deja el Z de screen_space=3 decimal; 0.9.320 lo trunca a entero solo mientras corre el mapa (`map_z_int`). SIN PROBAR en juego. Sigue abierto: textura 2898f35a... sobrescrita en un cuarto.

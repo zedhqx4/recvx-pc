@@ -83,7 +83,7 @@ static GLuint program;
 static GLint u_target, u_projection, u_aspect, u_offset, u_near, u_far;
 static GLint u_textured, u_texture, u_fog_enabled, u_fog_color, u_alpha_test, u_alpha_ref;
 static GLint u_uv_clamp, u_uv_clamp_on, u_ui_premul;
-static GLint u_zbuf, u_screen_space, u_texture_size, u_texture_function, u_texture_alpha, u_texture_perspective, u_alpha_pass;
+static GLint u_z_int, u_zbuf, u_screen_space, u_texture_size, u_texture_function, u_texture_alpha, u_texture_perspective, u_alpha_pass;
 static int output_width = 640;
 static int output_height = 480;
 static int render_width = 640;
@@ -140,7 +140,7 @@ static const char* vertex_shader =
     "layout(location=3) in float aFog;\n"
     "layout(location=4) in float aQ;\n"
     "uniform vec2 uTarget; uniform float uProjection; uniform vec2 uAspect; uniform vec2 uOffset;\n"
-    "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize; uniform int uModelPrecise;\n"
+    "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize; uniform int uModelPrecise; uniform int uZInt;\n"
     /* La GS interpola color y niebla linealmente en pantalla (sin correccion de perspectiva); solo ST lleva Q */
     "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ;\n"
     "void main(){\n"
@@ -150,7 +150,7 @@ static const char* vertex_shader =
     "  if(uScreenSpace==3){\n"
     "    float q=aQ; if(q>-1e-9&&q<1e-9)q=1e-9;\n"
     "    float sz=-uZbuf.x+q*-uZbuf.y;\n"
-    "    float zc=(uModelPrecise!=0)?clamp(sz,0.0,65534.0):floor(clamp(sz,0.0,65534.0));\n"
+    "    float zc=(uModelPrecise!=0&&uZInt==0)?clamp(sz,0.0,65534.0):floor(clamp(sz,0.0,65534.0));\n"
     "    float depth=clamp(1.0-zc/65535.0,0.0,1.0);\n"
     "    vec2 p=((uModelPrecise!=0)?aViewPosition.xy:floor(aViewPosition.xy*16.0)/16.0)-vec2(1728.0,1808.0);\n"
     "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
@@ -499,6 +499,7 @@ int pcRendererInit(int width, int height)
     u_uv_clamp_on = glGetUniformLocation(program, "uUvClampOn");
     u_ui_premul = glGetUniformLocation(program, "uUiPremul");
     u_zbuf = glGetUniformLocation(program, "uZbuf");
+    u_z_int = glGetUniformLocation(program, "uZInt");
     u_texture_size = glGetUniformLocation(program, "uTextureSize");
     u_texture_function = glGetUniformLocation(program, "uTextureFunction");
     u_texture_alpha = glGetUniformLocation(program, "uTextureAlpha");
@@ -949,7 +950,7 @@ void pcRendererSetBlend2(const PcBlendEquation* eq) { batch_flush(); blend_decod
 typedef struct {
     float target[2], projection, aspect[2], offset[2], fog_color[3], alpha_ref, texture_size[2], zbuf[2], uv_clamp[4];
     int ui_premul;
-    int textured, fog_enabled, alpha_test, screen_space, texture_function, texture_alpha, texture_perspective, alpha_pass, uv_clamp_on;
+    int textured, fog_enabled, alpha_test, screen_space, texture_function, texture_alpha, texture_perspective, alpha_pass, uv_clamp_on, z_int;
 } UniformCache;
 static UniformCache uniform_cache;
 static int uniform_cache_valid;
@@ -1063,6 +1064,7 @@ static void apply_state(const PcNativeDrawState* st)
         n.texture_perspective = st->texture_perspective != 0;
         n.alpha_pass = alpha_pass;
         n.zbuf[0] = st->zbuff_a; n.zbuf[1] = st->zbuff_b;
+        n.z_int = st->z_int != 0;
         n.uv_clamp_on = st->uv_clamp != 0;
         n.ui_premul = st->linear_filter != 0 ? st->ui_premul_filter : 0;
         if (n.uv_clamp_on) memcpy(n.uv_clamp, st->uv_clamp_rect, sizeof(n.uv_clamp));
@@ -1084,6 +1086,7 @@ static void apply_state(const PcNativeDrawState* st)
         if (UNIFORM_CHANGED(screen_space)) glUniform1i(u_screen_space, n.screen_space);
         if (UNIFORM_CHANGED(texture_size)) glUniform2f(u_texture_size, n.texture_size[0], n.texture_size[1]);
         if (UNIFORM_CHANGED(zbuf)) glUniform2f(u_zbuf, n.zbuf[0], n.zbuf[1]);
+        if (UNIFORM_CHANGED(z_int)) glUniform1i(u_z_int, n.z_int);
         if (UNIFORM_CHANGED(texture_function)) glUniform1i(u_texture_function, n.texture_function);
         if (UNIFORM_CHANGED(texture_alpha)) glUniform1i(u_texture_alpha, n.texture_alpha);
         if (UNIFORM_CHANGED(texture_perspective)) glUniform1i(u_texture_perspective, n.texture_perspective);
@@ -1403,8 +1406,19 @@ static int compare_transparent(const void* a, const void* b)
     return 0;
 }
 
+/* Ver PcNativeDrawState.z_int. Se copia el estado solo mientras la marca esta activa (el mapa), no en el resto de draws. */
+static int z_int_hint;
+void pcRendererSetIntegerZ(int on)
+{
+    static int enabled = -1;
+    if (enabled < 0) { enabled = pcIniGetInt("map_z_int", 1) != 0; pcLog("native renderer: map_z_int=%d", enabled); }
+    z_int_hint = enabled && on != 0;
+}
+
 static void draw(const PcNativeVertex* v, int n, const PcNativeDrawState* state, GLenum topology)
 {
+    PcNativeDrawState zi;
+    if (z_int_hint && state && !state->z_int) { zi = *state; zi.z_int = 1; state = &zi; }
     if (state && ((state->blend && !state->immediate) || state->ot_queue) && active_target == TARGET_SCREEN) queue_transparent(v, n, state, topology);
     else draw_immediate(v, n, state, topology);
 }

@@ -314,7 +314,23 @@ static void MapCnvStatus2Flag()
 }
 
 // 99.82% matching
+extern void pcRendererSetIntegerZ(int on);
+static int bhControlMapImpl(void);
+
+/* PC: las capas del mapa se dibujan con Z casi iguales y el orden lo da el dibujado (en la GS empataban al truncar Z a entero).
+ * Con model_precise=1 ese Z quedaba decimal y el buffer de 24 bits lo redondeaba distinto cada frame: parpadeaban escalones,
+ * puertas y marcadores. Mientras corre el mapa el renderer trunca Z a entero en esos draws (INI map_z_int=0 lo desactiva). */
 int bhControlMap()
+{
+    int bol;
+
+    pcRendererSetIntegerZ(1);
+    bol = bhControlMapImpl();
+    pcRendererSetIntegerZ(0);
+    return bol;
+}
+
+static int bhControlMapImpl(void)
 {
     int bol;         
     NJS_SCREEN scrn; 
