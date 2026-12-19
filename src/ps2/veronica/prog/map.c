@@ -795,6 +795,32 @@ static void MapCodeProcess()
                     } 
                 }
                 
+                if (mode == 4 || mode == 6 || mode == 10 || mode == 11)
+                {
+                    /* PC diag (map_diag=1): una linea por objeto y paleta, para ver la matriz de las escaleras */
+                    extern int pcIniGetInt(const char* key, int def);
+                    extern void pcLog(const char* fmt, ...);
+                    static int diag = -1;
+                    static const void* seen[256];
+                    static int nseen;
+                    int k, dup = 0;
+                    const float* m = (const float*)mwP->cur_mtxP;
+
+                    if (diag < 0) diag = pcIniGetInt("map_diag", 0);
+                    for (k = 0; k < nseen; k++) if (seen[k] == (const void*)mwP->cur_objP) dup = 1;
+                    if (diag && !dup && nseen < 256)
+                    {
+                        seen[nseen++] = mwP->cur_objP;
+                        pcLog("map_diag: rom=%d pal=%d obj=%p model=%p pos=(%.2f,%.2f,%.2f) ang=(%d,%d,%d) "
+                              "R0=(%.3f,%.3f,%.3f) R1=(%.3f,%.3f,%.3f) R2=(%.3f,%.3f,%.3f) T=(%.2f,%.2f,%.2f)",
+                              mwP->chk_rom, mode, (void*)mwP->cur_objP, (void*)mwP->cur_objP->model,
+                              (double)mwP->cur_objP->pos[0], (double)mwP->cur_objP->pos[1], (double)mwP->cur_objP->pos[2],
+                              (int)mwP->cur_objP->ang[0], (int)mwP->cur_objP->ang[1], (int)mwP->cur_objP->ang[2],
+                              (double)m[0], (double)m[1], (double)m[2], (double)m[4], (double)m[5], (double)m[6],
+                              (double)m[8], (double)m[9], (double)m[10], (double)m[12], (double)m[13], (double)m[14]);
+                    }
+                }
+                
                 njSetConstantMaterial(&mwP->MapPal[mode]);
                 
                 njCnkEasyMultiDrawModel(mwP->cur_objP->model);
