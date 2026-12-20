@@ -42,7 +42,11 @@ typedef struct {
     float zbuff_a, zbuff_b;    /* screen_space 3 y 4: constantes de Z de la GS, sz = -a + q * -b (0 en los demas modos) */
     int uv_clamp;              /* 1: el fragmento solo muestrea dentro de uv_clamp_rect (piezas 2D cortadas de un atlas: sin sangrado de vecinas) */
     float uv_clamp_rect[4];    /* u0, v0, u1, v1 en texels; solo se lee con uv_clamp != 0 */
+    int z_int;                 /* 1: capa del mapa: Z de la GS entero aunque model_precise=1 (screen_space 3) y sin test ni escritura de Z; solo cuenta el orden de dibujado */
 } PcNativeDrawState;
+
+/* 1 = los draws que se envien hasta el proximo 0 llevan z_int (ver PcNativeDrawState). Lo usa el mapa (bhControlMap). */
+void pcRendererSetIntegerZ(int on);
 
 int pcRendererInit(int width, int height);
 void pcRendererShutdown(void);

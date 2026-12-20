@@ -239,6 +239,8 @@ These notes are included to keep reverted tests and related-but-different caches
 | `line_quads=0|1` | Opt-in (default 0). 2D lines (map grid, frames, scales) drawn as a 1-game-pixel-wide quad with exact endpoints instead of `GL_LINES`, so their thickness scales with the render resolution like on Dreamcast (GL_LINES is always 1 backbuffer pixel and looks faint at high `render` scale). API-independent: triangles only |
 | `gs_int_mod=0|1`, `gs_int_fog=0|1` | Default 0 since 0.9.243 (floating point as before 0.9.131: `Ct*Cv*1.9921875`, `mix(FOGCOL, Cs, F)`). 1 = GS integer arithmetic (MODULATE `(Ct*Cv)>>7`, fog `(F*Cs+(255-F)*FOGCOL)>>8`). Runtime uniforms |
 | `z_float=0|1`, `z_quant=1|0` | Experimental, opt-in (branch `optimizacion-zfloat`). `z_float=1`: float32 reversed depth buffer (GEQUAL, clear 0). `z_quant=1` (default) keeps the GS Z16 quantisation, `0` leaves Z unquantised (Dreamcast-like; removes the white edge dots). Runtime uniforms. Intended to be combined with `model_precise=1` |
+| `map_z_int=1|0` | (default 1, 0.9.320) Mientras corre el mapa (`bhControlMap`) el vertex shader de `screen_space=3` trunca el Z de la GS a entero aunque `model_precise=1`. Sus capas (muros, relleno, escalones, puertas, marcadores) difieren 0.002-0.01 de Z y la z base se desliza cada frame; con Z decimal y buffer de 24 bits el redondeo cambiaba por frame y parpadeaban. Con enteros empatan y manda el orden de dibujado, como en la GS; ademas (0.9.321) esos draws no hacen test ni escritura de Z, porque el Z interpolado de primitivos empatados difiere +-1 en el buffer de 24 bits. `0` = comportamiento anterior (para comparar). |
+| `map_diag=1` | (0.9.322) Diagnostico: durante el mapa escribe en el log una linea `map_diag:` por objeto con paleta 4, 6, 10 u 11 (escaleras, puertas, rojo, magenta): cuarto, posicion, angulos y matriz. Maximo 256 lineas por arranque. |
 | `vsync_lock=0|1` | Opt-in, needs `vsync=1`. 1 = the game's virtual VBLANK follows the monitor's real refresh (exact Hz from DWM, every idle wait is a real vblank (Windows: DwmFlush; other OS need their own backend) and the clock is re-anchored to it) instead of a free-running 59.94 Hz timer that drifts against the display (a hitch every ~17 s at 60.00 Hz). Falls back to the timer if the display is not ~k*59.94 Hz or the vblank wait misbehaves. Log lines `vsync_lock:` | 0 |
 | `ot_back=0|1` | Order fixes for known translucent layers, matched by texture content (FNV-1a 64 of the RGBA at upload, <=256x256); sort key only, never screen position or draw Z; each rule acts only when its textures are in the same OT. Room 3130 (blood on the window): the glass (`aee2ac7530626de5`, `b5cac401d9b9be7b`) is brought just above the nearest blood piece (`e127a6df55f376db`, untouched); the zombie's translucent materials (kind 3) go behind the farthest glass/blood piece; garden lamp: the halos (`c1544817bce3cc1b`, `ec2ad6daa8089129`) rise above the lantern glass (`1992b0e84bf81053`, untouched) and share one bucket. F8 burst dump shows `tag=`, `k=`, `seq=`. `ot_glass_tags` / `ot_blood_tags` add glass / blood hashes | 1 |
 | `color_buffer_bits` | Default 16. The scene colour buffer is RGBA16F instead of RGBA8 (shadow mask and motion blur stay RGBA8); the window output is still 8 bits. If the GPU rejects RGBA16F the renderer logs it and retries with RGBA8. Set 8 to force RGBA8. Removes the dark-corridor banding. |
@@ -320,3 +322,17 @@ En los cortes de camara de salas con monitor (rm_1050) un frame traia dos escena
 sin el `Ps2ScreenClear()` del original (no-op en el port). Color y profundidad de esa escena quedaban y la
 escena real fallaba el test de profundidad. Ahora limpia color y profundidad tras la copia, como `StoreRenderTex`.
 Sin prueba en juego: CI solo verifica compilacion.
+
+### 0.9.325: MapPurgeTree y los ceros con signo (escaleras del mapa)
+Al cargar, `MapPurgeTree` (map.c) recorre los objetos del mapa (`map_mdl`), compone `njTranslate` y `njRotateXYZ`
+y vuelve a guardar posicion y angulos sacandolos de la matriz: `ang[0]=atan2f(m[6],m[10])`,
+`ang[1]=asinf(-m[2])`, `ang[2]=atan2f(m[1],m[0])`. Con Y = +-90 grados (gimbal lock) los argumentos de `atan2f` son cero.
+En el PC `njSinCos` da cos(90)=`-SinTable[0]`=-0.0 y el producto de matrices deja m[0]=m[1]=-0.0, asi que
+`atan2f(-0.0,-0.0)`=-PI y el objeto se reconstruia con Z=-32768 (giro de 180 grados sobre Z): las escaleras con Y=90
+salian corridas su ancho respecto a la consola. Se reprodujo en float32 con los mismos pasos (entrada
+`(0,16384,0)`, salida `(0,16384,-32768)`), y el log `map_diag` lo mostraba. Suposicion, no comprobada en consola:
+alli el cero no lleva signo y `atan2f(0,0)` da 0. Los objetos simetricos (puertas) no mostraban el error.
+Arreglo: `MapPurgeZero()` toma como +0.0 los argumentos de `atan2f` con valor absoluto menor que 1e-6.
+Solo cambia objetos que ya estan en gimbal lock. Confirmado por el usuario con `map_diag` (log 587b0a9f): todos los
+objetos con Y=90 quedan en `(0,16384,0)`. Se probo antes cambiar el orden de composicion en `case 3`
+(`map_rot_zyx`): no arreglaba el caso y movia otra escalera, se revirtio. Tambien se anadio `map_diag=1` (diagnostico).
