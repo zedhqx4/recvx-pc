@@ -1181,6 +1181,25 @@ static void probe_after_draw(const NativeGpuVertex* upload, int count, const PcN
     glReadPixels(px, py, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read);
     probe_draw_seq++;
+    /* Dibujos de modelo (modo 3) cuyo cuadro de pantalla cubre el pixel (GS = juego + (1728,1808)), cambien o no el pixel: se vuelcan
+     * todos sus vertices (x, y, w, q) para recalcular en doble precision la profundidad exacta de cada plano en ese pixel y compararla
+     * con la que escribio la GPU. Solo piezas de hasta 16 vertices (barras, travesanos, cristales); el resto no aporta. */
+    if (state && state->screen_space == 3 && count <= 16) {
+        float gx = (float)probe_x + 1728.0f, gy = (float)probe_y + 1808.0f, x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
+        for (k = 0; k < count; k++) {
+            if (v[k].x < x0) x0 = v[k].x;
+            if (v[k].x > x1) x1 = v[k].x;
+            if (v[k].y < y0) y0 = v[k].y;
+            if (v[k].y > y1) y1 = v[k].y;
+        }
+        if (gx >= x0 - 1.0f && gx <= x1 + 1.0f && gy >= y0 - 1.0f && gy <= y1 + 1.0f) {
+            pcLog("probe cover f=%d #%u %s inm=%u tex=%u topo=0x%x n=%d dep=%d/%d rgba0=(%.3f,%.3f,%.3f,%.3f)", burst_index, probe_draw_seq,
+                  probe_in_ot ? "OT" : "imm", stat_immediate, state->texture, (unsigned)topology, count, state->depth_test, state->depth_write,
+                  v[0].r, v[0].g, v[0].b, v[0].a);
+            for (k = 0; k < count; k++)
+                pcLog("      c%d: x=%.4f y=%.4f w=%.5f q=%.7f u=%.4f v=%.4f", k, v[k].x, v[k].y, v[k].z, v[k].q, v[k].u, v[k].v);
+        }
+    }
     changed = !probe_have_last || depth != probe_last_depth;
     for (k = 0; k < 4 && !changed; k++) if (rgba[k] != probe_last_rgba[k]) changed = 1;
     if (changed) {
