@@ -1291,6 +1291,18 @@ static int MapGetFloorNo(void* datP, int rom_no, float pos_y)
     return (ftP[high].map_no << 16) | ftP[high].flr_no;
 }
 
+/* PC: MapPurgeTree rehace los angulos de cada objeto del mapa a partir de la matriz con atan2f.
+   Con Y = +-90 grados (gimbal lock) los argumentos de atan2f valen cero, y en la consola ese cero
+   no lleva signo, asi que atan2f(0, 0) da 0. En el PC las tablas de seno y coseno y la
+   multiplicacion de matrices dejan un -0.0 (cos 90 = -SinTable[0]) y atan2f(-0.0, -0.0) da -PI:
+   el objeto se reconstruye girado 180 grados sobre Z (ang=(0,16384,-32768)) y las escaleras de
+   la izquierda de MILITARY TRAINING 1F salen corridas su ancho. Los valores casi cero se
+   toman como +0.0 para reproducir el resultado de la consola. */
+static float MapPurgeZero(float v)
+{
+    return (v > -1.0e-6f && v < 1.0e-6f) ? 0.0f : v;
+}
+
 // 100% matching!
 static void MapPurgeTree(ML_WORK* mlwP)
 {
@@ -1317,9 +1329,9 @@ static void MapPurgeTree(ML_WORK* mlwP)
         
         njGetMatrix(mtxP);
         
-        objP->ang[0] = 10430.381f * atan2f(mtxP[0][6], mtxP[0][10]);
+        objP->ang[0] = 10430.381f * atan2f(MapPurgeZero(mtxP[0][6]), MapPurgeZero(mtxP[0][10]));
         objP->ang[1] = 10430.381f * asinf(-mtxP[0][2]);
-        objP->ang[2] = 10430.381f * atan2f(mtxP[0][1], mtxP[0][0]);
+        objP->ang[2] = 10430.381f * atan2f(MapPurgeZero(mtxP[0][1]), MapPurgeZero(mtxP[0][0]));
         
         objP->pos[0] = mtxP[0][12];
         objP->pos[1] = mtxP[0][13];
