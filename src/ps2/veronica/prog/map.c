@@ -410,7 +410,15 @@ static int bhControlMapImpl(void)
             
             mwP->status |= 0x8;
             
-            bhSetMemPvpTexture(mwP->map_texP, (unsigned char*)pacP, 0);
+            {
+                /* PC: la textura del mapa (Gindex 0) tiene su propia clave en la tabla de texturas, para que
+                   njLoadTexture no la sustituya por otra textura con Gindex 0 que ya este cargada en el cuarto. */
+                extern unsigned int pcTexGindexOverride;
+
+                pcTexGindexOverride = 0x3FFFFF0;
+                bhSetMemPvpTexture(mwP->map_texP, (unsigned char*)pacP, 0);
+                pcTexGindexOverride = 0;
+            }
             
             if (next != -1) 
             {

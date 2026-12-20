@@ -79,6 +79,11 @@ int isVQ(unsigned char type)
 } 
 
 // 99.79% matching
+/* PC: clave propia en la tabla de texturas (Ps2_tex_info) para quien la pida; 0 = la Gindex de la cabecera.
+ * njLoadTexture busca por Gindex y, con banco -1, coincide con cualquier banco: si ya hay otra textura
+ * con esa Gindex (la del mapa es Gindex 0), la comparte en vez de cargar la suya. */
+unsigned int pcTexGindexOverride = 0;
+
 int bhSetMemPvpTexture(NJS_TEXLIST* tlp, unsigned char* datp, int offset)
 {
     unsigned int pal[64]; 
@@ -153,6 +158,7 @@ int bhSetMemPvpTexture(NJS_TEXLIST* tlp, unsigned char* datp, int offset)
             if (VQflag != 0) 
             {               
                 gidx = ((TIM2_PICTUREHEADER_EX*)ap)->Gindex;
+                if (pcTexGindexOverride != 0) gidx = pcTexGindexOverride;
                 
                 switch (((TIM2_PICTUREHEADER_EX*)ap)->ImageType) 
                 {              
@@ -190,6 +196,7 @@ int bhSetMemPvpTexture(NJS_TEXLIST* tlp, unsigned char* datp, int offset)
             else 
             { 
                 gidx = ((TIM2_PICTUREHEADER_EX*)ap)->Gindex;
+                if (pcTexGindexOverride != 0) gidx = pcTexGindexOverride;
                 
                 switch (((TIM2_PICTUREHEADER_EX*)ap)->ImageType) 
                 {               

@@ -336,3 +336,12 @@ Arreglo: `MapPurgeZero()` toma como +0.0 los argumentos de `atan2f` con valor ab
 Solo cambia objetos que ya estan en gimbal lock. Confirmado por el usuario con `map_diag` (log 587b0a9f): todos los
 objetos con Y=90 quedan en `(0,16384,0)`. Se probo antes cambiar el orden de composicion en `case 3`
 (`map_rot_zyx`): no arreglaba el caso y movia otra escalera, se revirtio. Tambien se anadio `map_diag=1` (diagnostico).
+
+### 0.9.326: la textura del mapa tiene su propia clave en la tabla de texturas
+Tras abrir el mapa en rm_3120 (log de6d5010) salia otra textura (256x256, Gindex 0) en vez de la del mapa (128x128, Gindex 0):
+faltaban la cuadricula, las reglas y las flechas. Causa en el juego, no en el port: `njLoadTexture` busca en `Ps2_tex_info` con
+`SearchNumber(global_index, bank)` y con banco -1 coincide con cualquier banco, asi que si el cuarto ya tiene cargada otra textura
+con Gindex 0 la del mapa la comparte (`count++`) en vez de cargar la suya. Arreglo: `bhSetMemPvpTexture` admite una clave propia
+(`pcTexGindexOverride`) y `map.c` registra la textura del mapa con 0x3FFFFF0. La cabecera TIM2, los hashes de la clave PCSX2 y las tablas UI UV no cambian.
+Sin prueba en juego.
+
