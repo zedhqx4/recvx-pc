@@ -769,7 +769,26 @@ static void MapCodeProcess()
             njPushMatrixEx();
             
             njTranslate(NULL, objP->pos[0], objP->pos[1], objP->pos[2]);
-            njRotateXYZ(NULL, objP->ang[0], objP->ang[1], objP->ang[2]);
+            {
+                /* PC (map_rot_zyx, por defecto 1): con rotaciones en varios ejes (ej. Y=90 y Z=180 de las
+                   escaleras de la izquierda de MILITARY TRAINING 1F) el orden de njRotateXYZ las deja
+                   giradas 180 grados sobre Y respecto a la consola, y se ven corridas su propio ancho.
+                   Con un solo eje el resultado es identico en los dos ordenes. */
+                extern int pcIniGetInt(const char* key, int def);
+                static int rot_zyx = -1;
+
+                if (rot_zyx < 0) rot_zyx = pcIniGetInt("map_rot_zyx", 1);
+                if (rot_zyx)
+                {
+                    njRotateX(NULL, objP->ang[0]);
+                    njRotateY(NULL, objP->ang[1]);
+                    njRotateZ(NULL, objP->ang[2]);
+                }
+                else
+                {
+                    njRotateXYZ(NULL, objP->ang[0], objP->ang[1], objP->ang[2]);
+                }
+            }
             
             njGetMatrix(mwP->cur_mtxP);
             
