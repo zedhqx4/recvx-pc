@@ -119,6 +119,17 @@ static float probe_last_rgba[4];
 static float probe_last_depth;
 static int probe_have_last;
 
+/* ---- tall_quad_bias: desempate explicito de las barras de la celda (sala rm_0000, escena inicial) -------------------------------
+ * Medido con la sonda de pixel (log 1115cd19): una barra vertical y un travesaño se cruzan en un punto donde sus planos de Z coinciden con
+ * 0.002-0.006 Z16 de diferencia (paso del buffer de 24 bits = 0.0039), con signo que cambia con el vaiven de la camara; la GPU acierta el signo
+ * en 2 de 7 frames (su Z se desvia hasta ~5 pasos del valor exacto). El orden correcto (usuario) es la barra por delante. Arreglo determinista:
+ * los cuadros altos y estrechos del modo 3 (barras/columnas: mas de 1000 px de GS de alto y menos de 150 de ancho) se acercan a la camara
+ * tall_quad_bias centesimas de Z16 (un cambio de Q de bias/131085, del orden de 1e-5 unidades de mundo), mas que el ruido medido y mucho menos que
+ * cualquier separacion real (la lampara de 3130 tiene 0.04 Z16). INI tall_quad_bias=N (defecto 0 = apagado; propuesta 8 = 0.08 Z16). */
+static int tall_quad_bias;
+static unsigned tall_quad_logged;
+static unsigned long long ot_texture_hash(GLuint id);   /* definida mas abajo (volcado de la rafaga F8) */
+
 int pcRendererBurstDiag(void) { return burst_remaining > 0 && burst_index < burst_log_frames && burst_wait == 0; }
 
 /* Prueba de alfa por fragmento de la pasada del OT en curso (TEST_1 de Ps2ZbuffOffI / Ps2ZbuffOff2):
@@ -475,6 +486,10 @@ int pcRendererInit(int width, int height)
     burst_log_frames = pcIniGetInt("burst_log_frames", 2);
     if (burst_log_frames < 1) burst_log_frames = 1;
     if (burst_log_frames > 240) burst_log_frames = 240;
+    tall_quad_bias = pcIniGetInt("tall_quad_bias", 0);
+    if (tall_quad_bias < 0) tall_quad_bias = 0;
+    if (tall_quad_bias > 1000) tall_quad_bias = 1000;
+    if (tall_quad_bias) pcLog("native renderer: tall_quad_bias=%d (%.2f Z16 hacia la camara para barras altas del modo 3)", tall_quad_bias, tall_quad_bias / 100.0f);
     probe_x = pcIniGetInt("probe_x", -1);
     probe_y = pcIniGetInt("probe_y", -1);
     if (probe_x < 0 || probe_y < 0 || probe_x > 639 || probe_y > 479) probe_x = probe_y = -1;
@@ -1275,7 +1290,27 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
 {
     NativeGpuVertex* upload;
     int i;
+    PcNativeVertex pulled[4];   /* copia con la barra acercada (tall_quad_bias); solo se usa en los cuadros que cumplen la regla */
     if (!ready || vertices == NULL || count <= 0 || (unsigned)count > STREAM_VERTICES) return;
+    if (tall_quad_bias > 0 && state && state->screen_space == 3 && count == 4 && topology == GL_TRIANGLE_STRIP && state->zbuff_b != 0.0f) {
+        float x0 = vertices[0].x, x1 = x0, y0 = vertices[0].y, y1 = y0, dq;
+        for (i = 1; i < 4; i++) {
+            if (vertices[i].x < x0) x0 = vertices[i].x;
+            if (vertices[i].x > x1) x1 = vertices[i].x;
+            if (vertices[i].y < y0) y0 = vertices[i].y;
+            if (vertices[i].y > y1) y1 = vertices[i].y;
+        }
+        if (y1 - y0 > 1000.0f && x1 - x0 < 150.0f) {
+            dq = ((float)tall_quad_bias / 100.0f) / fabsf(state->zbuff_b);   /* sz = -a + q*-b: sumar dq a Q acerca el cuadro tall_quad_bias/100 Z16 */
+            memcpy(pulled, vertices, sizeof(pulled));
+            for (i = 0; i < 4; i++) pulled[i].q += dq;
+            vertices = pulled;
+            if (tall_quad_logged < 4) {
+                tall_quad_logged++;
+                pcLog("tall_quad_bias: cuadro alto tex=%u hash=%016llx x=[%.1f..%.1f] y=[%.1f..%.1f] q0=%.6f +%.3e", state->texture, ot_texture_hash(state->texture), x0, x1, y0, y1, pulled[0].q, dq);
+            }
+        }
+    }
     /* PcNativeVertex y NativeGpuVertex tienen el mismo diseno (11 floats): se sube directo, sin copiar vertice a vertice */
     typedef char pc_vertex_layout_check[(sizeof(PcNativeVertex) == sizeof(NativeGpuVertex)) ? 1 : -1];
     upload = (NativeGpuVertex*)vertices;
