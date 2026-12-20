@@ -106,6 +106,19 @@ static int burst_ot_only = 0;              /* INI burst_ot_only=1: la rafaga sol
 static int burst_log_frames = 2;           /* INI burst_log_frames (defecto 2, max 240): cuantos frames de la rafaga vuelcan el detalle al log */
 
 /* diagnostico para codigo del juego: hay una rafaga F8 en sus dos primeros frames */
+/* ---- Sonda de pixel (diagnostico, solo con INI probe_x/probe_y y durante una rafaga con detalle) --------------------------------
+ * Para identificar que dibujos se pelean por un pixel concreto (empates de profundidad, orden del OT). Con la sonda activa se desactiva
+ * la agrupacion de draws (un draw GL por primitiva) y, tras cada uno, se lee el color y la profundidad del pixel; solo se escribe al
+ * log cuando alguno cambia. Un dibujo que cubre el pixel pero falla el test de profundidad no deja linea: se deduce por ausencia.
+ * Las coordenadas son las del juego (640x480, origen arriba a la izquierda). */
+static int probe_x = -1, probe_y = -1;     /* INI probe_x / probe_y (defecto -1 = sonda apagada) */
+static int probe_in_ot;                    /* 1 mientras se vuelca la cola de transparencias (para distinguir inmediato de OT) */
+static unsigned probe_draw_seq;            /* contador de draws sondeados dentro del frame de la rafaga */
+static int probe_frame = -1;               /* frame de la rafaga al que pertenece probe_draw_seq */
+static float probe_last_rgba[4];
+static float probe_last_depth;
+static int probe_have_last;
+
 int pcRendererBurstDiag(void) { return burst_remaining > 0 && burst_index < burst_log_frames && burst_wait == 0; }
 
 /* Prueba de alfa por fragmento de la pasada del OT en curso (TEST_1 de Ps2ZbuffOffI / Ps2ZbuffOff2):
@@ -462,6 +475,10 @@ int pcRendererInit(int width, int height)
     burst_log_frames = pcIniGetInt("burst_log_frames", 2);
     if (burst_log_frames < 1) burst_log_frames = 1;
     if (burst_log_frames > 240) burst_log_frames = 240;
+    probe_x = pcIniGetInt("probe_x", -1);
+    probe_y = pcIniGetInt("probe_y", -1);
+    if (probe_x < 0 || probe_y < 0 || probe_x > 639 || probe_y > 479) probe_x = probe_y = -1;
+    if (probe_x >= 0) pcLog("native renderer: sonda de pixel en (%d,%d) del juego (solo durante una rafaga con detalle)", probe_x, probe_y);
     pcLog("native renderer: model_precise=%d", model_precise);
     line_quads = pcIniGetInt("line_quads", 0) != 0;
     pcLog("native renderer: line_quads=%d", line_quads);
@@ -1139,6 +1156,46 @@ static void emit_draw_impl(const NativeGpuVertex* upload, int count, const PcNat
 /* Tiempo de CPU dentro de los draws GL (apply_state + subida + glDrawArrays), solo con profile_game=1. Sirve para repartir el coste
  * de CPU entre "preparar la geometria" y "enviarla al driver", que de otro modo se mezclan con quien provoca el vaciado del lote
  * (p. ej. el cambio de textura del chunk CtTid). */
+/* La sonda solo actua en el frame de rafaga con detalle (el mismo que vuelca "native draw #N") y sobre la escena principal. */
+static int probe_on(void)
+{
+    return probe_x >= 0 && burst_remaining > 0 && burst_index < burst_log_frames && burst_wait == 0;
+}
+
+/* Lee el pixel de la sonda tras un draw y escribe una linea si cambio el color o la profundidad. FBO de lectura = escena principal;
+ * glReadPixels numera las filas desde abajo, y el BMP de la rafaga tambien, asi que la fila es (alto - 1 - y escalada). */
+static void probe_after_draw(const NativeGpuVertex* upload, int count, const PcNativeDrawState* state, GLenum topology)
+{
+    float rgba[4] = { 0, 0, 0, 0 }, depth = 0.0f;
+    GLint prev_read = 0;
+    int px, py, changed, k;
+    const PcNativeVertex* v = (const PcNativeVertex*)upload;
+    if (!probe_on() || active_target != TARGET_SCREEN) return;
+    if (probe_frame != burst_index) { probe_frame = burst_index; probe_draw_seq = 0; probe_have_last = 0; }
+    px = probe_x * render_width / 640;
+    py = render_height - 1 - probe_y * render_height / 480;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(px, py, 1, 1, GL_RGBA, GL_FLOAT, rgba);
+    glReadPixels(px, py, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read);
+    probe_draw_seq++;
+    changed = !probe_have_last || depth != probe_last_depth;
+    for (k = 0; k < 4 && !changed; k++) if (rgba[k] != probe_last_rgba[k]) changed = 1;
+    if (changed) {
+        pcLog("probe f=%d #%u %s inm=%u tex=%u topo=0x%x n=%d v0=(%.1f,%.1f,%.3f) vN=(%.1f,%.1f,%.3f) dep=%d/%d | rgba %.4f %.4f %.4f -> %.4f %.4f %.4f | z %.9f -> %.9f",
+              burst_index, probe_draw_seq, probe_in_ot ? "OT" : "imm", stat_immediate, state ? state->texture : 0u, (unsigned)topology, count,
+              v[0].x, v[0].y, v[0].z, v[count - 1].x, v[count - 1].y, v[count - 1].z,
+              state ? state->depth_test : 0, state ? state->depth_write : 0,
+              probe_have_last ? probe_last_rgba[0] : 0.0f, probe_have_last ? probe_last_rgba[1] : 0.0f, probe_have_last ? probe_last_rgba[2] : 0.0f,
+              rgba[0], rgba[1], rgba[2], probe_have_last ? probe_last_depth : 0.0f, depth);
+        memcpy(probe_last_rgba, rgba, sizeof(probe_last_rgba));
+        probe_last_depth = depth;
+        probe_have_last = 1;
+    }
+}
+
 static void emit_draw(const NativeGpuVertex* upload, int count, const PcNativeDrawState* state, GLenum topology)
 {
     if (gpu_profile_on()) {
@@ -1149,6 +1206,7 @@ static void emit_draw(const NativeGpuVertex* upload, int count, const PcNativeDr
     } else {
         emit_draw_impl(upload, count, state, topology);
     }
+    if (probe_x >= 0 && count > 0) probe_after_draw(upload, count, state, topology);
 }
 
 static void batch_flush(void)
@@ -1168,6 +1226,7 @@ static void batch_add(const NativeGpuVertex* v, int count, const PcNativeDrawSta
     int extra, parity_fix = 0;
     if (topology == GL_TRIANGLES) count -= count % 3;
     if (count < 3) return;   /* GL no dibuja nada con menos de un triangulo */
+    if (probe_on()) { batch_flush(); emit_draw(v, count, state, topology); return; }   /* sonda de pixel: un draw GL por primitiva */
     if (batch_count > 0 && (topology != batch_topology || active_target != batch_target ||
                             memcmp(state, &batch_state, sizeof(batch_state)) != 0))
         batch_flush();
@@ -1662,6 +1721,7 @@ static void flush_transparent(int two_pass)
         }
     }
 
+    probe_in_ot = 1;
     if (two_pass) {
         /* Ps2DrawOTagI: el OT entero con alfa >= 128 (escribe Z) y despues el OT entero con alfa < 128 (sin Z) */
         for (i = 0; i < transparent_count; i++) draw_queued_item(&transparent_queue[i], ALPHA_PASS_OPAQUE);
@@ -1682,6 +1742,7 @@ static void flush_transparent(int two_pass)
         }
     }
     batch_flush();   /* ultimo lote del OT, con los globales del ultimo item */
+    probe_in_ot = 0;
     queue_prev_item = NULL;
     alpha_pass = ALPHA_PASS_ALL;
     ot_writes_depth = 0;
