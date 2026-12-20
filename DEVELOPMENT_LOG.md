@@ -322,3 +322,17 @@ En los cortes de camara de salas con monitor (rm_1050) un frame traia dos escena
 sin el `Ps2ScreenClear()` del original (no-op en el port). Color y profundidad de esa escena quedaban y la
 escena real fallaba el test de profundidad. Ahora limpia color y profundidad tras la copia, como `StoreRenderTex`.
 Sin prueba en juego: CI solo verifica compilacion.
+
+### 0.9.325: MapPurgeTree y los ceros con signo (escaleras del mapa)
+Al cargar, `MapPurgeTree` (map.c) recorre los objetos del mapa (`map_mdl`), compone `njTranslate` y `njRotateXYZ`
+y vuelve a guardar posicion y angulos sacandolos de la matriz: `ang[0]=atan2f(m[6],m[10])`,
+`ang[1]=asinf(-m[2])`, `ang[2]=atan2f(m[1],m[0])`. Con Y = +-90 grados (gimbal lock) los argumentos de `atan2f` son cero.
+En el PC `njSinCos` da cos(90)=`-SinTable[0]`=-0.0 y el producto de matrices deja m[0]=m[1]=-0.0, asi que
+`atan2f(-0.0,-0.0)`=-PI y el objeto se reconstruia con Z=-32768 (giro de 180 grados sobre Z): las escaleras con Y=90
+salian corridas su ancho respecto a la consola. Se reprodujo en float32 con los mismos pasos (entrada
+`(0,16384,0)`, salida `(0,16384,-32768)`), y el log `map_diag` lo mostraba. Suposicion, no comprobada en consola:
+alli el cero no lleva signo y `atan2f(0,0)` da 0. Los objetos simetricos (puertas) no mostraban el error.
+Arreglo: `MapPurgeZero()` toma como +0.0 los argumentos de `atan2f` con valor absoluto menor que 1e-6.
+Solo cambia objetos que ya estan en gimbal lock. Confirmado por el usuario con `map_diag` (log 587b0a9f): todos los
+objetos con Y=90 quedan en `(0,16384,0)`. Se probo antes cambiar el orden de composicion en `case 3`
+(`map_rot_zyx`): no arreglaba el caso y movia otra escalera, se revirtio. Tambien se anadio `map_diag=1` (diagnostico).
