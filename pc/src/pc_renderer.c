@@ -75,6 +75,8 @@ typedef struct {
     float r, g, b, a;
     float fog;
 } NativeModelGpuVertex;
+/* PcModelVertex is uploaded byte-for-byte as NativeModelGpuVertex. Fail the build if their layouts ever diverge. */
+typedef char PcModelVertexLayoutMustMatch[(sizeof(PcModelVertex)==sizeof(NativeModelGpuVertex))?1:-1];
 
 static GLuint model_program, model_vertex_array, model_vertex_buffer;
 static GLint model_u_model_view, model_u_projection, model_u_texture, model_u_textured, model_u_fog_enabled;
@@ -1557,7 +1559,7 @@ void pcRendererDrawModelStrip(const PcModelVertex* vertices, int count, const fl
     float depth_k;
     int depth_test, depth_write;
     const GLuint target=(active_target==TARGET_MASK)?mask_framebuffer:framebuffer;
-    const PcModelDrawState empty={0,0,0,0,0};
+    const PcModelDrawState empty={0,0,0,0,0,0,0};
     if(!ready||!model_program||!model_vertex_array||!model_vertex_buffer||
        !vertices||!model_view||count<3||count>594) return;
     if(!state) state=&empty;
