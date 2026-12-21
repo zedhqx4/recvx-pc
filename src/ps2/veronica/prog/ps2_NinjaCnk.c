@@ -68,6 +68,11 @@ static int pcCnkSubmitNativeStrip(const VU1_STRIP_BUF* lit,const unsigned short*
     if(!pcCnkNativeEnabled()||!pc_cnk_raw_supported||!pc_cnk_source_vertices||!lit||!indices||
        count<3||count>200||!pNaMatMatrixStuckPtr||cm>10) return 0;
 
+    /* The legacy submission path inserts ABE draws into the GS order-table queue. This first
+     * geometry path has no equivalent model queue yet, so keep transparent and per-triangle-OT
+     * strips on the compatibility renderer instead of drawing them in the wrong order. */
+    if((prim&PC_PRIM_ABE) || draw_fn==vu1DrawTriangleStripTransDoubleI) return 0;
+
     /* Reconstruct the VU1 color per source vertex, but keep the original local-space position.
      * The original Single path does NOT cull by geometric winding: it kicks a triangle only when
      * all three transformed normal-Z values are positive. Reproduce that exact per-triangle rule
