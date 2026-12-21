@@ -1147,7 +1147,7 @@ static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned
         if (clip_hist & 0x3FFFFu)
             flags |= 0x8000u;
         kick[i] = (flags & 0x8000u) != 0;
-            vertices[i].kick = kick[i] ? 1.0f : 0.0f;
+        vertices[i].kick = kick[i] ? 1.0f : 0.0f;
 
         memcpy(&vertices[i].u, &s[0], 3 * sizeof(float));
         if (mode->floating_color) {
@@ -1289,7 +1289,7 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
         vertices[i].a = fminf(pcFtoi0Sat(rec[7]) / 128.0f, 1.0f);
         vertices[i].fog = pcFtoi0Sat(rec[11]) / 255.0f;
         kick[i] = (flags & 0x8000u) != 0;
-            vertices[i].kick = kick[i] ? 1.0f : 0.0f;
+        vertices[i].kick = kick[i] ? 1.0f : 0.0f;
     }
     if (profile) t_conv = pcGameProfileNowMs();
 
