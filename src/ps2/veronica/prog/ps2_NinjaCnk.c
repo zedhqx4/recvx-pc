@@ -55,19 +55,23 @@ static int pcCnkNativeEnabled(void)
     }
     return pc_cnk_native_mode;
 }
-static int pcCnkDrawFunctionTwoSided(void (*fn)(unsigned long,VU1_STRIP_BUF*,unsigned short,unsigned short))
-{
-    return fn!=vu1DrawTriangleStripOpaqueSingle && fn!=vu1DrawTriangleStripTransSingle;
-}
 static int pcCnkSubmitNativeStrip(const VU1_STRIP_BUF* lit,const unsigned short* indices,const float (*uv)[2],
                                   unsigned int count,unsigned int color_mode,unsigned long prim,
                                   void (*draw_fn)(unsigned long,VU1_STRIP_BUF*,unsigned short,unsigned short))
 {
-    PcModelVertex vertices[200];
+    PcModelVertex source_vertices[200];
+    PcModelVertex triangles[594];
     PcModelDrawState state;
-    unsigned int i,cm=color_mode&0xFu;
+    unsigned int i,triangle_count=0,cm=color_mode&0xFu;
+    const int single_sided=(draw_fn==vu1DrawTriangleStripOpaqueSingle ||
+                            draw_fn==vu1DrawTriangleStripTransSingle);
     if(!pcCnkNativeEnabled()||!pc_cnk_raw_supported||!pc_cnk_source_vertices||!lit||!indices||
        count<3||count>200||!pNaMatMatrixStuckPtr||cm>10) return 0;
+
+    /* Reconstruct the VU1 color per source vertex, but keep the original local-space position.
+     * The original Single path does NOT cull by geometric winding: it kicks a triangle only when
+     * all three transformed normal-Z values are positive. Reproduce that exact per-triangle rule
+     * before handing ordinary triangles to OpenGL. */
     for(i=0;i<count;i++) {
         const unsigned int index=indices[i];
         const PcCnkSourceVertex* source;
@@ -77,21 +81,38 @@ static int pcCnkSubmitNativeStrip(const VU1_STRIP_BUF* lit,const unsigned short*
         if(source->generation!=pc_cnk_generation) return 0;
         memset(&color,0,sizeof(color));
         if(pColorCalcFuncTbl[cm]) pColorCalcFuncTbl[cm]((VU1_STRIP_BUF*)&lit[i],&color);
-        vertices[i].x=source->x; vertices[i].y=source->y; vertices[i].z=source->z;
-        vertices[i].nx=source->nx; vertices[i].ny=source->ny; vertices[i].nz=source->nz;
-        vertices[i].u=uv?uv[i][0]:0.0f; vertices[i].v=uv?uv[i][1]:0.0f;
-        vertices[i].r=fminf(fmaxf(color.fR/255.0f,0.0f),1.0f);
-        vertices[i].g=fminf(fmaxf(color.fG/255.0f,0.0f),1.0f);
-        vertices[i].b=fminf(fmaxf(color.fB/255.0f,0.0f),1.0f);
-        vertices[i].a=fminf(fmaxf(color.fA/128.0f,0.0f),1.0f);
-        vertices[i].fog=fminf(fmaxf(lit[i].fFog/255.0f,0.0f),1.0f);
+        source_vertices[i].x=source->x; source_vertices[i].y=source->y; source_vertices[i].z=source->z;
+        source_vertices[i].nx=source->nx; source_vertices[i].ny=source->ny; source_vertices[i].nz=source->nz;
+        source_vertices[i].u=uv?uv[i][0]:0.0f; source_vertices[i].v=uv?uv[i][1]:0.0f;
+        source_vertices[i].r=fminf(fmaxf(color.fR/255.0f,0.0f),1.0f);
+        source_vertices[i].g=fminf(fmaxf(color.fG/255.0f,0.0f),1.0f);
+        source_vertices[i].b=fminf(fmaxf(color.fB/255.0f,0.0f),1.0f);
+        source_vertices[i].a=fminf(fmaxf(color.fA/128.0f,0.0f),1.0f);
+        source_vertices[i].fog=fminf(fmaxf(lit[i].fFog/255.0f,0.0f),1.0f);
     }
+
+    /* Expand the alternating strip into a triangle list. This also preserves the exact Single
+     * normal test and means the OpenGL rasterizer never applies a second, unrelated culling rule. */
+    for(i=2;i<count;i++) {
+        if(single_sided && lit[i-2].fNz>0.0f && lit[i-1].fNz>0.0f && lit[i].fNz>0.0f)
+            continue;
+        if(i&1u) {
+            triangles[triangle_count++]=source_vertices[i-1];
+            triangles[triangle_count++]=source_vertices[i-2];
+        } else {
+            triangles[triangle_count++]=source_vertices[i-2];
+            triangles[triangle_count++]=source_vertices[i-1];
+        }
+        triangles[triangle_count++]=source_vertices[i];
+    }
+    if(triangle_count==0) return 1;
+
     state.texture=pcRendererCurrentTexture();
     state.textured=(prim&PC_PRIM_TME)!=0;
     state.blend=(prim&PC_PRIM_ABE)!=0;
-    state.two_sided=pcCnkDrawFunctionTwoSided(draw_fn);
     state.fog=(prim&PC_PRIM_FGE)!=0;
-    pcRendererDrawModelStrip(vertices,(int)count,(const float*)pNaMatMatrixStuckPtr[0],&state);
+    state.triangles=1;
+    pcRendererDrawModelStrip(triangles,(int)triangle_count,(const float*)pNaMatMatrixStuckPtr[0],&state);
     return 1;
 }
 
