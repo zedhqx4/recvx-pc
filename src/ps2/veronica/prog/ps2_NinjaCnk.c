@@ -183,47 +183,52 @@ static void pcCnkEnsureCpuLightingForFallback(VU1_STRIP_BUF* lit,const unsigned 
         int light;
         if(index>=(unsigned int)pc_cnk_source_capacity) continue;
         source=&pc_cnk_source_vertices[index];
-        if(source->generation!=pc_cnk_generation||!source->cpu_lighting_pending) continue;
+        if(source->generation!=pc_cnk_generation) continue;
 
-        vsx=m[12]+(m[0]*source->x)+(m[4]*source->y)+(m[8]*source->z);
-        vsy=m[13]+(m[1]*source->x)+(m[5]*source->y)+(m[9]*source->z);
-        vsz=m[14]+(m[2]*source->x)+(m[6]*source->y)+(m[10]*source->z);
-        nx=(m[0]*source->nx)+(m[4]*source->ny)+(m[8]*source->nz);
-        ny=(m[1]*source->nx)+(m[5]*source->ny)+(m[9]*source->nz);
-        nz=(m[2]*source->nx)+(m[6]*source->ny)+(m[10]*source->nz);
+        if(source->cpu_lighting_pending) {
+            vsx=m[12]+(m[0]*source->x)+(m[4]*source->y)+(m[8]*source->z);
+            vsy=m[13]+(m[1]*source->x)+(m[5]*source->y)+(m[9]*source->z);
+            vsz=m[14]+(m[2]*source->x)+(m[6]*source->y)+(m[10]*source->z);
+            nx=(m[0]*source->nx)+(m[4]*source->ny)+(m[8]*source->nz);
+            ny=(m[1]*source->nx)+(m[5]*source->ny)+(m[9]*source->nz);
+            nz=(m[2]*source->nx)+(m[6]*source->ny)+(m[10]*source->nz);
 
-        if(lights) for(light=0;light<light_count;light++) {
-            const CNK_LIGHT* lp=&lights[light];
-            float d;
-            if(lp->ulState==0) continue;
-            if(lp->ulMode==0) {
-                d=(nx*lp->fCx)+(ny*lp->fCy)+(nz*lp->fCz);
-                if(d<=0.0f) continue;
-                d*=lp->fI;
-            } else {
-                float dx=lp->fCx-vsx,dy=lp->fCy-vsy,dz=lp->fCz-vsz;
-                float d2=(dx*dx)+(dy*dy)+(dz*dz);
-                float inv;
-                if(!(lp->fFarRR>d2)) continue;
-                inv=njInvertSqrt(d2);
-                dx*=inv; dy*=inv; dz*=inv;
-                d=(nx*dx)+(ny*dy)+(nz*dz);
-                if(d<=0.0f) continue;
-                if(lp->fNearRR<d2) d*=lp->fNearRR/d2;
+            if(lights) for(light=0;light<light_count;light++) {
+                const CNK_LIGHT* lp=&lights[light];
+                float d;
+                if(lp->ulState==0) continue;
+                if(lp->ulMode==0) {
+                    d=(nx*lp->fCx)+(ny*lp->fCy)+(nz*lp->fCz);
+                    if(d<=0.0f) continue;
+                    d*=lp->fI;
+                } else {
+                    float dx=lp->fCx-vsx,dy=lp->fCy-vsy,dz=lp->fCz-vsz;
+                    float d2=(dx*dx)+(dy*dy)+(dz*dz);
+                    float inv;
+                    if(!(lp->fFarRR>d2)) continue;
+                    inv=njInvertSqrt(d2);
+                    dx*=inv; dy*=inv; dz*=inv;
+                    d=(nx*dx)+(ny*dy)+(nz*dz);
+                    if(d<=0.0f) continue;
+                    if(lp->fNearRR<d2) d*=lp->fNearRR/d2;
+                }
+                r+=d*lp->fR;
+                g+=d*lp->fG;
+                b+=d*lp->fB;
             }
-            r+=d*lp->fR;
-            g+=d*lp->fG;
-            b+=d*lp->fB;
+
+            /* Cache the recovered result in the vertex buffer so later fallback strips reuse it. */
+            pNaCnkVerBufTop[index].fIr=r;
+            pNaCnkVerBufTop[index].fIg=g;
+            pNaCnkVerBufTop[index].fIb=b;
+            source->cpu_lighting_pending=0;
         }
 
-        /* Cache the recovered result in the vertex buffer so later fallback strips reuse it. */
-        pNaCnkVerBufTop[index].fIr=r;
-        pNaCnkVerBufTop[index].fIg=g;
-        pNaCnkVerBufTop[index].fIb=b;
-        lit[i].fIr=r;
-        lit[i].fIg=g;
-        lit[i].fIb=b;
-        source->cpu_lighting_pending=0;
+        /* Copy even when another occurrence of this index already restored its pending lighting.
+         * Triangle strips can reuse an index multiple times within the same submission. */
+        lit[i].fIr=pNaCnkVerBufTop[index].fIr;
+        lit[i].fIg=pNaCnkVerBufTop[index].fIg;
+        lit[i].fIb=pNaCnkVerBufTop[index].fIb;
     }
 }
 
