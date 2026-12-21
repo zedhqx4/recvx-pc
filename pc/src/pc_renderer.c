@@ -135,6 +135,17 @@ static int probe_have_blk;
  * tall_quad_bias centesimas de Z16 (un cambio de Q de bias/131085, del orden de 1e-5 unidades de mundo), mas que el ruido medido y mucho menos que
  * cualquier separacion real (la lampara de 3130 tiene 0.04 Z16). INI tall_quad_bias=N (defecto 0 = apagado; propuesta 8 = 0.08 Z16). */
 static int tall_quad_bias;
+
+/* ---- dup_quad_bias: cuadro duplicado que gana un empate de Z16 y deja una linea clara (cubierta del submarino) ---------------
+ * Dos cuadros opacos de la misma textura con dos vertices identicos y los otros dos a pocos pixeles (el juego pinta el mismo borde dos
+ * veces, uno oscuro y otro claro). Con z_quant=1 los dos se redondean al mismo Z16, empatan y gana el dibujado despues: una linea
+ * de 1 px mucho mas clara. Con profundidad exacta el segundo queda ~4e-6 detras y no pinta (sonda, 8 de 49 pixeles, 0 con z_quant=0).
+ * Aqui el SEGUNDO cuadro se aleja dup_quad_bias centesimas de Z16 para que pierda el empate. El resto del mundo no cambia.
+ * INI dup_quad_bias=N (defecto 0 = apagado; propuesta 150 = 1.5 Z16, algo mas que un paso de cuantizacion). */
+#define DUP_RING 16
+static int dup_quad_bias, dup_logged;
+static struct { unsigned tex; float x[4], y[4], q[4]; } dup_ring[DUP_RING];
+static int dup_ring_n, dup_ring_head;
 static unsigned tall_quad_logged;
 static unsigned long long ot_texture_hash(GLuint id);   /* definida mas abajo (volcado de la rafaga F8) */
 
@@ -497,6 +508,10 @@ int pcRendererInit(int width, int height)
     tall_quad_bias = pcIniGetInt("tall_quad_bias", 0);
     if (tall_quad_bias < 0) tall_quad_bias = 0;
     if (tall_quad_bias > 1000) tall_quad_bias = 1000;
+    dup_quad_bias = pcIniGetInt("dup_quad_bias", 0);
+    if (dup_quad_bias < 0) dup_quad_bias = 0;
+    if (dup_quad_bias > 1000) dup_quad_bias = 1000;
+    if (dup_quad_bias) pcLog("native renderer: dup_quad_bias=%d (%.2f Z16 hacia atras para el segundo de dos cuadros casi iguales)", dup_quad_bias, dup_quad_bias / 100.0);
     if (tall_quad_bias) pcLog("native renderer: tall_quad_bias=%d (%.2f Z16 hacia la camara para barras altas del modo 3)", tall_quad_bias, tall_quad_bias / 100.0f);
     probe_x = pcIniGetInt("probe_x", -1);
     probe_y = pcIniGetInt("probe_y", -1);
@@ -1355,6 +1370,44 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
                 pcLog("tall_quad_bias: cuadro alto tex=%u hash=%016llx x=[%.1f..%.1f] y=[%.1f..%.1f] q0=%.6f +%.3e", state->texture, ot_texture_hash(state->texture), x0, x1, y0, y1, pulled[0].q, dq);
             }
         }
+    }
+    if (dup_quad_bias > 0 && state && state->screen_space == 3 && count == 4 && topology == GL_TRIANGLE_STRIP && state->zbuff_b != 0.0f) {
+        int r, a, b, same, near_n, dup = 0, used[4], usedn[4];
+        for (r = 0; r < dup_ring_n && !dup; r++) {
+            if (dup_ring[r].tex != state->texture) continue;
+            same = 0; near_n = 0; used[0] = used[1] = used[2] = used[3] = 0; usedn[0] = usedn[1] = usedn[2] = usedn[3] = 0;
+            for (a = 0; a < 4; a++)   /* vertices identicos en x, y y q */
+                for (b = 0; b < 4; b++)
+                    if (!used[b] && fabsf(vertices[a].x - dup_ring[r].x[b]) < 0.01f && fabsf(vertices[a].y - dup_ring[r].y[b]) < 0.01f &&
+                        fabsf(vertices[a].q - dup_ring[r].q[b]) < 1e-6f) { used[b] = 1; same++; break; }
+            if (same != 2) continue;
+            for (a = 0; a < 4; a++) {   /* los otros dos: a menos de 3 px de alguno de los otros dos del anterior */
+                int is_same = 0;
+                for (b = 0; b < 4; b++) if (fabsf(vertices[a].x - dup_ring[r].x[b]) < 0.01f && fabsf(vertices[a].y - dup_ring[r].y[b]) < 0.01f && used[b]) is_same = 1;
+                if (is_same) continue;
+                for (b = 0; b < 4; b++)
+                    if (!used[b] && !usedn[b] && fabsf(vertices[a].x - dup_ring[r].x[b]) < 3.0f && fabsf(vertices[a].y - dup_ring[r].y[b]) < 3.0f) { usedn[b] = 1; near_n++; break; }
+            }
+            if (near_n == 2) dup = 1;
+        }
+        if (dup) {
+            float dq = ((float)dup_quad_bias / 100.0f) / fabsf(state->zbuff_b);   /* restar a Q aleja el cuadro dup_quad_bias/100 Z16 */
+            if (vertices != pulled) memcpy(pulled, vertices, sizeof(pulled));
+            for (i = 0; i < 4; i++) pulled[i].q -= dq;
+            if (dup_logged < 6) {
+                dup_logged++;
+                pcLog("dup_quad_bias: cuadro duplicado tex=%u hash=%016llx v0=(%.1f,%.1f) q0=%.6f -%.3e", state->texture, ot_texture_hash(state->texture), vertices[0].x, vertices[0].y, vertices[0].q, dq);
+            }
+        }
+        {   /* se recuerda el cuadro original (sin sesgo; "vertices" aun apunta al original) para compararlo con los siguientes */
+            for (i = 0; i < 4; i++) {
+                dup_ring[dup_ring_head].x[i] = vertices[i].x; dup_ring[dup_ring_head].y[i] = vertices[i].y; dup_ring[dup_ring_head].q[i] = vertices[i].q;
+            }
+            dup_ring[dup_ring_head].tex = state->texture;
+            dup_ring_head = (dup_ring_head + 1) % DUP_RING;
+            if (dup_ring_n < DUP_RING) dup_ring_n++;
+        }
+        if (dup) vertices = pulled;
     }
     /* PcNativeVertex y NativeGpuVertex tienen el mismo diseno (11 floats): se sube directo, sin copiar vertice a vertice */
     typedef char pc_vertex_layout_check[(sizeof(PcNativeVertex) == sizeof(NativeGpuVertex)) ? 1 : -1];
