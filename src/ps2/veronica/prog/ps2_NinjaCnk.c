@@ -114,6 +114,8 @@ static int pcCnkSubmitNativeStrip(const VU1_STRIP_BUF* lit,const unsigned short*
 
     state.texture=pcRendererCurrentTexture();
     state.textured=(prim&PC_PRIM_TME)!=0;
+    if(state.textured && state.texture==0) return 0;
+    pcRendererCurrentTextureCombine(&state.texture_function,&state.texture_alpha);
     state.blend=(prim&PC_PRIM_ABE)!=0;
     state.fog=(prim&PC_PRIM_FGE)!=0;
     state.triangles=1;
