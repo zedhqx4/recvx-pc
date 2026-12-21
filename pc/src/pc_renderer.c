@@ -583,6 +583,8 @@ int pcRendererInit(int width, int height)
         if (!frontface_program) {
             frontface_reorient = 0;
             pcLog("native renderer: frontface_reorient requested but geometry program failed; disabled");
+        } else {
+            pcLog("native renderer: frontface_reorient=1 (back-facing triangles have their last two vertices swapped)");
         }
     }
     if (!program) return 0;
@@ -619,6 +621,7 @@ void pcRendererShutdown(void)
     if (!ready) return;
     glDeleteBuffers(1, &vertex_buffer);
     glDeleteVertexArrays(1, &vertex_array);
+    if (frontface_program) { glDeleteProgram(frontface_program); frontface_program = 0; }
     if (render_texture_fbo) glDeleteFramebuffers(1, &render_texture_fbo);
     if (render_copy_fbo) glDeleteFramebuffers(1, &render_copy_fbo);
     render_copy_fbo = 0;
