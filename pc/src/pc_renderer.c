@@ -79,6 +79,7 @@ typedef struct {
 static GLuint model_program, model_vertex_array, model_vertex_buffer;
 static GLint model_u_model_view, model_u_projection, model_u_texture, model_u_textured, model_u_fog_enabled;
 static GLint model_u_fog_color, model_u_alpha_test, model_u_z_float, model_u_z_quant;
+static GLint model_u_texture_function, model_u_texture_alpha, model_u_gs_int_mod;
 
 static GLuint framebuffer;
 static GLuint render_texture, render_texture_fbo;   /* copia reducida de la pantalla usada como textura */
@@ -284,9 +285,16 @@ static const char* model_fragment_shader =
     "#version 330 core\n"
     "in vec4 vColor; in vec2 vTexCoord; in float vFog;\n"
     "uniform sampler2D uTexture; uniform int uTextured; uniform int uFogEnabled; uniform vec3 uFogColor; uniform int uAlphaTest;\n"
+    "uniform int uTextureFunction; uniform int uTextureAlpha; uniform int uGsIntMod;\n"
     "uniform int uZFloat; uniform int uZQuant;\n"
     "out vec4 oColor;\n"
-    "void main(){ vec4 c=vColor; if(uTextured!=0)c*=texture(uTexture,vTexCoord); if(uAlphaTest!=0&&c.a<0.004)discard;\n"
+    "void main(){ vec4 c=vColor; if(uTextured!=0){ vec4 t=texture(uTexture,vTexCoord);\n"
+    "    if(uTextureFunction==0){ c.rgb=(uGsIntMod!=0)?min(floor(floor(t.rgb*255.0+0.001)*floor(c.rgb*255.0+0.001)/128.0),vec3(255.0))/255.0:t.rgb*c.rgb*1.9921875; if(uTextureAlpha!=0)c.a=t.a*c.a; }\n"
+    "    else if(uTextureFunction==1){ c.rgb=t.rgb; if(uTextureAlpha!=0)c.a=t.a; }\n"
+    "    else if(uTextureFunction==2){ c.rgb=clamp(t.rgb*c.rgb*1.9921875+vec3(c.a*0.5019608),0.0,1.0); if(uTextureAlpha!=0)c.a=clamp(t.a+c.a,0.0,1.0); }\n"
+    "    else if(uTextureFunction==3){ c.rgb=clamp(t.rgb*c.rgb*1.9921875+vec3(c.a*0.5019608),0.0,1.0); if(uTextureAlpha!=0)c.a=t.a; }\n"
+    "    else { c=t; } }\n"
+    "  if(uAlphaTest!=0&&c.a<0.004)discard;\n"
     "  if(uFogEnabled!=0)c.rgb=mix(uFogColor,c.rgb,clamp(vFog,0.0,1.0)); oColor=c;\n"
     "  float zs=1.0-gl_FragCoord.z; if(uZQuant!=0)zs=floor(zs*65535.0+0.01)/65535.0; gl_FragDepth=(uZFloat!=0)?zs:1.0-zs; }\n";
 
@@ -565,6 +573,9 @@ int pcRendererInit(int width, int height)
     model_u_alpha_test = glGetUniformLocation(model_program,"uAlphaTest");
     model_u_z_float = glGetUniformLocation(model_program,"uZFloat");
     model_u_z_quant = glGetUniformLocation(model_program,"uZQuant");
+    model_u_texture_function = glGetUniformLocation(model_program,"uTextureFunction");
+    model_u_texture_alpha = glGetUniformLocation(model_program,"uTextureAlpha");
+    model_u_gs_int_mod = glGetUniformLocation(model_program,"uGsIntMod");
 
     glGenVertexArrays(1,&model_vertex_array);
     glBindVertexArray(model_vertex_array);
@@ -1571,6 +1582,9 @@ void pcRendererDrawModelStrip(const PcModelVertex* vertices, int count, const fl
     glUniform1i(model_u_fog_enabled,state->fog&&global_fog_enabled);
     glUniform3f(model_u_fog_color,global_fog_color[0],global_fog_color[1],global_fog_color[2]);
     glUniform1i(model_u_alpha_test,1);
+    glUniform1i(model_u_texture_function,state->texture_function);
+    glUniform1i(model_u_texture_alpha,state->texture_alpha);
+    glUniform1i(model_u_gs_int_mod,gs_int_mod);
     glUniform1i(model_u_z_float,z_float);
     glUniform1i(model_u_z_quant,z_quant);
 
