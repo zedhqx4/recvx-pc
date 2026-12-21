@@ -10,6 +10,7 @@
 #include "../../../ps2/veronica/prog/ps2_NaView.h"
 #include "../../../ps2/veronica/prog/ps2_Vu1Strip.h"
 #include "../../../../pc/include/pc_game_profile.h"
+#include "../../../../pc/include/pc_renderer.h"
 #include <emmintrin.h>
 #include <stdlib.h>
 #include "../../../../pc/include/pc_vu.h"
@@ -36,6 +37,63 @@ static void pcCnkCount(unsigned int verts, int culled)
 
 static VU1_STRIP_BUF* pNaCnkVerBufTop;
 static int iNaCnkVerBufMax;
+
+typedef struct { float x,y,z,nx,ny,nz; unsigned char valid; } PcCnkSourceVertex;
+static PcCnkSourceVertex* pc_cnk_source_vertices;
+static int pc_cnk_source_capacity;
+static int pc_cnk_raw_supported;
+static int pc_cnk_native_mode=-1;
+extern void (*pColorCalcFuncTbl[11])(VU1_STRIP_BUF*,VU1_PRIM_BUF*);
+extern int pcIniGetInt(const char* key,int def);
+extern void pcLog(const char* fmt,...);
+static int pcCnkNativeEnabled(void)
+{
+    if(pc_cnk_native_mode<0) {
+        pc_cnk_native_mode=pcIniGetInt("cnk_native_renderer",1)!=0;
+        pcLog("CNK renderer: geometry-first OpenGL path=%d",pc_cnk_native_mode);
+    }
+    return pc_cnk_native_mode;
+}
+static int pcCnkDrawFunctionTwoSided(void (*fn)(unsigned long,VU1_STRIP_BUF*,unsigned short,unsigned short))
+{
+    return fn!=vu1DrawTriangleStripOpaqueSingle && fn!=vu1DrawTriangleStripTransSingle;
+}
+static int pcCnkSubmitNativeStrip(const VU1_STRIP_BUF* lit,const unsigned short* indices,const float (*uv)[2],
+                                  unsigned int count,unsigned int color_mode,unsigned long prim,
+                                  void (*draw_fn)(unsigned long,VU1_STRIP_BUF*,unsigned short,unsigned short))
+{
+    PcModelVertex vertices[200];
+    PcModelDrawState state;
+    unsigned int i,cm=color_mode&0xFu;
+    if(!pcCnkNativeEnabled()||!pc_cnk_raw_supported||!pc_cnk_source_vertices||!lit||!indices||
+       count<3||count>200||!pNaMatMatrixStuckPtr||cm>10) return 0;
+    for(i=0;i<count;i++) {
+        const unsigned int index=indices[i];
+        const PcCnkSourceVertex* source;
+        VU1_PRIM_BUF color;
+        if(index>=(unsigned int)pc_cnk_source_capacity) return 0;
+        source=&pc_cnk_source_vertices[index];
+        if(!source->valid) return 0;
+        memset(&color,0,sizeof(color));
+        if(pColorCalcFuncTbl[cm]) pColorCalcFuncTbl[cm]((VU1_STRIP_BUF*)&lit[i],&color);
+        vertices[i].x=source->x; vertices[i].y=source->y; vertices[i].z=source->z;
+        vertices[i].nx=source->nx; vertices[i].ny=source->ny; vertices[i].nz=source->nz;
+        vertices[i].u=uv?uv[i][0]:0.0f; vertices[i].v=uv?uv[i][1]:0.0f;
+        vertices[i].r=fminf(fmaxf(color.fR/255.0f,0.0f),1.0f);
+        vertices[i].g=fminf(fmaxf(color.fG/255.0f,0.0f),1.0f);
+        vertices[i].b=fminf(fmaxf(color.fB/255.0f,0.0f),1.0f);
+        vertices[i].a=fminf(fmaxf(color.fA/128.0f,0.0f),1.0f);
+        vertices[i].fog=fminf(fmaxf(lit[i].fFog/255.0f,0.0f),1.0f);
+    }
+    state.texture=pcRendererCurrentTexture();
+    state.textured=(prim&PC_PRIM_TME)!=0;
+    state.blend=(prim&PC_PRIM_ABE)!=0;
+    state.two_sided=pcCnkDrawFunctionTwoSided(draw_fn);
+    state.fog=(prim&PC_PRIM_FGE)!=0;
+    pcRendererDrawModelStrip(vertices,(int)count,(const float*)pNaMatMatrixStuckPtr[0],&state);
+    return 1;
+}
+
 static VU1_STRIP_BUF NaCnkStrBufTop[200];
 static unsigned int Vu0ClipFlag;
 static unsigned int Ps2_chunk_buff_flip;
@@ -214,7 +272,12 @@ void	njInit3D( NJS_VERTEX_BUF *vbuf, Int vn )
 {
     pNaCnkVerBufTop = (VU1_STRIP_BUF*)vbuf; 
     
-    iNaCnkVerBufMax = vn; 
+    iNaCnkVerBufMax = vn;
+    if(vn>0 && pc_cnk_source_capacity!=vn) {
+        PcCnkSourceVertex* grown=(PcCnkSourceVertex*)realloc(pc_cnk_source_vertices,(size_t)vn*sizeof(*grown));
+        if(grown) { pc_cnk_source_vertices=grown; pc_cnk_source_capacity=vn; memset(grown,0,(size_t)vn*sizeof(*grown)); }
+        else { pc_cnk_source_capacity=0; pc_cnk_raw_supported=0; }
+    }
     
     _Init_ScissorSystem(); 
 }
@@ -770,6 +833,9 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
         }
     }
     
+    if(pc_cnk_source_vertices && pc_cnk_source_capacity>0)
+        memset(pc_cnk_source_vertices,0,(size_t)pc_cnk_source_capacity*sizeof(*pc_cnk_source_vertices));
+    pc_cnk_raw_supported=1;
     njPushMatrixEx();
     
     pCnk = (CHUNK_HEAD*)pModel->vlist;
@@ -1375,6 +1441,22 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
     lLightMax = pNaCnkCrntLighting->lLightMax;
     ulIndex = ((unsigned short*)&pCnk[1])[1];
 
+    /* Cache source-space geometry before the legacy VU working buffer transforms it. */
+    if(pc_cnk_source_vertices && pc_cnk_source_capacity>0) {
+        const unsigned short* header=(const unsigned short*)&pCnk[1];
+        const unsigned int base=header[0], source_count=header[1];
+        const float* source=&((const float*)&pCnk[1])[1];
+        unsigned int k;
+        if(base<=(unsigned int)pc_cnk_source_capacity && source_count<=(unsigned int)pc_cnk_source_capacity-base) {
+            for(k=0;k<source_count;k++,source+=6) {
+                PcCnkSourceVertex* dst=&pc_cnk_source_vertices[base+k];
+                dst->x=source[0]; dst->y=source[1]; dst->z=source[2];
+                dst->nx=source[3]; dst->ny=source[4]; dst->nz=source[5]; dst->valid=1;
+            }
+        }
+    }
+
+
     if (ulIndex >= 8 && pcCnkCvVnDirectionalOnly(pLightTop, lLightMax))
     {
         pcProcessed = pcCnkCvVnDirectionalBatch(fpCnk, pBuffer, ulIndex,
@@ -1486,6 +1568,7 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
 // 98.11% matching
 CHUNK_HEAD* njCnkCvVnPs2(CHUNK_HEAD* pCnk)
 {
+    pc_cnk_raw_supported=0; /* compressed VNX stream is not supported by this prototype */
     VU1_STRIP_BUF* pBuffer;
     unsigned int ulIndex;
     float* fpCnk;
@@ -1590,6 +1673,7 @@ CHUNK_HEAD* njCnkCvVnPs2(CHUNK_HEAD* pCnk)
 // 100% matching! 
 CHUNK_HEAD* njCnkCvVMod(CHUNK_HEAD* pCnk)
 {
+    pc_cnk_raw_supported=0; /* modifier/shadow geometry stays on the legacy path */
     VU1_STRIP_BUF* pBuffer;
     unsigned int ulIndex;
     float* fpCnk;
@@ -1851,6 +1935,8 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
     unsigned short* uspCnk;                                                        
     unsigned short usStrip;                                                      
     unsigned short pcIdx[64]; int pcN;
+    unsigned short native_indices[200];
+    unsigned int native_index_count;
     unsigned short usColorCalc2; // not from the debugging symbols
     void (*pVu1Func)(unsigned long, VU1_STRIP_BUF*, unsigned short, unsigned short); 
 
@@ -1897,6 +1983,7 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
     for ( ; usStrip; usStrip--)
     {
         pS = NaCnkStrBufTop;
+        native_index_count = 0;
         
         usClip = *uspCnk & 0x8000; 
         
@@ -1905,6 +1992,7 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
         uspCnk++;
         
         pcN = 0; pcIdx[pcN++] = *uspCnk;
+        native_indices[native_index_count++] = *uspCnk;
         pV = &pNaCnkVerBufTop[*uspCnk];
 
         uspCnk++;
@@ -1916,6 +2004,7 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
         pS++;
         
         pcIdx[pcN++] = *uspCnk;
+        native_indices[native_index_count++] = *uspCnk;
         pV = &pNaCnkVerBufTop[*uspCnk];
 
         uspCnk++;
@@ -1929,6 +2018,7 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
         for (usCnt = usMax - 2; usCnt; usCnt--) 
         {
             if (pcN < 64) pcIdx[pcN++] = *uspCnk;
+            native_indices[native_index_count++] = *uspCnk;
             pV = &pNaCnkVerBufTop[*uspCnk];
 
             uspCnk++;
@@ -1961,7 +2051,8 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
                           NaCnkStrBufTop[k].fU, NaCnkStrBufTop[k].fV, NaCnkStrBufTop[k].fIr, NaCnkStrBufTop[k].fIg, NaCnkStrBufTop[k].fIb);
             }
         }
-        pVu1Func(ulType, NaCnkStrBufTop, usMax, usClip | usColorCalc2);
+        if (!pcCnkSubmitNativeStrip(NaCnkStrBufTop,native_indices,NULL,usMax,usColorCalc2,ulType,pVu1Func))
+            pVu1Func(ulType,NaCnkStrBufTop,usMax,usClip|usColorCalc2);
     }
     
     return (CHUNK_HEAD*)uspCnk;
@@ -2015,7 +2106,10 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
     unsigned short usClip;                                                          
     unsigned short usColorCalc;                                                     
     void (*pVu1Func)(unsigned long, VU1_STRIP_BUF*, unsigned short, unsigned short); 
-    int sExit;                                                                    
+    int sExit;
+    unsigned short native_indices[60];
+    float native_uv[60][2];
+    unsigned int native_n;                                                                    
     unsigned long* ulpP;                                                          
     unsigned long ulVuflag; // needs use                                                  
     unsigned long vu1func_tag;                                                                                                                 
@@ -2086,6 +2180,7 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
                 unsigned int cflag;
 
                 cflag = 0x3F;
+                native_n = 0;
                 
                 ulpP = (unsigned long*)pS;
                 
@@ -2106,7 +2201,11 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
                     const unsigned int pc_csr = pcVuRoundEnter();
                     for (usCnt = usMax; usCnt; usCnt--, pS++) 
                     {
-                        pV = &pNaCnkVerBufTop[*uspCnk++];
+                        {
+                            unsigned short source_index=*uspCnk++;
+                            pV=&pNaCnkVerBufTop[source_index];
+                            native_indices[native_n]=source_index;
+                        }
                     
                         *(u_long128*)&pS->fVx = *(u_long128*)&pV->fVx;
                         *(u_long128*)&pS->fSx = *(u_long128*)&pV->fSx;
@@ -2114,6 +2213,9 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
                     
                         pS->fU = 0.0009775171f * *uspCnk++;
                         pS->fV = 0.0009775171f * *uspCnk++;
+                        native_uv[native_n][0]=pS->fU;
+                        native_uv[native_n][1]=pS->fV;
+                        native_n++;
                     
                         cflag &= _CVV(&pV->fVx);
                     }
@@ -2121,9 +2223,8 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
                 }
              
                 PC_CNK_COUNT(usMax, cflag != 0);
-                if (cflag == 0) 
-                {
-                    pVu1Func(ulType, (VU1_STRIP_BUF*)ulpP, usMax, usClip | usColorCalc);
+                if (!pcCnkSubmitNativeStrip(NaCnkStrBufTop,native_indices,native_uv,usMax,usColorCalc,ulType,pVu1Func)) {
+                    if (cflag == 0) pVu1Func(ulType,(VU1_STRIP_BUF*)ulpP,usMax,usClip|usColorCalc);
                 }
                
                 if (sExit == 0) 
@@ -2156,7 +2257,10 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
     unsigned short usClip;                                                          
     unsigned short usColorCalc;                                                     
     void (*pVu1Func)(unsigned long, VU1_STRIP_BUF*, unsigned short, unsigned short); 
-    int sExit;                                                                    
+    int sExit;
+    unsigned short native_indices[60];
+    float native_uv[60][2];
+    unsigned int native_n;                                                                    
     unsigned long* ulpP;                                                          
     unsigned long ulVuflag; // needs use                                                        
     unsigned long vu1func_tag;                                                                                                                 
@@ -2227,6 +2331,7 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
                 unsigned int cflag;
 
                 cflag = 0x3F;
+                native_n = 0;
                 
                 ulpP = (unsigned long*)pS;
                 
@@ -2247,7 +2352,11 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
                     const unsigned int pc_csr = pcVuRoundEnter();
                     for (usCnt = usMax; usCnt; usCnt--, pS++) 
                     {
-                        pV = &pNaCnkVerBufTop[*uspCnk++];
+                        {
+                            unsigned short source_index=*uspCnk++;
+                            pV=&pNaCnkVerBufTop[source_index];
+                            native_indices[native_n]=source_index;
+                        }
                     
                         *(u_long128*)&pS->fVx = *(u_long128*)&pV->fVx;
                         *(u_long128*)&pS->fSx = *(u_long128*)&pV->fSx;
@@ -2255,6 +2364,9 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
                     
                         pS->fU = 0.003921569f * *uspCnk++;
                         pS->fV = 0.003921569f * *uspCnk++;
+                        native_uv[native_n][0]=pS->fU;
+                        native_uv[native_n][1]=pS->fV;
+                        native_n++;
                     
                         cflag &= _CVV(&pV->fVx);
                     }
@@ -2262,9 +2374,8 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
                 }
              
                 PC_CNK_COUNT(usMax, cflag != 0);
-                if (cflag == 0) 
-                {
-                    pVu1Func(ulType, (VU1_STRIP_BUF*)ulpP, usMax, usClip | usColorCalc);
+                if (!pcCnkSubmitNativeStrip(NaCnkStrBufTop,native_indices,native_uv,usMax,usColorCalc,ulType,pVu1Func)) {
+                    if (cflag == 0) pVu1Func(ulType,(VU1_STRIP_BUF*)ulpP,usMax,usClip|usColorCalc);
                 }
                
                 if (sExit == 0) 

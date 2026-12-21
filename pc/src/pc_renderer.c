@@ -68,6 +68,19 @@ static int native_texture_count, native_texture_capacity;
 static float current_texture_width = 1.0f, current_texture_height = 1.0f;
 static int current_texture_function, current_texture_alpha = 1;
 
+typedef struct {
+    float x, y, z;
+    float nx, ny, nz;
+    float u, v;
+    float r, g, b, a;
+    float fog;
+} NativeModelGpuVertex;
+
+static GLuint model_program, model_vertex_array, model_vertex_buffer;
+static GLint model_u_model_view, model_u_target, model_u_projection, model_u_aspect, model_u_offset;
+static GLint model_u_near, model_u_far, model_u_texture, model_u_textured, model_u_fog_enabled;
+static GLint model_u_fog_color, model_u_alpha_test, model_u_z_float, model_u_z_quant;
+
 static GLuint framebuffer;
 static GLuint render_texture, render_texture_fbo;   /* copia reducida de la pantalla usada como textura */
 static GLuint render_copy_fbo;                     /* FBO reutilizable para copias GPU -> texturas dinamicas */
@@ -255,6 +268,34 @@ static unsigned perf_tex_uploads, perf_tex_kb, perf_draw_calls;
  * ver rama zfight-experimentos y coord/PLAN_ZFIGHT.md. */
 static int z_float = 0, z_quant = 1;
 
+
+static const char* model_vertex_shader =
+    "#version 330 core\n"
+    "layout(location=0) in vec3 aPosition;\n"
+    "layout(location=1) in vec3 aNormal;\n"
+    "layout(location=2) in vec2 aTexCoord;\n"
+    "layout(location=3) in vec4 aColor;\n"
+    "layout(location=4) in float aFog;\n"
+    "uniform mat4 uModelView; uniform vec2 uTarget; uniform float uProjection; uniform vec2 uAspect; uniform vec2 uOffset; uniform float uNear; uniform float uFar;\n"
+    "out vec4 vColor; out vec2 vTexCoord; out float vFog;\n"
+    "void main(){ vec4 p=uModelView*vec4(aPosition,1.0); float z=p.z;\n"
+    "  vec2 sp=vec2(p.x*uProjection*uAspect.x,p.y*uProjection*uAspect.y);\n"
+    "  float cx=sp.x*2.0/uTarget.x+(uOffset.x*2.0/uTarget.x-1.0)*z;\n"
+    "  float cy=z*(1.0-uOffset.y*2.0/uTarget.y)-sp.y*2.0/uTarget.y;\n"
+    "  float k=uFar/(uFar-uNear); float cz=2.0*(k*z-k*uNear)-z;\n"
+    "  gl_Position=vec4(cx,cy,cz,z); vColor=aColor; vTexCoord=aTexCoord; vFog=aFog;\n"
+    "  float keepNormal=dot(aNormal,aNormal); gl_Position.x += keepNormal*0.0; }\n";
+
+static const char* model_fragment_shader =
+    "#version 330 core\n"
+    "in vec4 vColor; in vec2 vTexCoord; in float vFog;\n"
+    "uniform sampler2D uTexture; uniform int uTextured; uniform int uFogEnabled; uniform vec3 uFogColor; uniform int uAlphaTest;\n"
+    "uniform int uZFloat; uniform int uZQuant;\n"
+    "out vec4 oColor;\n"
+    "void main(){ vec4 c=vColor; if(uTextured!=0)c*=texture(uTexture,vTexCoord); if(uAlphaTest!=0&&c.a<0.004)discard;\n"
+    "  if(uFogEnabled!=0)c.rgb=mix(uFogColor,c.rgb,clamp(vFog,0.0,1.0)); oColor=c;\n"
+    "  float zs=1.0-gl_FragCoord.z; if(uZQuant!=0)zs=floor(zs*65535.0+0.01)/65535.0; gl_FragDepth=(uZFloat!=0)?zs:1.0-zs; }\n";
+
 static GLuint compile_shader(GLenum type, const char* source)
 {
     GLuint shader = glCreateShader(type);
@@ -297,6 +338,35 @@ static GLuint create_program(void)
     if (!ok) {
         glGetProgramInfoLog(p, (GLsizei)sizeof(log), &length, log);
         pcLog("native renderer: program link failed: %.*s", (int)length, log);
+        return 0;
+    }
+    return p;
+}
+
+
+static GLuint create_model_program(void)
+{
+    GLuint vs=compile_shader(GL_VERTEX_SHADER,model_vertex_shader);
+    GLuint fs=compile_shader(GL_FRAGMENT_SHADER,model_fragment_shader);
+    GLuint p;
+    GLint ok=0;
+    GLchar log[2048];
+    GLsizei length=0;
+    if(!vs||!fs) return 0;
+    p=glCreateProgram();
+    if(!p) return 0;
+    glAttachShader(p,vs);
+    glAttachShader(p,fs);
+    glBindAttribLocation(p,0,"aPosition");
+    glBindAttribLocation(p,1,"aNormal");
+    glBindAttribLocation(p,2,"aTexCoord");
+    glBindAttribLocation(p,3,"aColor");
+    glBindAttribLocation(p,4,"aFog");
+    glLinkProgram(p);
+    glGetProgramiv(p,GL_LINK_STATUS,&ok);
+    if(!ok) {
+        glGetProgramInfoLog(p,(GLsizei)sizeof(log),&length,log);
+        pcLog("native model renderer: program link failed: %.*s",(int)length,log);
         return 0;
     }
     return p;
@@ -475,6 +545,7 @@ int pcRendererInit(int width, int height)
     line_quads = pcIniGetInt("line_quads", 0) != 0;
     pcLog("native renderer: line_quads=%d", line_quads);
     program = create_program();
+    model_program = create_model_program();
     z_float = pcIniGetInt("z_float", 0) != 0;
     z_quant = pcIniGetInt("z_quant", 1) != 0;
     pcLog("native renderer: z_float=%d z_quant=%d", z_float, z_quant);
@@ -489,7 +560,36 @@ int pcRendererInit(int width, int height)
         glUniform1i(glGetUniformLocation(program, "uZFloat"), z_float);
         glUniform1i(glGetUniformLocation(program, "uZQuant"), z_quant);
     }
-    if (!program) return 0;
+    if (!program || !model_program) return 0;
+
+    model_u_model_view = glGetUniformLocation(model_program,"uModelView");
+    model_u_target = glGetUniformLocation(model_program,"uTarget");
+    model_u_projection = glGetUniformLocation(model_program,"uProjection");
+    model_u_aspect = glGetUniformLocation(model_program,"uAspect");
+    model_u_offset = glGetUniformLocation(model_program,"uOffset");
+    model_u_near = glGetUniformLocation(model_program,"uNear");
+    model_u_far = glGetUniformLocation(model_program,"uFar");
+    model_u_texture = glGetUniformLocation(model_program,"uTexture");
+    model_u_textured = glGetUniformLocation(model_program,"uTextured");
+    model_u_fog_enabled = glGetUniformLocation(model_program,"uFogEnabled");
+    model_u_fog_color = glGetUniformLocation(model_program,"uFogColor");
+    model_u_alpha_test = glGetUniformLocation(model_program,"uAlphaTest");
+    model_u_z_float = glGetUniformLocation(model_program,"uZFloat");
+    model_u_z_quant = glGetUniformLocation(model_program,"uZQuant");
+
+    glGenVertexArrays(1,&model_vertex_array);
+    glBindVertexArray(model_vertex_array);
+    glGenBuffers(1,&model_vertex_buffer);
+    glBindBuffer(GL_ARRAY_BUFFER,model_vertex_buffer);
+    glBufferData(GL_ARRAY_BUFFER,(GLsizeiptr)(200u*sizeof(NativeModelGpuVertex)),NULL,GL_STREAM_DRAW);
+    glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(NativeModelGpuVertex),(void*)offsetof(NativeModelGpuVertex,x));
+    glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(NativeModelGpuVertex),(void*)offsetof(NativeModelGpuVertex,nx));
+    glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,sizeof(NativeModelGpuVertex),(void*)offsetof(NativeModelGpuVertex,u));
+    glVertexAttribPointer(3,4,GL_FLOAT,GL_FALSE,sizeof(NativeModelGpuVertex),(void*)offsetof(NativeModelGpuVertex,r));
+    glVertexAttribPointer(4,1,GL_FLOAT,GL_FALSE,sizeof(NativeModelGpuVertex),(void*)offsetof(NativeModelGpuVertex,fog));
+    glEnableVertexAttribArray(0); glEnableVertexAttribArray(1); glEnableVertexAttribArray(2);
+    glEnableVertexAttribArray(3); glEnableVertexAttribArray(4);
+    glBindVertexArray(0);
 
     u_target = glGetUniformLocation(program, "uTarget");
     u_projection = glGetUniformLocation(program, "uProjection");
@@ -547,6 +647,10 @@ void pcRendererShutdown(void)
 {
     batch_flush();
     if (!ready) return;
+    if (model_vertex_buffer) glDeleteBuffers(1,&model_vertex_buffer);
+    if (model_vertex_array) glDeleteVertexArrays(1,&model_vertex_array);
+    if (model_program) glDeleteProgram(model_program);
+    model_vertex_buffer=model_vertex_array=model_program=0;
     glDeleteBuffers(1, &vertex_buffer);
     glDeleteVertexArrays(1, &vertex_array);
     if (render_texture_fbo) glDeleteFramebuffers(1, &render_texture_fbo);
@@ -1443,6 +1547,77 @@ static void draw(const PcNativeVertex* v, int n, const PcNativeDrawState* state,
     if (z_int_hint && state && !state->z_int) { zi = *state; zi.z_int = 1; state = &zi; }
     if (state && ((state->blend && !state->immediate) || state->ot_queue) && active_target == TARGET_SCREEN) queue_transparent(v, n, state, topology);
     else draw_immediate(v, n, state, topology);
+}
+
+
+void pcRendererDrawModelStrip(const PcModelVertex* vertices, int count, const float model_view[16], const PcModelDrawState* state)
+{
+    float det;
+    GLenum front_face;
+    const GLuint target=(active_target==TARGET_MASK)?mask_framebuffer:framebuffer;
+    const PcModelDrawState empty={0,0,0,1,0};
+    if(!ready||!model_program||!model_vertex_array||!model_vertex_buffer||
+       !vertices||!model_view||count<3||count>200) return;
+    if(!state) state=&empty;
+
+    batch_flush();
+    gl_shadow_invalidate();
+    glBindFramebuffer(GL_FRAMEBUFFER,target);
+    glViewport(0,0,render_width,render_height);
+    glUseProgram(model_program);
+
+    glUniformMatrix4fv(model_u_model_view,1,GL_FALSE,model_view);
+    glUniform2f(model_u_target,(float)render_width,(float)render_height);
+    glUniform1f(model_u_projection,projection_value);
+    glUniform2f(model_u_aspect,aspect_w,aspect_h);
+    glUniform2f(model_u_offset,offset_x,offset_y);
+    glUniform1f(model_u_near,near_clip);
+    glUniform1f(model_u_far,far_clip);
+    glUniform1i(model_u_textured,state->textured&&state->texture!=0);
+    glUniform1i(model_u_texture,0);
+    glUniform1i(model_u_fog_enabled,state->fog&&global_fog_enabled);
+    glUniform3f(model_u_fog_color,global_fog_color[0],global_fog_color[1],global_fog_color[2]);
+    glUniform1i(model_u_alpha_test,1);
+    glUniform1i(model_u_z_float,z_float);
+    glUniform1i(model_u_z_quant,z_quant);
+
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(state->blend?GL_FALSE:GL_TRUE);
+    if(state->blend) {
+        glEnable(GL_BLEND);
+        glBlendColor(0.0f,0.0f,0.0f,gs_blend.fix);
+        glBlendEquationSeparate(gs_blend.equation,GL_FUNC_ADD);
+        glBlendFuncSeparate(gs_blend.src,gs_blend.dst,GL_ONE,GL_ZERO);
+    } else glDisable(GL_BLEND);
+
+    if(!state->two_sided) {
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_BACK);
+        det=model_view[0]*(model_view[5]*model_view[10]-model_view[9]*model_view[6])
+            -model_view[4]*(model_view[1]*model_view[10]-model_view[9]*model_view[2])
+            +model_view[8]*(model_view[1]*model_view[6]-model_view[5]*model_view[2]);
+        front_face=backface_culling_cw?GL_CW:GL_CCW;
+        if(det<0.0f) front_face=(front_face==GL_CW)?GL_CCW:GL_CW;
+        glFrontFace(front_face);
+    } else glDisable(GL_CULL_FACE);
+
+    if(scissor_enabled) {
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(scissor_rect[0],render_height-scissor_rect[1]-scissor_rect[3],scissor_rect[2],scissor_rect[3]);
+    } else glDisable(GL_SCISSOR_TEST);
+    if(state->textured&&state->texture!=0) {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D,state->texture);
+    }
+
+    glBindVertexArray(model_vertex_array);
+    glBindBuffer(GL_ARRAY_BUFFER,model_vertex_buffer);
+    glBufferData(GL_ARRAY_BUFFER,(GLsizeiptr)((size_t)count*sizeof(NativeModelGpuVertex)),vertices,GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLE_STRIP,0,count);
+    glBindVertexArray(0);
+    stat_immediate++;
+    stat_vertices+=(unsigned)count;
+    gl_shadow_invalidate();
 }
 
 void pcRendererDrawTriangleStrip(const PcNativeVertex* v, int n, const PcNativeDrawState* s)

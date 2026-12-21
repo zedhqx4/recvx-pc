@@ -12,6 +12,23 @@ typedef struct {
     float fog;                 /* fog visibility, 0..1 */
 } PcNativeVertex;
 
+/* Geometry-first model input. Positions and normals remain in model-local space. */
+typedef struct {
+    float x, y, z;
+    float nx, ny, nz;
+    float u, v;
+    float r, g, b, a;
+    float fog;
+} PcModelVertex;
+
+typedef struct {
+    unsigned int texture;
+    int textured;
+    int blend;
+    int two_sided;
+    int fog;
+} PcModelDrawState;
+
 typedef struct {
     unsigned int texture;
     float texture_width, texture_height;
@@ -84,6 +101,8 @@ typedef struct PcBlendEquation {
 /* Mezcla del contexto 1 (el resto de las superficies) y del contexto 2 (mascara de sombra fuera de pantalla). */
 void pcRendererSetBlend(const PcBlendEquation* equation);
 void pcRendererSetBlend2(const PcBlendEquation* equation);
+/* Geometry-first path: OpenGL applies model-view and projection to model-local vertices. */
+void pcRendererDrawModelStrip(const PcModelVertex* vertices, int count, const float model_view[16], const PcModelDrawState* state);
 void pcRendererDrawTriangleStrip(const PcNativeVertex* vertices, int count, const PcNativeDrawState* state);
 void pcRendererDrawTriangles(const PcNativeVertex* vertices, int count, const PcNativeDrawState* state);
 void pcRendererDrawPoints(const PcNativeVertex* vertices, int count, const PcNativeDrawState* state);
