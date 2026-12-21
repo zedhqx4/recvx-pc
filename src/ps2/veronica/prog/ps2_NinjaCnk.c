@@ -38,7 +38,7 @@ static void pcCnkCount(unsigned int verts, int culled)
 static VU1_STRIP_BUF* pNaCnkVerBufTop;
 static int iNaCnkVerBufMax;
 
-typedef struct { float x,y,z,nx,ny,nz; unsigned int generation; } PcCnkSourceVertex;
+typedef struct { float x,y,z,nx,ny,nz; unsigned int generation; unsigned char cpu_lighting_pending; } PcCnkSourceVertex;
 static PcCnkSourceVertex* pc_cnk_source_vertices;
 static int pc_cnk_source_capacity;
 static unsigned int pc_cnk_generation;
@@ -160,6 +160,82 @@ static int pcCnkSubmitNativeStrip(const VU1_STRIP_BUF* lit,const unsigned short*
     state.triangles=1;
     pcRendererDrawModelStrip(triangles,(int)triangle_count,(const float*)pNaMatMatrixStuckPtr[0],&state);
     return 1;
+}
+
+/* Restore legacy CPU lighting only when a strip cannot use the geometry-first GPU path.
+ * Standard Vn vertices are cached in model-local space, so fallback can reproduce njCnkCvVn's
+ * view-space light accumulation without paying that cost for native GPU-lit strips. */
+static void pcCnkEnsureCpuLightingForFallback(VU1_STRIP_BUF* lit,const unsigned short* indices,unsigned int count)
+{
+    const float* m;
+    unsigned int i;
+    int light_count;
+    const CNK_LIGHT* lights;
+    if(!pcCnkGpuLightingEnabled()||!lit||!indices||!pc_cnk_source_vertices||
+       !pNaCnkVerBufTop||!pNaMatMatrixStuckPtr||!pNaCnkCrntLighting) return;
+    m=pNaMatMatrixStuckPtr[0];
+    lights=pNaCnkCrntLighting->pLightTop;
+    light_count=pNaCnkCrntLighting->lLightMax;
+    for(i=0;i<count;i++) {
+        const unsigned int index=indices[i];
+        PcCnkSourceVertex* source;
+        float vsx,vsy,vsz,nx,ny,nz,r=0.0f,g=0.0f,b=0.0f;
+        int light;
+        if(index>=(unsigned int)pc_cnk_source_capacity) continue;
+        source=&pc_cnk_source_vertices[index];
+        if(source->generation!=pc_cnk_generation||!source->cpu_lighting_pending) continue;
+
+        vsx=m[12]+(m[0]*source->x)+(m[4]*source->y)+(m[8]*source->z);
+        vsy=m[13]+(m[1]*source->x)+(m[5]*source->y)+(m[9]*source->z);
+        vsz=m[14]+(m[2]*source->x)+(m[6]*source->y)+(m[10]*source->z);
+        nx=(m[0]*source->nx)+(m[4]*source->ny)+(m[8]*source->nz);
+        ny=(m[1]*source->nx)+(m[5]*source->ny)+(m[9]*source->nz);
+        nz=(m[2]*source->nx)+(m[6]*source->ny)+(m[10]*source->nz);
+
+        if(lights) for(light=0;light<light_count;light++) {
+            const CNK_LIGHT* lp=&lights[light];
+            float d;
+            if(lp->ulState==0) continue;
+            if(lp->ulMode==0) {
+                d=(nx*lp->fCx)+(ny*lp->fCy)+(nz*lp->fCz);
+                if(d<=0.0f) continue;
+                d*=lp->fI;
+            } else {
+                float dx=lp->fCx-vsx,dy=lp->fCy-vsy,dz=lp->fCz-vsz;
+                float d2=(dx*dx)+(dy*dy)+(dz*dz);
+                float inv;
+                if(!(lp->fFarRR>d2)) continue;
+                inv=njInvertSqrt(d2);
+                dx*=inv; dy*=inv; dz*=inv;
+                d=(nx*dx)+(ny*dy)+(nz*dz);
+                if(d<=0.0f) continue;
+                if(lp->fNearRR<d2) d*=lp->fNearRR/d2;
+            }
+            r+=d*lp->fR;
+            g+=d*lp->fG;
+            b+=d*lp->fB;
+        }
+
+        /* Cache the recovered result in the vertex buffer so later fallback strips reuse it. */
+        pNaCnkVerBufTop[index].fIr=r;
+        pNaCnkVerBufTop[index].fIg=g;
+        pNaCnkVerBufTop[index].fIb=b;
+        lit[i].fIr=r;
+        lit[i].fIg=g;
+        lit[i].fIb=b;
+        source->cpu_lighting_pending=0;
+    }
+}
+
+/* A different vertex decoder may overwrite a range of pNaCnkVerBufTop. Do not apply a
+ * pending standard-Vn fallback calculation to vertices produced by that other decoder. */
+static void pcCnkInvalidatePendingLighting(unsigned int base,unsigned int count)
+{
+    unsigned int i;
+    if(!pc_cnk_source_vertices||base>=(unsigned int)pc_cnk_source_capacity) return;
+    if(count>(unsigned int)pc_cnk_source_capacity-base) count=(unsigned int)pc_cnk_source_capacity-base;
+    for(i=0;i<count;i++)
+        pc_cnk_source_vertices[base+i].cpu_lighting_pending=0;
 }
 
 static VU1_STRIP_BUF NaCnkStrBufTop[200];
@@ -1456,6 +1532,7 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
     const CNK_LIGHT* pLightTop;
     int lLightMax;
     int lLightCnt;
+    int skip_cpu_lighting = 0;
     unsigned int pcProcessed;
     float fI;             
     float fR;              
@@ -1519,21 +1596,26 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
         const float* source=&((const float*)&pCnk[1])[1];
         unsigned int k;
         if(base<=(unsigned int)pc_cnk_source_capacity && source_count<=(unsigned int)pc_cnk_source_capacity-base) {
+            skip_cpu_lighting=pcCnkNativeEnabled()&&pcCnkGpuLightingEnabled();
             for(k=0;k<source_count;k++,source+=6) {
                 PcCnkSourceVertex* dst=&pc_cnk_source_vertices[base+k];
                 dst->x=source[0]; dst->y=source[1]; dst->z=source[2];
-                dst->nx=source[3]; dst->ny=source[4]; dst->nz=source[5]; dst->generation=pc_cnk_generation;
+                dst->nx=source[3]; dst->ny=source[4]; dst->nz=source[5];
+                dst->generation=pc_cnk_generation;
+                dst->cpu_lighting_pending=(unsigned char)(skip_cpu_lighting!=0);
             }
         }
     }
 
-
-    if (ulIndex >= 8 && pcCnkCvVnDirectionalOnly(pLightTop, lLightMax))
+    /* SIMD still fills position, projection, fog and normal-Z. Passing no lights avoids
+     * the old CPU accumulation while preserving data used by clipping and Single culling. */
+    if (ulIndex >= 8 && (skip_cpu_lighting || pcCnkCvVnDirectionalOnly(pLightTop, lLightMax)))
     {
         pcProcessed = pcCnkCvVnDirectionalBatch(fpCnk, pBuffer, ulIndex,
                                                 pNaMatMatrixStuckPtr[0], _nj_screen_.dist,
                                                 fNaViwAspectW, fNaViwAspectH,
-                                                pLightTop, lLightMax);
+                                                skip_cpu_lighting ? NULL : pLightTop,
+                                                skip_cpu_lighting ? 0 : lLightMax);
         fpCnk += pcProcessed * 6;
         pBuffer += pcProcessed;
         ulIndex -= pcProcessed;
@@ -1578,8 +1660,8 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
         pBuffer->fNz = f28;
 
         pLightPtr = (CNK_LIGHT*)pLightTop;
-        
-        for (lLightCnt = lLightMax; lLightCnt != 0; lLightCnt--, pLightPtr++) 
+
+        if (!skip_cpu_lighting) for (lLightCnt = lLightMax; lLightCnt != 0; lLightCnt--, pLightPtr++) 
         {
             if (pLightPtr->ulState != 0)
             {
@@ -1715,6 +1797,7 @@ CHUNK_HEAD* njCnkCvVnPs2(CHUNK_HEAD* pCnk)
     fpCnk = (float*)&pCnk[1];
     fpCnk += 14;
     pBuffer = &pNaCnkVerBufTop[*(unsigned short*)&pCnk[0]];
+    pcCnkInvalidatePendingLighting((unsigned int)(pBuffer-pNaCnkVerBufTop),ulIndex);
 
     njSetMatrixCN(pNaMatMatrixStuckPtr);
 
@@ -1760,6 +1843,7 @@ CHUNK_HEAD* njCnkCvVMod(CHUNK_HEAD* pCnk)
     pBuffer = &pNaCnkVerBufTop[((unsigned short*)&pCnk[1])[0]];
     
     ulIndex = ((unsigned short*)&pCnk[1])[1];
+    pcCnkInvalidatePendingLighting((unsigned int)(pBuffer-pNaCnkVerBufTop),ulIndex);
     
     fpCnk = &((float*)&pCnk[1])[1];
 
@@ -2122,8 +2206,10 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
                           NaCnkStrBufTop[k].fU, NaCnkStrBufTop[k].fV, NaCnkStrBufTop[k].fIr, NaCnkStrBufTop[k].fIg, NaCnkStrBufTop[k].fIb);
             }
         }
-        if (!pcCnkSubmitNativeStrip(NaCnkStrBufTop,native_indices,NULL,usMax,usColorCalc2,ulType,pVu1Func))
+        if (!pcCnkSubmitNativeStrip(NaCnkStrBufTop,native_indices,NULL,usMax,usColorCalc2,ulType,pVu1Func)) {
+            pcCnkEnsureCpuLightingForFallback(NaCnkStrBufTop,native_indices,usMax);
             pVu1Func(ulType,NaCnkStrBufTop,usMax,usClip|usColorCalc2);
+        }
     }
     
     return (CHUNK_HEAD*)uspCnk;
@@ -2295,7 +2381,10 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
              
                 PC_CNK_COUNT(usMax, cflag != 0);
                 if (!pcCnkSubmitNativeStrip(NaCnkStrBufTop,native_indices,native_uv,usMax,usColorCalc,ulType,pVu1Func)) {
-                    if (cflag == 0) pVu1Func(ulType,(VU1_STRIP_BUF*)ulpP,usMax,usClip|usColorCalc);
+                    if (cflag == 0) {
+                        pcCnkEnsureCpuLightingForFallback(NaCnkStrBufTop,native_indices,usMax);
+                        pVu1Func(ulType,(VU1_STRIP_BUF*)ulpP,usMax,usClip|usColorCalc);
+                    }
                 }
                
                 if (sExit == 0) 
@@ -2446,7 +2535,10 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
              
                 PC_CNK_COUNT(usMax, cflag != 0);
                 if (!pcCnkSubmitNativeStrip(NaCnkStrBufTop,native_indices,native_uv,usMax,usColorCalc,ulType,pVu1Func)) {
-                    if (cflag == 0) pVu1Func(ulType,(VU1_STRIP_BUF*)ulpP,usMax,usClip|usColorCalc);
+                    if (cflag == 0) {
+                        pcCnkEnsureCpuLightingForFallback(NaCnkStrBufTop,native_indices,usMax);
+                        pVu1Func(ulType,(VU1_STRIP_BUF*)ulpP,usMax,usClip|usColorCalc);
+                    }
                 }
                
                 if (sExit == 0) 
