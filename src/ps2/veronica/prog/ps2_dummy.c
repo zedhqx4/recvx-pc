@@ -912,10 +912,6 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     int textured = (prim & PC_PRIM_TME) != 0;
     int blend = (prim & PC_PRIM_ABE) != 0;
 
-    assembled = (PcNativeVertex*)pcScratch(0, (size_t)count * 3u * sizeof(*assembled));
-    if (assembled == NULL)
-        return;
-
     memset(&state, 0, sizeof(state));
     state.texture = texture;
     state.texture_width = tex_width;
@@ -945,6 +941,7 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     }
 
     if (mode->ot == PC_OT_PER_TRIANGLE && blend && topology == 4 && count > 3 && ViewType < 3 && ((count * 3) - 6) < 167) {
+        PcNativeVertex triangle[3];
         /* Ps2AddPrim3DExI: cada triangulo de la tira es un item del OT con su propia Z */
         for (i = 2; i < count; i++) {
             const float z0 = gs_z[i - 2], z1 = gs_z[i - 1], z2 = gs_z[i];
@@ -957,14 +954,14 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
             else
                 state.ot_z = fmaxf(fmaxf(z0, z1), z2);
             if (i & 1u) {
-                assembled[0] = vertices[i - 1];
-                assembled[1] = vertices[i - 2];
+                triangle[0] = vertices[i - 1];
+                triangle[1] = vertices[i - 2];
             } else {
-                assembled[0] = vertices[i - 2];
-                assembled[1] = vertices[i - 1];
+                triangle[0] = vertices[i - 2];
+                triangle[1] = vertices[i - 1];
             }
-            assembled[2] = vertices[i];
-            pcRendererDrawTriangles(assembled, 3, &state);
+            triangle[2] = vertices[i];
+            pcRendererDrawTriangles(triangle, 3, &state);
         }
         goto done;
     }
@@ -984,6 +981,9 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
         goto done;
     }
 
+    assembled = (PcNativeVertex*)pcScratch(0, (size_t)count * 3u * sizeof(*assembled));
+    if (assembled == NULL)
+        goto done;
     n = pcAssemblePrepared(vertices, kick, count, topology, assembled);
     if (n == 0)
         goto done;
