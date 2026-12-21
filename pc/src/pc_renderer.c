@@ -80,6 +80,7 @@ static int active_target = TARGET_SCREEN;
 static GLuint vertex_array;
 static GLuint vertex_buffer;
 static GLuint program;
+static GLuint frontface_program;
 static GLint u_target, u_projection, u_aspect, u_offset, u_near, u_far;
 static GLint u_textured, u_texture, u_fog_enabled, u_fog_color, u_alpha_test, u_alpha_ref;
 static GLint u_uv_clamp, u_uv_clamp_on, u_ui_premul;
@@ -142,7 +143,8 @@ static const char* vertex_shader =
     "uniform vec2 uTarget; uniform float uProjection; uniform vec2 uAspect; uniform vec2 uOffset;\n"
     "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize; uniform int uModelPrecise; uniform int uZInt;\n"
     /* La GS interpola color y niebla linealmente en pantalla (sin correccion de perspectiva); solo ST lleva Q */
-    "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ;\n"
+    "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ;
+    noperspective out vec4 gColor; out vec2 gTexCoord; noperspective out float gFog; out float gQ;\n"
     "void main(){\n"
     /* uScreenSpace==3: vertices CRUDOS de la VU1. Mismas operaciones, en el mismo orden, que pcSubmitStrip3D en la CPU
      * (ruta CPU de los sprites): XYZ2 es punto fijo 12.4 (FTOI4 trunca a 1/16 de pixel), el Z de la GS es entero de 16 bits afin
@@ -154,8 +156,8 @@ static const char* vertex_shader =
     "    float depth=clamp(1.0-zc/65535.0,0.0,1.0);\n"
     "    vec2 p=((uModelPrecise!=0)?aViewPosition.xy:floor(aViewPosition.xy*16.0)/16.0)-vec2(1728.0,1808.0);\n"
     "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
-    "    vColor=vec4(c.rgb/255.0,min(c.a/128.0,1.0));\n"
-    "    vTexCoord=aTexCoord/q*uTextureSize; vFog=floor(clamp(aFog,0.0,255.0))/255.0; vQ=q;\n"
+    "    vColor=vec4(c.rgb/255.0,min(c.a/128.0,1.0)); gColor=vColor;\n"
+    "    vTexCoord=aTexCoord/q*uTextureSize; vFog=floor(clamp(aFog,0.0,255.0))/255.0; vQ=q; gTexCoord=vTexCoord; gFog=vFog; gQ=vQ;\n"
     "    float w=1.0/q; vec2 n=vec2(p.x/uTarget.x*2.0-1.0, 1.0-p.y/uTarget.y*2.0);\n"
     "    gl_Position=vec4(n*w,(depth*2.0-1.0)*w,w); return; }\n"
     /* uScreenSpace==4: registros crudos del empaquetador del EE (pcSubmitPrepared3D). Misma conversion que su ruta CPU: XY = (int)(X*16)/16
@@ -167,10 +169,10 @@ static const char* vertex_shader =
     "    float depth=clamp(1.0-gz/65535.0,0.0,1.0);\n"
     "    vec2 p=((uModelPrecise!=0)?aViewPosition.xy:trunc(aViewPosition.xy*16.0)/16.0)-vec2(1728.0,1808.0);\n"
     "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
-    "    vColor=vec4(clamp(c.rgb/255.0,0.0,1.0),clamp(c.a/128.0,0.0,1.0));\n"
-    "    vTexCoord=aTexCoord*uTextureSize; vFog=floor(clamp(aFog,0.0,255.0))/255.0; vQ=aQ;\n"
+    "    vColor=vec4(clamp(c.rgb/255.0,0.0,1.0),clamp(c.a/128.0,0.0,1.0)); gColor=vColor;\n"
+    "    vTexCoord=aTexCoord*uTextureSize; vFog=floor(clamp(aFog,0.0,255.0))/255.0; vQ=aQ; gTexCoord=vTexCoord; gFog=vFog; gQ=vQ;\n"
     "    gl_Position=vec4(p.x/uTarget.x*2.0-1.0, 1.0-p.y/uTarget.y*2.0, depth*2.0-1.0, 1.0); return; }\n"
-    "  vColor=aColor; vTexCoord=aTexCoord; vFog=aFog; vQ=aQ;\n"
+    "  vColor=aColor; vTexCoord=aTexCoord; vFog=aFog; vQ=aQ; gColor=vColor; gTexCoord=vTexCoord; gFog=vFog; gQ=vQ;\n"
     /* uScreenSpace==2 (modelos 3D): x,y en pixeles, z = profundidad GS sin recortar, q = 1/w. Coordenadas homogeneas
      * (x*w, y*w, z*w, w): la GPU recorta contra cercano/lejano y los lados sin generar poligonos de scissor, y UV, Z y
      * color salen como los de la GS. w>0 al frente (q>0), un vertice con q<=0 queda detras de la camara. */
@@ -187,15 +189,34 @@ static const char* vertex_shader =
     "  gl_Position=vec4(cx,cy,cz,z);\n"
     "}\n";
 
+static const char* frontface_geometry_shader =
+    "#version 330 core\\n"
+    "layout(triangles) in;\\n"
+    "layout(triangle_strip, max_vertices=3) out;\\n"
+    "noperspective in vec4 vColor[]; in vec2 vTexCoord[]; noperspective in float vFog[]; in float vQ[];\\n"
+    "noperspective out vec4 gColor; out vec2 gTexCoord; noperspective out float gFog; out float gQ;\\n"
+    "uniform int uScreenSpace;\\n"
+    "void emit_source_vertex(int i){ gl_Position=gl_in[i].gl_Position; gColor=vColor[i]; gTexCoord=vTexCoord[i]; gFog=vFog[i]; gQ=vQ[i]; EmitVertex(); }\\n"
+    "void main(){ int b=1; int c=2;\\n"
+    "  if(uScreenSpace!=1 && gl_in[0].gl_Position.w>1e-8 && gl_in[1].gl_Position.w>1e-8 && gl_in[2].gl_Position.w>1e-8){\\n"
+    "    vec2 p0=gl_in[0].gl_Position.xy/gl_in[0].gl_Position.w;\\n"
+    "    vec2 p1=gl_in[1].gl_Position.xy/gl_in[1].gl_Position.w;\\n"
+    "    vec2 p2=gl_in[2].gl_Position.xy/gl_in[2].gl_Position.w;\\n"
+    "    float area=(p1.x-p0.x)*(p2.y-p0.y)-(p1.y-p0.y)*(p2.x-p0.x);\\n"
+    "    if(area<0.0){ b=2; c=1; }\\n"
+    "  }\\n"
+    "  emit_source_vertex(0); emit_source_vertex(b); emit_source_vertex(c); EndPrimitive();\\n"
+    "}\\n";
+
 static const char* fragment_shader =
     "#version 330 core\n"
-    "noperspective in vec4 vColor; in vec2 vTexCoord; noperspective in float vFog; in float vQ;\n"
+    "noperspective in vec4 gColor; in vec2 gTexCoord; noperspective in float gFog; in float gQ;\n"
     "uniform sampler2D uTexture; uniform int uTextured; uniform int uFogEnabled;\n"
     "uniform vec4 uUvClamp; uniform int uUvClampOn, uUiPremul;\n"
     "uniform vec3 uFogColor; uniform int uAlphaTest; uniform float uAlphaRef; uniform vec2 uTextureSize; uniform int uTextureFunction, uTextureAlpha, uTexturePerspective, uScreenSpace, uAlphaPass, uGsIntMod, uGsIntFog, uZFloat, uZQuant;\n"
     "uniform int uFrontFacingDebug;\n"
     "out vec4 oColor;\n"
-    "void main(){ vec4 c=vColor; if(uTextured!=0){ vec2 uv=vTexCoord; if(uScreenSpace!=0 && uTexturePerspective!=0)uv/=max(vQ,0.000001); if(uUvClampOn!=0)uv=clamp(uv,uUvClamp.xy,uUvClamp.zw); vec4 t;\n"
+    "void main(){ vec4 c=gColor; if(uTextured!=0){ vec2 uv=gTexCoord; if(uScreenSpace!=0 && uTexturePerspective!=0)uv/=max(gQ,0.000001); if(uUvClampOn!=0)uv=clamp(uv,uUvClamp.xy,uUvClamp.zw); vec4 t;\n"
     /* Filtro bilineal premultiplicado (piezas 2D con ui_premul): GL mezcla RGB y alfa por separado, asi que junto a un texel alfa 0 con RGB negro
      * una linea clara se oscurece como (1-t)^2 en vez de (1-t) y sale un halo al ampliar. Ponderando el color por el alfa de cada texel el borde
      * queda como en un emulador DC/GC; en el centro de un texel (1x) el resultado es identico al de texture(). */
@@ -220,9 +241,9 @@ static const char* fragment_shader =
     /* Niebla de la GS en enteros: C = (F*Cs + (255-F)*FOGCOL) >> 8 con Cs, F y FOGCOL de 8 bits (Cs ya saturado). Es 255/256 de la
      * mezcla "real" con truncado: F=0 da floor(255*FOGCOL/256) = FOGCOL-1 (la GS pinta (17,17,27) con FOGCOL (18,18,28)) y hasta con
      * F=255 resta 1. En escenas oscuras ese escalon se ve como brillo/negros distintos y como siluetas de lo totalmente nublado. */
-    "  if(uFogEnabled!=0){ if(uGsIntFog!=0){ vec3 cs=clamp(floor(c.rgb*255.0+0.001),0.0,255.0); float F=floor(clamp(vFog,0.0,1.0)*255.0+0.001); vec3 fc=floor(uFogColor*255.0+0.001);\n"
+    "  if(uFogEnabled!=0){ if(uGsIntFog!=0){ vec3 cs=clamp(floor(c.rgb*255.0+0.001),0.0,255.0); float F=floor(clamp(gFog,0.0,1.0)*255.0+0.001); vec3 fc=floor(uFogColor*255.0+0.001);\n"
     "      c.rgb=floor((F*cs+(255.0-F)*fc)/256.0)/255.0; }\n"
-    "    else c.rgb=mix(uFogColor,clamp(c.rgb,0.0,1.0),clamp(vFog,0.0,1.0)); }\n"
+    "    else c.rgb=mix(uFogColor,clamp(c.rgb,0.0,1.0),clamp(gFog,0.0,1.0)); }\n"
     "  if(uFrontFacingDebug!=0 && uScreenSpace!=1) c=gl_FrontFacing?vec4(0.0,1.0,0.0,1.0):vec4(1.0,0.0,0.0,1.0);\n"
     "  oColor=c;\n"
     /* El Z-buffer de la GS es PSMZ16 (ZBUF_1 = PSMCT16S/Z16): el Z interpolado se guarda entero de 16 bits (sz = 0..65535). Dos
@@ -239,6 +260,7 @@ static int model_precise;
 static int frontface_debug;
 static int frontface_cull;
 static int frontface_winding;
+static int frontface_reorient;
 /* INI line_quads=1 (opt-in): las lineas 2D (grid del mapa, marcos, calibradores) se dibujan como un rectangulo de 1 pixel de juego de ancho
  * (640x480) en vez de GL_LINES. GL_LINES mide siempre 1 pixel del buffer: a escala de render N la linea queda N veces mas fina y
  * se ve tenue (el grid del mapa). La Dreamcast no tiene primitiva de linea (PowerVR dibuja triangulos/quads), asi que su linea
@@ -302,6 +324,78 @@ static GLuint create_program(void)
         return 0;
     }
     return p;
+}
+
+
+static GLuint create_frontface_program(void)
+{
+    GLuint vs = compile_shader(GL_VERTEX_SHADER, vertex_shader);
+    GLuint gs = compile_shader(GL_GEOMETRY_SHADER, frontface_geometry_shader);
+    GLuint fs = compile_shader(GL_FRAGMENT_SHADER, fragment_shader);
+    GLuint p = 0;
+    GLint ok = 0;
+    GLchar log[2048];
+    GLsizei length = 0;
+
+    if (!vs || !gs || !fs)
+        goto done;
+    p = glCreateProgram();
+    if (!p) goto done;
+    glAttachShader(p, vs);
+    glAttachShader(p, gs);
+    glAttachShader(p, fs);
+    glBindAttribLocation(p, 0, "aViewPosition");
+    glBindAttribLocation(p, 1, "aColor");
+    glBindAttribLocation(p, 2, "aTexCoord");
+    glBindAttribLocation(p, 3, "aFog");
+    glLinkProgram(p);
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        glGetProgramInfoLog(p, (GLsizei)sizeof(log), &length, log);
+        pcLog("native renderer: frontface program link failed: %.*s", (int)length, log);
+        glDeleteProgram(p);
+        p = 0;
+    }
+
+done:
+    if (vs) glDeleteShader(vs);
+    if (gs) glDeleteShader(gs);
+    if (fs) glDeleteShader(fs);
+    return p;
+}
+
+static void set_program_uniform_locations(GLuint p)
+{
+    u_target = glGetUniformLocation(p, "uTarget");
+    u_projection = glGetUniformLocation(p, "uProjection");
+    u_aspect = glGetUniformLocation(p, "uAspect");
+    u_offset = glGetUniformLocation(p, "uOffset");
+    u_near = glGetUniformLocation(p, "uNear");
+    u_far = glGetUniformLocation(p, "uFar");
+    u_textured = glGetUniformLocation(p, "uTextured");
+    u_texture = glGetUniformLocation(p, "uTexture");
+    u_fog_enabled = glGetUniformLocation(p, "uFogEnabled");
+    u_fog_color = glGetUniformLocation(p, "uFogColor");
+    u_alpha_test = glGetUniformLocation(p, "uAlphaTest");
+    u_alpha_ref = glGetUniformLocation(p, "uAlphaRef");
+    u_screen_space = glGetUniformLocation(p, "uScreenSpace");
+    u_uv_clamp = glGetUniformLocation(p, "uUvClamp");
+    u_uv_clamp_on = glGetUniformLocation(p, "uUvClampOn");
+    u_ui_premul = glGetUniformLocation(p, "uUiPremul");
+    u_zbuf = glGetUniformLocation(p, "uZbuf");
+    u_z_int = glGetUniformLocation(p, "uZInt");
+    u_texture_size = glGetUniformLocation(p, "uTextureSize");
+    u_texture_function = glGetUniformLocation(p, "uTextureFunction");
+    u_texture_alpha = glGetUniformLocation(p, "uTextureAlpha");
+    u_texture_perspective = glGetUniformLocation(p, "uTexturePerspective");
+    u_alpha_pass = glGetUniformLocation(p, "uAlphaPass");
+
+    glUniform1i(glGetUniformLocation(p, "uModelPrecise"), model_precise);
+    glUniform1i(glGetUniformLocation(p, "uGsIntMod"), gs_int_mod);
+    glUniform1i(glGetUniformLocation(p, "uGsIntFog"), gs_int_fog);
+    glUniform1i(glGetUniformLocation(p, "uZFloat"), z_float);
+    glUniform1i(glGetUniformLocation(p, "uZQuant"), z_quant);
+    glUniform1i(glGetUniformLocation(p, "uFrontFacingDebug"), frontface_debug);
 }
 
 /* Sombra del estado GL que apply_state fija en cada draw. En escenas de ~550 tiras por frame, 15-20 llamadas GL por tira
@@ -464,8 +558,9 @@ int pcRendererInit(int width, int height)
     frontface_debug = pcIniGetInt("frontface_debug", 0) != 0;
     frontface_cull = pcIniGetInt("frontface_cull", 0) != 0;
     frontface_winding = pcIniGetInt("frontface_winding", 0) != 0;
-    if (frontface_debug || frontface_cull)
-        pcLog("native renderer: frontface_debug=%d frontface_cull=%d frontface_winding=%s (3D; CCW=0 CW=1)", frontface_debug, frontface_cull, frontface_winding ? "CW" : "CCW");
+    frontface_reorient = pcIniGetInt("frontface_reorient", 0) != 0;
+    if (frontface_debug || frontface_cull || frontface_reorient)
+        pcLog("native renderer: frontface_debug=%d frontface_cull=%d frontface_winding=%s frontface_reorient=%d", frontface_debug, frontface_cull, frontface_winding ? "CW" : "CCW", frontface_reorient);
     burst_ot_only = pcIniGetInt("burst_ot_only", 0) != 0;
     burst_every = pcIniGetInt("burst_every", 1);
     if (burst_every < 1) burst_every = 1;
@@ -476,47 +571,24 @@ int pcRendererInit(int width, int height)
     pcLog("native renderer: model_precise=%d", model_precise);
     line_quads = pcIniGetInt("line_quads", 0) != 0;
     pcLog("native renderer: line_quads=%d", line_quads);
-    program = create_program();
     z_float = pcIniGetInt("z_float", 0) != 0;
     z_quant = pcIniGetInt("z_quant", 1) != 0;
     pcLog("native renderer: z_float=%d z_quant=%d", z_float, z_quant);
     gs_int_mod = pcIniGetInt("gs_int_mod", 0) != 0;
     gs_int_fog = pcIniGetInt("gs_int_fog", 0) != 0;
     pcLog("native renderer: gs_int_mod=%d gs_int_fog=%d", gs_int_mod, gs_int_fog);
-    if (program) {
-        glUseProgram(program);
-        glUniform1i(glGetUniformLocation(program, "uModelPrecise"), model_precise);
-        glUniform1i(glGetUniformLocation(program, "uGsIntMod"), gs_int_mod);
-        glUniform1i(glGetUniformLocation(program, "uGsIntFog"), gs_int_fog);
-        glUniform1i(glGetUniformLocation(program, "uZFloat"), z_float);
-        glUniform1i(glGetUniformLocation(program, "uZQuant"), z_quant);
-        glUniform1i(glGetUniformLocation(program, "uFrontFacingDebug"), frontface_debug);
+    program = create_program();
+    if (frontface_reorient) {
+        frontface_program = create_frontface_program();
+        if (!frontface_program) {
+            frontface_reorient = 0;
+            pcLog("native renderer: frontface_reorient requested but geometry program failed; disabled");
+        }
     }
     if (!program) return 0;
+    glUseProgram(program);
+    set_program_uniform_locations(program);
 
-    u_target = glGetUniformLocation(program, "uTarget");
-    u_projection = glGetUniformLocation(program, "uProjection");
-    u_aspect = glGetUniformLocation(program, "uAspect");
-    u_offset = glGetUniformLocation(program, "uOffset");
-    u_near = glGetUniformLocation(program, "uNear");
-    u_far = glGetUniformLocation(program, "uFar");
-    u_textured = glGetUniformLocation(program, "uTextured");
-    u_texture = glGetUniformLocation(program, "uTexture");
-    u_fog_enabled = glGetUniformLocation(program, "uFogEnabled");
-    u_fog_color = glGetUniformLocation(program, "uFogColor");
-    u_alpha_test = glGetUniformLocation(program, "uAlphaTest");
-    u_alpha_ref = glGetUniformLocation(program, "uAlphaRef");
-    u_screen_space = glGetUniformLocation(program, "uScreenSpace");
-    u_uv_clamp = glGetUniformLocation(program, "uUvClamp");
-    u_uv_clamp_on = glGetUniformLocation(program, "uUvClampOn");
-    u_ui_premul = glGetUniformLocation(program, "uUiPremul");
-    u_zbuf = glGetUniformLocation(program, "uZbuf");
-    u_z_int = glGetUniformLocation(program, "uZInt");
-    u_texture_size = glGetUniformLocation(program, "uTextureSize");
-    u_texture_function = glGetUniformLocation(program, "uTextureFunction");
-    u_texture_alpha = glGetUniformLocation(program, "uTextureAlpha");
-    u_texture_perspective = glGetUniformLocation(program, "uTexturePerspective");
-    u_alpha_pass = glGetUniformLocation(program, "uAlphaPass");
     glGenVertexArrays(1, &vertex_array);
     glBindVertexArray(vertex_array);
     glGenBuffers(1, &vertex_buffer);
@@ -967,9 +1039,11 @@ typedef struct {
 static UniformCache uniform_cache;
 static int uniform_cache_valid;
 
-static void apply_state(const PcNativeDrawState* st)
+static void apply_state(const PcNativeDrawState* st, GLenum topology)
 {
     int sv;   /* la sombra es fiable en esta llamada */
+    int use_frontface_program;
+    GLuint draw_program;
     PcNativeDrawState d;
     sv = gls.valid;
     if (!st) {
@@ -978,6 +1052,9 @@ static void apply_state(const PcNativeDrawState* st)
         d.depth_write = 1;
         st = &d;
     }
+    use_frontface_program = frontface_reorient && st->screen_space != 1 &&
+        (topology == GL_TRIANGLES || topology == GL_TRIANGLE_STRIP);
+    draw_program = use_frontface_program ? frontface_program : program;
 
     {
         const GLuint want_fbo = (active_target == TARGET_MASK) ? mask_framebuffer : framebuffer;
@@ -1032,7 +1109,7 @@ static void apply_state(const PcNativeDrawState* st)
     }
     {
         const int is_3d = st->screen_space != 1;
-        const GLenum winding = (is_3d && frontface_winding) ? GL_CW : GL_CCW;
+        const GLenum winding = (is_3d && !frontface_reorient && frontface_winding) ? GL_CW : GL_CCW;
         const int cull = (frontface_cull && is_3d) || (!(frontface_debug && is_3d) && st->cull_backfaces != 0);
         glFrontFace(winding);
         if (!sv || gls.cull != cull) {
@@ -1058,7 +1135,12 @@ static void apply_state(const PcNativeDrawState* st)
         gls.scissor = 0;
     }
 
-    if (!sv || gls.program != program) { glUseProgram(program); gls.program = program; }
+    if (!sv || gls.program != draw_program) {
+        glUseProgram(draw_program);
+        gls.program = draw_program;
+        set_program_uniform_locations(draw_program);
+        uniform_cache_valid = 0;
+    }
     gls.valid = 1;
     {
         /* Los uniformes pertenecen al programa: solo se suben los que cambian respecto al draw anterior
@@ -1137,7 +1219,7 @@ static PcNativeDrawState batch_state;
 
 static void emit_draw_impl(const NativeGpuVertex* upload, int count, const PcNativeDrawState* state, GLenum topology)
 {
-    apply_state(state);
+    apply_state(state, topology);
     glBindVertexArray(vertex_array);
     glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer);
     if (stream_cursor + (unsigned)count > STREAM_VERTICES) {   /* buffer lleno: se suelta el almacen anterior (orphaning) */
