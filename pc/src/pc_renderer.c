@@ -18,6 +18,7 @@ typedef struct {
     float u, v;
     float q;
     float fog;
+    float kick;
 } NativeGpuVertex;
 
 /* Buffer circular de vertices (ver draw_immediate). */
@@ -80,7 +81,7 @@ static int active_target = TARGET_SCREEN;
 static GLuint vertex_array;
 static GLuint vertex_buffer;
 static GLuint program;
-static GLuint frontface_program;
+static GLuint kick_program;
 static GLint u_target, u_projection, u_aspect, u_offset, u_near, u_far;
 static GLint u_textured, u_texture, u_fog_enabled, u_fog_color, u_alpha_test, u_alpha_ref;
 static GLint u_uv_clamp, u_uv_clamp_on, u_ui_premul;
@@ -140,12 +141,13 @@ static const char* vertex_shader =
     "layout(location=2) in vec2 aTexCoord;\n"
     "layout(location=3) in float aFog;\n"
     "layout(location=4) in float aQ;\n"
+    "layout(location=5) in float aKick;\n"
     "uniform vec2 uTarget; uniform float uProjection; uniform vec2 uAspect; uniform vec2 uOffset;\n"
     "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize; uniform int uModelPrecise; uniform int uZInt;\n"
     /* La GS interpola color y niebla linealmente en pantalla (sin correccion de perspectiva); solo ST lleva Q */
-    "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ;\n"
+    "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ; flat out float vKick;\n"
     "noperspective out vec4 gColor; out vec2 gTexCoord; noperspective out float gFog; out float gQ;\n"
-    "void main(){\n"
+    "void main(){ vKick=aKick;\n"
     /* uScreenSpace==3: vertices CRUDOS de la VU1. Mismas operaciones, en el mismo orden, que pcSubmitStrip3D en la CPU
      * (ruta CPU de los sprites): XYZ2 es punto fijo 12.4 (FTOI4 trunca a 1/16 de pixel), el Z de la GS es entero de 16 bits afin
      * en Q (FTOI0 trunca), color y niebla se saturan a 0..255 y se truncan (FTOI0), y S/Q se pasa a texels. */
@@ -189,24 +191,13 @@ static const char* vertex_shader =
     "  gl_Position=vec4(cx,cy,cz,z);\n"
     "}\n";
 
-static const char* frontface_geometry_shader =
+static const char* kick_geometry_shader =
     "#version 330 core\n"
     "layout(triangles) in;\n"
     "layout(triangle_strip, max_vertices=3) out;\n"
-    "noperspective in vec4 vColor[]; in vec2 vTexCoord[]; noperspective in float vFog[]; in float vQ[];\n"
+    "noperspective in vec4 vColor[]; in vec2 vTexCoord[]; noperspective in float vFog[]; in float vQ[]; flat in float vKick[];\n"
     "noperspective out vec4 gColor; out vec2 gTexCoord; noperspective out float gFog; out float gQ;\n"
-    "uniform int uScreenSpace;\n"
-    "void emit_source_vertex(int i){ gl_Position=gl_in[i].gl_Position; gColor=vColor[i]; gTexCoord=vTexCoord[i]; gFog=vFog[i]; gQ=vQ[i]; EmitVertex(); }\n"
-    "void main(){ int b=1; int c=2;\n"
-    "  if(uScreenSpace!=1 && gl_in[0].gl_Position.w>1e-8 && gl_in[1].gl_Position.w>1e-8 && gl_in[2].gl_Position.w>1e-8){\n"
-    "    vec2 p0=gl_in[0].gl_Position.xy/gl_in[0].gl_Position.w;\n"
-    "    vec2 p1=gl_in[1].gl_Position.xy/gl_in[1].gl_Position.w;\n"
-    "    vec2 p2=gl_in[2].gl_Position.xy/gl_in[2].gl_Position.w;\n"
-    "    float area=(p1.x-p0.x)*(p2.y-p0.y)-(p1.y-p0.y)*(p2.x-p0.x);\n"
-    "    if(area<0.0){ b=2; c=1; }\n"
-    "  }\n"
-    "  emit_source_vertex(0); emit_source_vertex(b); emit_source_vertex(c); EndPrimitive();\n"
-    "}\n";
+    "void main(){ if(vKick[2] > 0.5) return; for(int i=0; i<3; ++i){ gl_Position=gl_in[i].gl_Position; gColor=vColor[i]; gTexCoord=vTexCoord[i]; gFog=vFog[i]; gQ=vQ[i]; EmitVertex(); } EndPrimitive(); }\n";
 
 static const char* fragment_shader =
     "#version 330 core\n"
@@ -260,7 +251,7 @@ static int model_precise;
 static int frontface_debug;
 static int frontface_cull;
 static int frontface_winding;
-static int frontface_reorient;
+
 /* INI line_quads=1 (opt-in): las lineas 2D (grid del mapa, marcos, calibradores) se dibujan como un rectangulo de 1 pixel de juego de ancho
  * (640x480) en vez de GL_LINES. GL_LINES mide siempre 1 pixel del buffer: a escala de render N la linea queda N veces mas fina y
  * se ve tenue (el grid del mapa). La Dreamcast no tiene primitiva de linea (PowerVR dibuja triangulos/quads), asi que su linea
@@ -316,6 +307,7 @@ static GLuint create_program(void)
     glBindAttribLocation(p, 1, "aColor");
     glBindAttribLocation(p, 2, "aTexCoord");
     glBindAttribLocation(p, 3, "aFog");
+    glBindAttribLocation(p, 5, "aKick");
     glLinkProgram(p);
     glGetProgramiv(p, GL_LINK_STATUS, &ok);
     if (!ok) {
@@ -327,10 +319,10 @@ static GLuint create_program(void)
 }
 
 
-static GLuint create_frontface_program(void)
+static GLuint create_kick_program(void)
 {
     GLuint vs = compile_shader(GL_VERTEX_SHADER, vertex_shader);
-    GLuint gs = compile_shader(GL_GEOMETRY_SHADER, frontface_geometry_shader);
+    GLuint gs = compile_shader(GL_GEOMETRY_SHADER, kick_geometry_shader);
     GLuint fs = compile_shader(GL_FRAGMENT_SHADER, fragment_shader);
     GLuint p = 0;
     GLint ok = 0;
@@ -348,11 +340,12 @@ static GLuint create_frontface_program(void)
     glBindAttribLocation(p, 1, "aColor");
     glBindAttribLocation(p, 2, "aTexCoord");
     glBindAttribLocation(p, 3, "aFog");
+    glBindAttribLocation(p, 5, "aKick");
     glLinkProgram(p);
     glGetProgramiv(p, GL_LINK_STATUS, &ok);
     if (!ok) {
         glGetProgramInfoLog(p, (GLsizei)sizeof(log), &length, log);
-        pcLog("native renderer: frontface program link failed: %.*s", (int)length, log);
+        pcLog("native renderer: GS ADC kick-filter program link failed: %.*s", (int)length, log);
         glDeleteProgram(p);
         p = 0;
     }
@@ -558,9 +551,10 @@ int pcRendererInit(int width, int height)
     frontface_debug = pcIniGetInt("frontface_debug", 0) != 0;
     frontface_cull = pcIniGetInt("frontface_cull", 0) != 0;
     frontface_winding = pcIniGetInt("frontface_winding", 0) != 0;
-    frontface_reorient = pcIniGetInt("frontface_reorient", 0) != 0;
-    if (frontface_debug || frontface_cull || frontface_reorient)
-        pcLog("native renderer: frontface_debug=%d frontface_cull=%d frontface_winding=%s frontface_reorient=%d", frontface_debug, frontface_cull, frontface_winding ? "CW" : "CCW", frontface_reorient);
+    if (frontface_debug || frontface_cull)
+        pcLog("native renderer: frontface_debug=%d frontface_cull=%d frontface_winding=%s", frontface_debug, frontface_cull, frontface_winding ? "CW" : "CCW");
+    if (pcIniGetInt("frontface_reorient", 0))
+        pcLog("native renderer: frontface_reorient ignored; source triangle winding is preserved");
     burst_ot_only = pcIniGetInt("burst_ot_only", 0) != 0;
     burst_every = pcIniGetInt("burst_every", 1);
     if (burst_every < 1) burst_every = 1;
@@ -578,16 +572,13 @@ int pcRendererInit(int width, int height)
     gs_int_fog = pcIniGetInt("gs_int_fog", 0) != 0;
     pcLog("native renderer: gs_int_mod=%d gs_int_fog=%d", gs_int_mod, gs_int_fog);
     program = create_program();
-    if (frontface_reorient) {
-        frontface_program = create_frontface_program();
-        if (!frontface_program) {
-            frontface_reorient = 0;
-            pcLog("native renderer: frontface_reorient requested but geometry program failed; disabled");
-        } else {
-            pcLog("native renderer: frontface_reorient=1 (back-facing triangles have their last two vertices swapped)");
-        }
-    }
     if (!program) return 0;
+    kick_program = create_kick_program();
+    if (!kick_program) {
+        pcLog("native renderer: required GS ADC kick-filter program could not be created");
+        return 0;
+    }
+    pcLog("native renderer: GS ADC kick filter ready; source triangle order is unchanged");
     glUseProgram(program);
     set_program_uniform_locations(program);
 
@@ -601,11 +592,13 @@ int pcRendererInit(int width, int height)
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, u));
     glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, fog));
     glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, q));
+    glVertexAttribPointer(5, 1, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, kick));
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
     glEnableVertexAttribArray(2);
     glEnableVertexAttribArray(3);
     glEnableVertexAttribArray(4);
+    glEnableVertexAttribArray(5);
     glBindVertexArray(0);
 
     if (!create_targets(width, height)) return 0;
@@ -621,7 +614,7 @@ void pcRendererShutdown(void)
     if (!ready) return;
     glDeleteBuffers(1, &vertex_buffer);
     glDeleteVertexArrays(1, &vertex_array);
-    if (frontface_program) { glDeleteProgram(frontface_program); frontface_program = 0; }
+    if (kick_program) { glDeleteProgram(kick_program); kick_program = 0; }
     if (render_texture_fbo) glDeleteFramebuffers(1, &render_texture_fbo);
     if (render_copy_fbo) glDeleteFramebuffers(1, &render_copy_fbo);
     render_copy_fbo = 0;
@@ -1045,7 +1038,7 @@ static int uniform_cache_valid;
 static void apply_state(const PcNativeDrawState* st, GLenum topology)
 {
     int sv;   /* la sombra es fiable en esta llamada */
-    int use_frontface_program;
+    int use_kick_program;
     GLuint draw_program;
     PcNativeDrawState d;
     sv = gls.valid;
@@ -1055,9 +1048,9 @@ static void apply_state(const PcNativeDrawState* st, GLenum topology)
         d.depth_write = 1;
         st = &d;
     }
-    use_frontface_program = frontface_reorient && st->screen_space != 1 &&
-        (topology == GL_TRIANGLES || topology == GL_TRIANGLE_STRIP);
-    draw_program = use_frontface_program ? frontface_program : program;
+    use_kick_program = st->kick_test && st->screen_space != 1 &&
+        (topology == GL_TRIANGLES || topology == GL_TRIANGLE_STRIP || topology == GL_TRIANGLE_FAN);
+    draw_program = use_kick_program ? kick_program : program;
 
     {
         const GLuint want_fbo = (active_target == TARGET_MASK) ? mask_framebuffer : framebuffer;
@@ -1112,7 +1105,7 @@ static void apply_state(const PcNativeDrawState* st, GLenum topology)
     }
     {
         const int is_3d = st->screen_space != 1;
-        const GLenum winding = (is_3d && !frontface_reorient && frontface_winding) ? GL_CW : GL_CCW;
+        const GLenum winding = (is_3d && frontface_winding) ? GL_CW : GL_CCW;
         const int cull = (frontface_cull && is_3d) || (!(frontface_debug && is_3d) && st->cull_backfaces != 0);
         glFrontFace(winding);
         if (!sv || gls.cull != cull) {
@@ -1298,7 +1291,7 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
     NativeGpuVertex* upload;
     int i;
     if (!ready || vertices == NULL || count <= 0 || (unsigned)count > STREAM_VERTICES) return;
-    /* PcNativeVertex y NativeGpuVertex tienen el mismo diseno (11 floats): se sube directo, sin copiar vertice a vertice */
+    /* PcNativeVertex y NativeGpuVertex tienen el mismo diseno (12 floats): se sube directo, sin copiar vertice a vertice */
     typedef char pc_vertex_layout_check[(sizeof(PcNativeVertex) == sizeof(NativeGpuVertex)) ? 1 : -1];
     upload = (NativeGpuVertex*)vertices;
     stat_immediate++; stat_vertices += (unsigned)count; if (state && state->screen_space) stat_screen_space++;
@@ -1529,6 +1522,11 @@ static void draw(const PcNativeVertex* v, int n, const PcNativeDrawState* state,
 void pcRendererDrawTriangleStrip(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
     draw(v, n, s, GL_TRIANGLE_STRIP);
+}
+
+void pcRendererDrawTriangleFan(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
+{
+    draw(v, n, s, GL_TRIANGLE_FAN);
 }
 
 void pcRendererDrawTriangles(const PcNativeVertex* v, int n, const PcNativeDrawState* s)

@@ -849,22 +849,6 @@ static unsigned int pcAssemblePrepared(const PcNativeVertex* v, const unsigned c
     case 2: /* tira de lineas */
         for (i = 1; i < count; i++) if (!kick[i]) { out[n++] = v[i - 1]; out[n++] = v[i]; }
         break;
-    case 4: /* tira de triangulos */
-        for (i = 2; i < count; i++) {
-            if (kick[i])
-                continue;
-            /* GL_TRIANGLE_STRIP alterna el winding en cada triangulo. Al expandirlo a GL_TRIANGLES
-             * hay que conservar la paridad del indice original, incluso cuando se omiten kicks. */
-            if (i & 1u) {
-                out[n++] = v[i - 1];
-                out[n++] = v[i - 2];
-            } else {
-                out[n++] = v[i - 2];
-                out[n++] = v[i - 1];
-            }
-            out[n++] = v[i];
-        }
-        break;
     case 5: /* abanico */
         for (i = 2; i < count; i++) if (!kick[i]) { out[n++] = v[0]; out[n++] = v[i - 1]; out[n++] = v[i]; }
         break;
@@ -972,18 +956,32 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
                 state.ot_z = 0.33333334f * (z0 + z1 + z2);
             else
                 state.ot_z = fmaxf(fmaxf(z0, z1), z2);
-            assembled[0] = vertices[i - 2]; assembled[1] = vertices[i - 1]; assembled[2] = vertices[i];
+            if (i & 1u) {
+                assembled[0] = vertices[i - 1];
+                assembled[1] = vertices[i - 2];
+            } else {
+                assembled[0] = vertices[i - 2];
+                assembled[1] = vertices[i - 1];
+            }
+            assembled[2] = vertices[i];
             pcRendererDrawTriangles(assembled, 3, &state);
         }
         goto done;
     }
 
-    if (topology == 4) {
-        for (i = 2; i < count && !kick[i]; i++) { }
-        if (i == count) {                    /* ningun kick: la tira se dibuja tal cual */
-            pcRendererDrawTriangleStrip(vertices, (int)count, &state);
-            goto done;
+    if (topology == 3u || topology == 4u || topology == 5u) {
+        int has_kick = 0;
+        for (i = 0; i < count; i++) {
+            if (kick[i]) { has_kick = 1; break; }
         }
+        state.kick_test = has_kick;
+        if (topology == 3u)
+            pcRendererDrawTriangles(vertices, (int)count, &state);
+        else if (topology == 4u)
+            pcRendererDrawTriangleStrip(vertices, (int)count, &state);
+        else
+            pcRendererDrawTriangleFan(vertices, (int)count, &state);
+        goto done;
     }
 
     n = pcAssemblePrepared(vertices, kick, count, topology, assembled);
@@ -1066,6 +1064,7 @@ static void pcSubmitPrepared3D(unsigned long prim, const void* data, unsigned in
          * resto quedaba en 1.0 (sin niebla): las particulas con PRIM.FGE no se perdian en la niebla. */
         vertices[i].fog = pcFtoi0Sat(source[11]) / 255.0f;
         kick[i] = (d[11] & 0x8000u) != 0;
+        vertices[i].kick = kick[i] ? 1.0f : 0.0f;
     }
 
     pcSubmitVertices(prim, vertices, kick, gs_z, count, mode, average_z, tex_width, tex_height, texture, 1);
@@ -1148,6 +1147,7 @@ static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned
         if (clip_hist & 0x3FFFFu)
             flags |= 0x8000u;
         kick[i] = (flags & 0x8000u) != 0;
+            vertices[i].kick = kick[i] ? 1.0f : 0.0f;
 
         memcpy(&vertices[i].u, &s[0], 3 * sizeof(float));
         if (mode->floating_color) {
@@ -1261,6 +1261,7 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
                 zsum += zc;
             } else gs_z[i] = 0.0f;
             kick[i] = (flags & 0x8000u) != 0;
+            vertices[i].kick = kick[i] ? 1.0f : 0.0f;
             continue;
         }
         if (q > -1e-9f && q < 1e-9f)
@@ -1288,6 +1289,7 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
         vertices[i].a = fminf(pcFtoi0Sat(rec[7]) / 128.0f, 1.0f);
         vertices[i].fog = pcFtoi0Sat(rec[11]) / 255.0f;
         kick[i] = (flags & 0x8000u) != 0;
+            vertices[i].kick = kick[i] ? 1.0f : 0.0f;
     }
     if (profile) t_conv = pcGameProfileNowMs();
 
