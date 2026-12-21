@@ -193,6 +193,7 @@ static const char* fragment_shader =
     "uniform sampler2D uTexture; uniform int uTextured; uniform int uFogEnabled;\n"
     "uniform vec4 uUvClamp; uniform int uUvClampOn, uUiPremul;\n"
     "uniform vec3 uFogColor; uniform int uAlphaTest; uniform float uAlphaRef; uniform vec2 uTextureSize; uniform int uTextureFunction, uTextureAlpha, uTexturePerspective, uScreenSpace, uAlphaPass, uGsIntMod, uGsIntFog, uZFloat, uZQuant;\n"
+    "uniform int uFrontFacingDebug;\n"
     "out vec4 oColor;\n"
     "void main(){ vec4 c=vColor; if(uTextured!=0){ vec2 uv=vTexCoord; if(uScreenSpace!=0 && uTexturePerspective!=0)uv/=max(vQ,0.000001); if(uUvClampOn!=0)uv=clamp(uv,uUvClamp.xy,uUvClamp.zw); vec4 t;\n"
     /* Filtro bilineal premultiplicado (piezas 2D con ui_premul): GL mezcla RGB y alfa por separado, asi que junto a un texel alfa 0 con RGB negro
@@ -222,6 +223,7 @@ static const char* fragment_shader =
     "  if(uFogEnabled!=0){ if(uGsIntFog!=0){ vec3 cs=clamp(floor(c.rgb*255.0+0.001),0.0,255.0); float F=floor(clamp(vFog,0.0,1.0)*255.0+0.001); vec3 fc=floor(uFogColor*255.0+0.001);\n"
     "      c.rgb=floor((F*cs+(255.0-F)*fc)/256.0)/255.0; }\n"
     "    else c.rgb=mix(uFogColor,clamp(c.rgb,0.0,1.0),clamp(vFog,0.0,1.0)); }\n"
+    "  if(uFrontFacingDebug!=0 && uScreenSpace!=1) c=gl_FrontFacing?vec4(0.0,1.0,0.0,1.0):vec4(1.0,0.0,0.0,1.0);\n"
     "  oColor=c;\n"
     /* El Z-buffer de la GS es PSMZ16 (ZBUF_1 = PSMCT16S/Z16): el Z interpolado se guarda entero de 16 bits (sz = 0..65535). Dos
      * superficies casi coplanares dan el MISMO Z y gana la dibujada despues (ZTST=GEQUAL). Con la profundidad de 24 bits de GL
@@ -233,6 +235,8 @@ static const char* fragment_shader =
  * redondeada a 1/16 px, y con ~6 Z16 de pendiente por pixel el plano de cada triangulo se inclina +-0.1-0.2 Z16 distinto => capas
  * coplanares se cruzan. Ver coord/PLAN_ZFIGHT.md. */
 static int model_precise;
+/* Diagnostico temporal: verde = front face; rojo = back face. */
+static int frontface_debug;
 /* INI line_quads=1 (opt-in): las lineas 2D (grid del mapa, marcos, calibradores) se dibujan como un rectangulo de 1 pixel de juego de ancho
  * (640x480) en vez de GL_LINES. GL_LINES mide siempre 1 pixel del buffer: a escala de render N la linea queda N veces mas fina y
  * se ve tenue (el grid del mapa). La Dreamcast no tiene primitiva de linea (PowerVR dibuja triangulos/quads), asi que su linea
@@ -455,6 +459,8 @@ int pcRendererInit(int width, int height)
     color_buffer_bits = (pcIniGetInt("color_buffer_bits", 16) == 16) ? 16 : 8;
     if (color_buffer_bits == 16) pcLog("native renderer: color_buffer_bits=16 (escena en RGBA16F)");
     model_precise = pcIniGetInt("model_precise", 0) != 0;
+    frontface_debug = pcIniGetInt("frontface_debug", 0) != 0;
+    if (frontface_debug) pcLog("native renderer: frontface_debug=1 (verde=front, rojo=back; culling/blending 3D desactivados)");
     burst_ot_only = pcIniGetInt("burst_ot_only", 0) != 0;
     burst_every = pcIniGetInt("burst_every", 1);
     if (burst_every < 1) burst_every = 1;
@@ -479,6 +485,7 @@ int pcRendererInit(int width, int height)
         glUniform1i(glGetUniformLocation(program, "uGsIntFog"), gs_int_fog);
         glUniform1i(glGetUniformLocation(program, "uZFloat"), z_float);
         glUniform1i(glGetUniformLocation(program, "uZQuant"), z_quant);
+        glUniform1i(glGetUniformLocation(program, "uFrontFacingDebug"), frontface_debug);
     }
     if (!program) return 0;
 
@@ -996,7 +1003,7 @@ static void apply_state(const PcNativeDrawState* st)
         if (!sv || gls.depth_test != test) { if (test) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST); gls.depth_test = test; }
         if (!sv || gls.depth_mask != write) { glDepthMask(write ? GL_TRUE : GL_FALSE); gls.depth_mask = write; }
     }
-    if (st->blend) {
+    if (st->blend && !(frontface_debug && st->screen_space != 1)) {
         const GsBlend* b = (active_target == TARGET_MASK) ? &gs_blend2 : &gs_blend;
         const int pm = st->premultiplied_alpha != 0;
         const GLenum eq = pm ? GL_FUNC_ADD : b->equation;
@@ -1019,7 +1026,7 @@ static void apply_state(const PcNativeDrawState* st)
         gls.blend = 0;
     }
     {
-        const int cull = st->cull_backfaces != 0;
+        const int cull = !(frontface_debug && st->screen_space != 1) && st->cull_backfaces != 0;
         if (!sv || gls.cull != cull) {
             if (cull) { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); } else glDisable(GL_CULL_FACE);
             gls.cull = cull;
