@@ -850,7 +850,20 @@ static unsigned int pcAssemblePrepared(const PcNativeVertex* v, const unsigned c
         for (i = 1; i < count; i++) if (!kick[i]) { out[n++] = v[i - 1]; out[n++] = v[i]; }
         break;
     case 4: /* tira de triangulos */
-        for (i = 2; i < count; i++) if (!kick[i]) { out[n++] = v[i - 2]; out[n++] = v[i - 1]; out[n++] = v[i]; }
+        for (i = 2; i < count; i++) {
+            if (kick[i])
+                continue;
+            /* GL_TRIANGLE_STRIP alterna el winding en cada triangulo. Al expandirlo a GL_TRIANGLES
+             * hay que conservar la paridad del indice original, incluso cuando se omiten kicks. */
+            if (i & 1u) {
+                out[n++] = v[i - 1];
+                out[n++] = v[i - 2];
+            } else {
+                out[n++] = v[i - 2];
+                out[n++] = v[i - 1];
+            }
+            out[n++] = v[i];
+        }
         break;
     case 5: /* abanico */
         for (i = 2; i < count; i++) if (!kick[i]) { out[n++] = v[0]; out[n++] = v[i - 1]; out[n++] = v[i]; }
