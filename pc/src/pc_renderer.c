@@ -143,8 +143,8 @@ static const char* vertex_shader =
     "uniform vec2 uTarget; uniform float uProjection; uniform vec2 uAspect; uniform vec2 uOffset;\n"
     "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize; uniform int uModelPrecise; uniform int uZInt;\n"
     /* La GS interpola color y niebla linealmente en pantalla (sin correccion de perspectiva); solo ST lleva Q */
-    "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ;
-    noperspective out vec4 gColor; out vec2 gTexCoord; noperspective out float gFog; out float gQ;\n"
+    "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ;\n"
+    "noperspective out vec4 gColor; out vec2 gTexCoord; noperspective out float gFog; out float gQ;\n"
     "void main(){\n"
     /* uScreenSpace==3: vertices CRUDOS de la VU1. Mismas operaciones, en el mismo orden, que pcSubmitStrip3D en la CPU
      * (ruta CPU de los sprites): XYZ2 es punto fijo 12.4 (FTOI4 trunca a 1/16 de pixel), el Z de la GS es entero de 16 bits afin
@@ -190,23 +190,23 @@ static const char* vertex_shader =
     "}\n";
 
 static const char* frontface_geometry_shader =
-    "#version 330 core\\n"
-    "layout(triangles) in;\\n"
-    "layout(triangle_strip, max_vertices=3) out;\\n"
-    "noperspective in vec4 vColor[]; in vec2 vTexCoord[]; noperspective in float vFog[]; in float vQ[];\\n"
-    "noperspective out vec4 gColor; out vec2 gTexCoord; noperspective out float gFog; out float gQ;\\n"
-    "uniform int uScreenSpace;\\n"
-    "void emit_source_vertex(int i){ gl_Position=gl_in[i].gl_Position; gColor=vColor[i]; gTexCoord=vTexCoord[i]; gFog=vFog[i]; gQ=vQ[i]; EmitVertex(); }\\n"
-    "void main(){ int b=1; int c=2;\\n"
-    "  if(uScreenSpace!=1 && gl_in[0].gl_Position.w>1e-8 && gl_in[1].gl_Position.w>1e-8 && gl_in[2].gl_Position.w>1e-8){\\n"
-    "    vec2 p0=gl_in[0].gl_Position.xy/gl_in[0].gl_Position.w;\\n"
-    "    vec2 p1=gl_in[1].gl_Position.xy/gl_in[1].gl_Position.w;\\n"
-    "    vec2 p2=gl_in[2].gl_Position.xy/gl_in[2].gl_Position.w;\\n"
-    "    float area=(p1.x-p0.x)*(p2.y-p0.y)-(p1.y-p0.y)*(p2.x-p0.x);\\n"
-    "    if(area<0.0){ b=2; c=1; }\\n"
-    "  }\\n"
-    "  emit_source_vertex(0); emit_source_vertex(b); emit_source_vertex(c); EndPrimitive();\\n"
-    "}\\n";
+    "#version 330 core\n"
+    "layout(triangles) in;\n"
+    "layout(triangle_strip, max_vertices=3) out;\n"
+    "noperspective in vec4 vColor[]; in vec2 vTexCoord[]; noperspective in float vFog[]; in float vQ[];\n"
+    "noperspective out vec4 gColor; out vec2 gTexCoord; noperspective out float gFog; out float gQ;\n"
+    "uniform int uScreenSpace;\n"
+    "void emit_source_vertex(int i){ gl_Position=gl_in[i].gl_Position; gColor=vColor[i]; gTexCoord=vTexCoord[i]; gFog=vFog[i]; gQ=vQ[i]; EmitVertex(); }\n"
+    "void main(){ int b=1; int c=2;\n"
+    "  if(uScreenSpace!=1 && gl_in[0].gl_Position.w>1e-8 && gl_in[1].gl_Position.w>1e-8 && gl_in[2].gl_Position.w>1e-8){\n"
+    "    vec2 p0=gl_in[0].gl_Position.xy/gl_in[0].gl_Position.w;\n"
+    "    vec2 p1=gl_in[1].gl_Position.xy/gl_in[1].gl_Position.w;\n"
+    "    vec2 p2=gl_in[2].gl_Position.xy/gl_in[2].gl_Position.w;\n"
+    "    float area=(p1.x-p0.x)*(p2.y-p0.y)-(p1.y-p0.y)*(p2.x-p0.x);\n"
+    "    if(area<0.0){ b=2; c=1; }\n"
+    "  }\n"
+    "  emit_source_vertex(0); emit_source_vertex(b); emit_source_vertex(c); EndPrimitive();\n"
+    "}\n";
 
 static const char* fragment_shader =
     "#version 330 core\n"
