@@ -38,9 +38,10 @@ static void pcCnkCount(unsigned int verts, int culled)
 static VU1_STRIP_BUF* pNaCnkVerBufTop;
 static int iNaCnkVerBufMax;
 
-typedef struct { float x,y,z,nx,ny,nz; unsigned char valid; } PcCnkSourceVertex;
+typedef struct { float x,y,z,nx,ny,nz; unsigned int generation; } PcCnkSourceVertex;
 static PcCnkSourceVertex* pc_cnk_source_vertices;
 static int pc_cnk_source_capacity;
+static unsigned int pc_cnk_generation;
 static int pc_cnk_raw_supported;
 static int pc_cnk_native_mode=-1;
 extern void (*pColorCalcFuncTbl[11])(VU1_STRIP_BUF*,VU1_PRIM_BUF*);
@@ -73,7 +74,7 @@ static int pcCnkSubmitNativeStrip(const VU1_STRIP_BUF* lit,const unsigned short*
         VU1_PRIM_BUF color;
         if(index>=(unsigned int)pc_cnk_source_capacity) return 0;
         source=&pc_cnk_source_vertices[index];
-        if(!source->valid) return 0;
+        if(source->generation!=pc_cnk_generation) return 0;
         memset(&color,0,sizeof(color));
         if(pColorCalcFuncTbl[cm]) pColorCalcFuncTbl[cm]((VU1_STRIP_BUF*)&lit[i],&color);
         vertices[i].x=source->x; vertices[i].y=source->y; vertices[i].z=source->z;
@@ -275,7 +276,7 @@ void	njInit3D( NJS_VERTEX_BUF *vbuf, Int vn )
     iNaCnkVerBufMax = vn;
     if(vn>0 && pc_cnk_source_capacity!=vn) {
         PcCnkSourceVertex* grown=(PcCnkSourceVertex*)realloc(pc_cnk_source_vertices,(size_t)vn*sizeof(*grown));
-        if(grown) { pc_cnk_source_vertices=grown; pc_cnk_source_capacity=vn; memset(grown,0,(size_t)vn*sizeof(*grown)); }
+        if(grown) { pc_cnk_source_vertices=grown; pc_cnk_source_capacity=vn; memset(grown,0,(size_t)vn*sizeof(*grown)); pc_cnk_generation=0; }
         else { pc_cnk_source_capacity=0; pc_cnk_raw_supported=0; }
     }
     
@@ -833,8 +834,11 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
         }
     }
     
-    if(pc_cnk_source_vertices && pc_cnk_source_capacity>0)
-        memset(pc_cnk_source_vertices,0,(size_t)pc_cnk_source_capacity*sizeof(*pc_cnk_source_vertices));
+    if(++pc_cnk_generation==0) {
+        if(pc_cnk_source_vertices && pc_cnk_source_capacity>0)
+            memset(pc_cnk_source_vertices,0,(size_t)pc_cnk_source_capacity*sizeof(*pc_cnk_source_vertices));
+        pc_cnk_generation=1;
+    }
     pc_cnk_raw_supported=1;
     njPushMatrixEx();
     
@@ -1451,7 +1455,7 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
             for(k=0;k<source_count;k++,source+=6) {
                 PcCnkSourceVertex* dst=&pc_cnk_source_vertices[base+k];
                 dst->x=source[0]; dst->y=source[1]; dst->z=source[2];
-                dst->nx=source[3]; dst->ny=source[4]; dst->nz=source[5]; dst->valid=1;
+                dst->nx=source[3]; dst->ny=source[4]; dst->nz=source[5]; dst->generation=pc_cnk_generation;
             }
         }
     }

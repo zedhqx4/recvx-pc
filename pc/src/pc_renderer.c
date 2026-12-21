@@ -77,8 +77,7 @@ typedef struct {
 } NativeModelGpuVertex;
 
 static GLuint model_program, model_vertex_array, model_vertex_buffer;
-static GLint model_u_model_view, model_u_target, model_u_projection, model_u_aspect, model_u_offset;
-static GLint model_u_near, model_u_far, model_u_texture, model_u_textured, model_u_fog_enabled;
+static GLint model_u_model_view, model_u_projection, model_u_texture, model_u_textured, model_u_fog_enabled;
 static GLint model_u_fog_color, model_u_alpha_test, model_u_z_float, model_u_z_quant;
 
 static GLuint framebuffer;
@@ -276,15 +275,10 @@ static const char* model_vertex_shader =
     "layout(location=2) in vec2 aTexCoord;\n"
     "layout(location=3) in vec4 aColor;\n"
     "layout(location=4) in float aFog;\n"
-    "uniform mat4 uModelView; uniform vec2 uTarget; uniform float uProjection; uniform vec2 uAspect; uniform vec2 uOffset; uniform float uNear; uniform float uFar;\n"
+    "uniform mat4 uModelView; uniform mat4 uProjection;\n"
     "out vec4 vColor; out vec2 vTexCoord; out float vFog;\n"
-    "void main(){ vec4 p=uModelView*vec4(aPosition,1.0); float z=p.z;\n"
-    "  vec2 sp=vec2(p.x*uProjection*uAspect.x,p.y*uProjection*uAspect.y);\n"
-    "  float cx=sp.x*2.0/uTarget.x+(uOffset.x*2.0/uTarget.x-1.0)*z;\n"
-    "  float cy=z*(1.0-uOffset.y*2.0/uTarget.y)-sp.y*2.0/uTarget.y;\n"
-    "  float k=uFar/(uFar-uNear); float cz=2.0*(k*z-k*uNear)-z;\n"
-    "  gl_Position=vec4(cx,cy,cz,z); vColor=aColor; vTexCoord=aTexCoord; vFog=aFog;\n"
-    "  float keepNormal=dot(aNormal,aNormal); gl_Position.x += keepNormal*0.0; }\n";
+    "void main(){ gl_Position=uProjection*(uModelView*vec4(aPosition,1.0));\n"
+    "  vColor=aColor; vTexCoord=aTexCoord; vFog=aFog; float keepNormal=dot(aNormal,aNormal); gl_Position.x+=keepNormal*0.0; }\n";
 
 static const char* model_fragment_shader =
     "#version 330 core\n"
@@ -563,12 +557,7 @@ int pcRendererInit(int width, int height)
     if (!program || !model_program) return 0;
 
     model_u_model_view = glGetUniformLocation(model_program,"uModelView");
-    model_u_target = glGetUniformLocation(model_program,"uTarget");
     model_u_projection = glGetUniformLocation(model_program,"uProjection");
-    model_u_aspect = glGetUniformLocation(model_program,"uAspect");
-    model_u_offset = glGetUniformLocation(model_program,"uOffset");
-    model_u_near = glGetUniformLocation(model_program,"uNear");
-    model_u_far = glGetUniformLocation(model_program,"uFar");
     model_u_texture = glGetUniformLocation(model_program,"uTexture");
     model_u_textured = glGetUniformLocation(model_program,"uTextured");
     model_u_fog_enabled = glGetUniformLocation(model_program,"uFogEnabled");
@@ -1553,6 +1542,8 @@ static void draw(const PcNativeVertex* v, int n, const PcNativeDrawState* state,
 void pcRendererDrawModelStrip(const PcModelVertex* vertices, int count, const float model_view[16], const PcModelDrawState* state)
 {
     float det;
+    float projection[16] = {0};
+    float depth_k;
     GLenum front_face;
     const GLuint target=(active_target==TARGET_MASK)?mask_framebuffer:framebuffer;
     const PcModelDrawState empty={0,0,0,1,0};
@@ -1567,12 +1558,16 @@ void pcRendererDrawModelStrip(const PcModelVertex* vertices, int count, const fl
     glUseProgram(model_program);
 
     glUniformMatrix4fv(model_u_model_view,1,GL_FALSE,model_view);
-    glUniform2f(model_u_target,(float)render_width,(float)render_height);
-    glUniform1f(model_u_projection,projection_value);
-    glUniform2f(model_u_aspect,aspect_w,aspect_h);
-    glUniform2f(model_u_offset,offset_x,offset_y);
-    glUniform1f(model_u_near,near_clip);
-    glUniform1f(model_u_far,far_clip);
+    /* Build a conventional left-handed perspective matrix from the active camera calibration. Model geometry is local-space. */
+    depth_k = far_clip / (far_clip - near_clip);
+    projection[0] = 2.0f * projection_value * aspect_w / (float)render_width;
+    projection[5] = -2.0f * projection_value * aspect_h / (float)render_height;
+    projection[8] = 2.0f * offset_x / (float)render_width - 1.0f;
+    projection[9] = 1.0f - 2.0f * offset_y / (float)render_height;
+    projection[10] = 2.0f * depth_k - 1.0f;
+    projection[11] = 1.0f;
+    projection[14] = -2.0f * depth_k * near_clip;
+    glUniformMatrix4fv(model_u_projection,1,GL_FALSE,projection);
     glUniform1i(model_u_textured,state->textured&&state->texture!=0);
     glUniform1i(model_u_texture,0);
     glUniform1i(model_u_fog_enabled,state->fog&&global_fog_enabled);
