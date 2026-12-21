@@ -1408,9 +1408,9 @@ CHUNK_HEAD* njCnkCoSt(CHUNK_HEAD* pCnk)
     return (CHUNK_HEAD*)((char*)&pCnk[1] + (pCnk->usSize * 2));
 }
 
-/* SSE2 fast path for the common CNK vertex-list case where all active lights
- * are directional. The old scalar implementation remains the reference path
- * for point lights and for small tails. */
+/* SSE2 transform/projection path for CNK vertex lists. With active lights it is
+ * used only for directional-light sets; with lightCount=0 it also serves GPU-lit
+ * geometry, preserving position/fog/normal-Z work without accumulating CPU lights. */
 static int pcCnkCvVnDirectionalOnly(const CNK_LIGHT* lights, int lightCount)
 {
     int i;
@@ -1424,7 +1424,7 @@ static int pcCnkCvVnDirectionalOnly(const CNK_LIGHT* lights, int lightCount)
     return 1;
 }
 
-static unsigned int pcCnkCvVnDirectionalBatch(
+static unsigned int pcCnkCvVnTransformBatch(
     const float* src, VU1_STRIP_BUF* dst, unsigned int count,
     const float* matrix, float dist, float aspectW, float aspectH,
     const CNK_LIGHT* lights, int lightCount)
@@ -1616,7 +1616,7 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
      * the old CPU accumulation while preserving data used by clipping and Single culling. */
     if (ulIndex >= 8 && (skip_cpu_lighting || pcCnkCvVnDirectionalOnly(pLightTop, lLightMax)))
     {
-        pcProcessed = pcCnkCvVnDirectionalBatch(fpCnk, pBuffer, ulIndex,
+        pcProcessed = pcCnkCvVnTransformBatch(fpCnk, pBuffer, ulIndex,
                                                 pNaMatMatrixStuckPtr[0], _nj_screen_.dist,
                                                 fNaViwAspectW, fNaViwAspectH,
                                                 skip_cpu_lighting ? NULL : pLightTop,
@@ -1664,10 +1664,10 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
 
         pBuffer->fNz = f28;
 
-        pLightPtr = (CNK_LIGHT*)pLightTop;
-
-        if (!skip_cpu_lighting) for (lLightCnt = lLightMax; lLightCnt != 0; lLightCnt--, pLightPtr++) 
-        {
+        if (!skip_cpu_lighting) {
+            pLightPtr = (CNK_LIGHT*)pLightTop;
+            for (lLightCnt = lLightMax; lLightCnt != 0; lLightCnt--, pLightPtr++) 
+            {
             if (pLightPtr->ulState != 0)
             {
                 if (pLightPtr->ulMode == 0) 
@@ -1714,7 +1714,8 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
                 }
             }
         }
-        
+        }
+
         pBuffer->fIr = fR;
         pBuffer->fIg = fG;
         pBuffer->fIb = fB;
