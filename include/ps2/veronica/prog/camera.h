@@ -8,4 +8,10 @@ void bhControlCamera();
 void bhMakeCameraVector();
 void bhGetCameraPosition();
 
+/* PC debug free camera. */
+int bhDebugCameraToggle(void);
+int bhDebugCameraActive(void);
+void bhDebugCameraMouseMotion(float xrel, float yrel);
+void bhDebugCameraUpdate(void);
+
 #endif

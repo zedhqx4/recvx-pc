@@ -32,6 +32,9 @@ static float pcRenderScaleY = 3.0f;
 #define PS2_HEIGHT 480
 
 static SDL_Window* window;
+extern int bhDebugCameraToggle(void);
+extern int bhDebugCameraActive(void);
+extern void bhDebugCameraMouseMotion(float xrel, float yrel);
 static int pcPadFullscreenKey(void);
 static int pcPadFullscreenButton(void);
 static int title_event(const SDL_Event* ev);
@@ -1091,9 +1094,35 @@ int pcVideoPumpEvents(void)
             continue;
         }
 
-        /* the mouse is not used by the game: it hides after 2 seconds without moving */
+        /* F1 toggles a free-flying debug camera; the gameplay camera is restored on exit. */
+        if ((ev.type == SDL_EVENT_KEY_DOWN) && !ev.key.repeat &&
+            (ev.key.scancode == SDL_SCANCODE_F1))
+        {
+            int active = bhDebugCameraToggle();
+            if (window != NULL && !SDL_SetWindowRelativeMouseMode(window, active))
+            {
+                pcLog("debug camera: could not change relative mouse mode: %s", SDL_GetError());
+            }
+            if (!active)
+            {
+                SDL_ShowCursor(SDL_ENABLE);
+                title_notice_show("DEBUG FREE CAMERA OFF");
+            }
+            else
+            {
+                title_notice_show("DEBUG FREE CAMERA ON  WASD + MOUSE  SPACE/CTRL  SHIFT=FAST");
+            }
+            continue;
+        }
+
+        /* In relative mode, accumulate mouse deltas for the camera; otherwise retain normal cursor behavior. */
         if (ev.type == SDL_EVENT_MOUSE_MOTION)
         {
+            if (bhDebugCameraActive())
+            {
+                bhDebugCameraMouseMotion(ev.motion.xrel, ev.motion.yrel);
+                continue;
+            }
             last_mouse_move = SDL_GetTicks();
             SDL_ShowCursor(SDL_ENABLE);
         }
@@ -1881,7 +1910,21 @@ void pcPadInit(void)
 /* a binding is held on the keyboard or the controller */
 static int pad_down(const PadMap* m, const bool* keys)
 {
-    int down = (m->key != SDL_SCANCODE_UNKNOWN) && keys[m->key];
+    int keyboard_down = (m->key != SDL_SCANCODE_UNKNOWN) && keys[m->key];
+    int down;
+
+    /* These keys fly the debug camera and must not also move/act with the player. */
+    if (bhDebugCameraActive() &&
+        (m->key == SDL_SCANCODE_W || m->key == SDL_SCANCODE_A ||
+         m->key == SDL_SCANCODE_S || m->key == SDL_SCANCODE_D ||
+         m->key == SDL_SCANCODE_SPACE || m->key == SDL_SCANCODE_LCTRL ||
+         m->key == SDL_SCANCODE_RCTRL || m->key == SDL_SCANCODE_LSHIFT ||
+         m->key == SDL_SCANCODE_RSHIFT))
+    {
+        keyboard_down = 0;
+    }
+
+    down = keyboard_down;
 
     if ((m->key == SDL_SCANCODE_RETURN) && (SDL_GetModState() & SDL_KMOD_ALT))
     {

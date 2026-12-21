@@ -522,6 +522,7 @@ void bhMainSequence()
         }
         
         PC_PROFILE_CALL(profile, GP_CAMERA, bhControlCamera());
+        PC_PROFILE_CALL(profile, GP_CAMERA, bhDebugCameraUpdate());
         PC_PROFILE_CALL(profile, GP_LIGHT, bhControlLight());
             
         if (i == (sys->loop_ct - 1)) 
