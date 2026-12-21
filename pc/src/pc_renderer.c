@@ -144,6 +144,12 @@ static int tall_quad_bias;
  * (si esta activa) se aplica igual. Solo afecta al modo 3. INI depth_exact=1 (defecto 0). */
 static int depth_exact;
 
+/* ---- z_quant_bits: ancho de la cuantizacion de z_quant=1 ---------------------------------------------------------------------------
+ * 16 = Z16 de la GS (defecto, comportamiento de siempre). Un paso de Z16 son 256 pasos de un buffer de 24 bits. Con mas bits el escalon
+ * se estrecha: dos piezas casi coplanares (<~1 paso de 24 bits) siguen empatando, y un cuadro duplicado que queda 4e-6 detras (~67 pasos
+ * de 24 bits; linea clara de la rejilla del submarino) deja de empatar. 24 equivale a z_quant=0. INI z_quant_bits=16..24. */
+static int z_quant_bits = 16;
+
 /* ---- dup_quad_bias: cuadro duplicado que gana un empate de Z16 y deja una linea clara (cubierta del submarino) ---------------
  * Dos cuadros opacos de la misma textura con dos vertices identicos y los otros dos a pocos pixeles (el juego pinta el mismo borde dos
  * veces, uno oscuro y otro claro). Con z_quant=1 los dos se redondean al mismo Z16, empatan y gana el dibujado despues: una linea
@@ -243,7 +249,7 @@ static const char* fragment_shader =
     "noperspective in vec4 vColor; in vec2 vTexCoord; noperspective in float vFog; in float vQ; noperspective in float vDepth;\n"
     "uniform sampler2D uTexture; uniform int uTextured; uniform int uFogEnabled;\n"
     "uniform vec4 uUvClamp; uniform int uUvClampOn, uUiPremul;\n"
-    "uniform vec3 uFogColor; uniform int uAlphaTest; uniform float uAlphaRef; uniform vec2 uTextureSize; uniform int uTextureFunction, uTextureAlpha, uTexturePerspective, uScreenSpace, uAlphaPass, uGsIntMod, uGsIntFog, uZFloat, uZQuant, uDepthExact;\n"
+    "uniform vec3 uFogColor; uniform int uAlphaTest; uniform float uAlphaRef; uniform vec2 uTextureSize; uniform int uTextureFunction, uTextureAlpha, uTexturePerspective, uScreenSpace, uAlphaPass, uGsIntMod, uGsIntFog, uZFloat, uZQuant, uDepthExact; uniform float uZQuantScale;\n"
     "out vec4 oColor;\n"
     "void main(){ vec4 c=vColor; if(uTextured!=0){ vec2 uv=vTexCoord; if(uScreenSpace!=0 && uTexturePerspective!=0)uv/=max(vQ,0.000001); if(uUvClampOn!=0)uv=clamp(uv,uUvClamp.xy,uUvClamp.zw); vec4 t;\n"
     /* Filtro bilineal premultiplicado (piezas 2D con ui_premul): GL mezcla RGB y alfa por separado, asi que junto a un texel alfa 0 con RGB negro
@@ -277,7 +283,7 @@ static const char* fragment_shader =
     /* El Z-buffer de la GS es PSMZ16 (ZBUF_1 = PSMCT16S/Z16): el Z interpolado se guarda entero de 16 bits (sz = 0..65535). Dos
      * superficies casi coplanares dan el MISMO Z y gana la dibujada despues (ZTST=GEQUAL). Con la profundidad de 24 bits de GL
      * se peleaban (z-fighting); se reproduce la cuantizacion de la GS. */
-    "  float zs=1.0-((uDepthExact!=0 && uScreenSpace==3)?vDepth:gl_FragCoord.z); if(uZQuant!=0)zs=floor(zs*65535.0+0.01)/65535.0; gl_FragDepth=(uZFloat!=0)?zs:1.0-zs; }\n";
+    "  float zs=1.0-((uDepthExact!=0 && uScreenSpace==3)?vDepth:gl_FragCoord.z); if(uZQuant!=0)zs=floor(zs*uZQuantScale+0.01)/uZQuantScale; gl_FragDepth=(uZFloat!=0)?zs:1.0-zs; }\n";
 
 /* INI model_precise=1 (opt-in): modelos 3D (modos 3 y 4) con XY y Z de vertice SIN redondeo de la GS (12.4 / entero). Causa raiz medida del
  * z-fighting de piezas coplanares (lampara sala 3130): el Z se calcula en la posicion exacta pero el vertice se coloca en la posicion
@@ -516,6 +522,10 @@ int pcRendererInit(int width, int height)
     tall_quad_bias = pcIniGetInt("tall_quad_bias", 0);
     if (tall_quad_bias < 0) tall_quad_bias = 0;
     if (tall_quad_bias > 1000) tall_quad_bias = 1000;
+    z_quant_bits = pcIniGetInt("z_quant_bits", 16);
+    if (z_quant_bits < 16) z_quant_bits = 16;
+    if (z_quant_bits > 24) z_quant_bits = 24;
+    if (z_quant_bits != 16) pcLog("native renderer: z_quant_bits=%d (escalon de %.0f pasos de 24 bits, Z16 = 256)", z_quant_bits, (double)(1u << (24 - z_quant_bits)));
     depth_exact = pcIniGetInt("depth_exact", 0) != 0;
     if (depth_exact) pcLog("native renderer: depth_exact=1 (profundidad del modo 3 por varying, sin gl_FragCoord.z)");
     dup_quad_bias = pcIniGetInt("dup_quad_bias", 0);
@@ -548,6 +558,7 @@ int pcRendererInit(int width, int height)
         glUniform1i(glGetUniformLocation(program, "uZFloat"), z_float);
         glUniform1i(glGetUniformLocation(program, "uZQuant"), z_quant);
         glUniform1i(glGetUniformLocation(program, "uDepthExact"), depth_exact);
+        glUniform1f(glGetUniformLocation(program, "uZQuantScale"), (float)((1u << z_quant_bits) - 1u));
     }
     if (!program) return 0;
 
