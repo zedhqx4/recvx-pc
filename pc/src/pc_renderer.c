@@ -237,6 +237,8 @@ static const char* fragment_shader =
 static int model_precise;
 /* Diagnostico temporal: verde = front face; rojo = back face. */
 static int frontface_debug;
+static int frontface_cull;
+static int frontface_winding;
 /* INI line_quads=1 (opt-in): las lineas 2D (grid del mapa, marcos, calibradores) se dibujan como un rectangulo de 1 pixel de juego de ancho
  * (640x480) en vez de GL_LINES. GL_LINES mide siempre 1 pixel del buffer: a escala de render N la linea queda N veces mas fina y
  * se ve tenue (el grid del mapa). La Dreamcast no tiene primitiva de linea (PowerVR dibuja triangulos/quads), asi que su linea
@@ -460,7 +462,10 @@ int pcRendererInit(int width, int height)
     if (color_buffer_bits == 16) pcLog("native renderer: color_buffer_bits=16 (escena en RGBA16F)");
     model_precise = pcIniGetInt("model_precise", 0) != 0;
     frontface_debug = pcIniGetInt("frontface_debug", 0) != 0;
-    if (frontface_debug) pcLog("native renderer: frontface_debug=1 (verde=front, rojo=back; culling/blending 3D desactivados)");
+    frontface_cull = pcIniGetInt("frontface_cull", 0) != 0;
+    frontface_winding = pcIniGetInt("frontface_winding", 0) != 0;
+    if (frontface_debug || frontface_cull)
+        pcLog("native renderer: frontface_debug=%d frontface_cull=%d frontface_winding=%s (3D; CCW=0 CW=1)", frontface_debug, frontface_cull, frontface_winding ? "CW" : "CCW");
     burst_ot_only = pcIniGetInt("burst_ot_only", 0) != 0;
     burst_every = pcIniGetInt("burst_every", 1);
     if (burst_every < 1) burst_every = 1;
@@ -1026,7 +1031,10 @@ static void apply_state(const PcNativeDrawState* st)
         gls.blend = 0;
     }
     {
-        const int cull = !(frontface_debug && st->screen_space != 1) && st->cull_backfaces != 0;
+        const int is_3d = st->screen_space != 1;
+        const GLenum winding = (is_3d && frontface_winding) ? GL_CW : GL_CCW;
+        const int cull = (frontface_cull && is_3d) || (!(frontface_debug && is_3d) && st->cull_backfaces != 0);
+        glFrontFace(winding);
         if (!sv || gls.cull != cull) {
             if (cull) { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); } else glDisable(GL_CULL_FACE);
             gls.cull = cull;
