@@ -19,7 +19,15 @@ typedef struct {
     float u, v;
     float r, g, b, a;
     float fog;
+    float source_alpha;          /* raw VU1 alpha input used by color mode 0 */
 } PcModelVertex;
+
+#define PC_MODEL_MAX_LIGHTS 6
+typedef struct {
+    float position_mode[4];      /* view-space xyz, w=0 directional / 1 point */
+    float color_intensity[4];    /* RGB and directional intensity (point lights ignore intensity, like VU1) */
+    float range_enabled[4];      /* near radius squared, far radius squared, enabled, padding */
+} PcModelLight;
 
 typedef struct {
     unsigned int texture;
@@ -29,6 +37,14 @@ typedef struct {
     int triangles;
     int texture_function;
     int texture_alpha;
+    int lighting_enabled;
+    int color_mode;
+    int light_count;
+    float diffuse[3];             /* VU1-scaled diffuse (128 * material RGB) */
+    float ambient[3];             /* VU1 ambient RGB */
+    float specular[3];            /* VU1-scaled specular (31 * material RGB) */
+    float alpha_ratio;            /* VU1 alpha ratio (0..128) */
+    PcModelLight lights[PC_MODEL_MAX_LIGHTS];
 } PcModelDrawState;
 
 typedef struct {
