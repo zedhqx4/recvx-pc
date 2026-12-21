@@ -25,8 +25,8 @@ typedef struct {
     unsigned int texture;
     int textured;
     int blend;
-    int two_sided;
     int fog;
+    int triangles;
 } PcModelDrawState;
 
 typedef struct {
