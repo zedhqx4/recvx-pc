@@ -123,6 +123,7 @@ typedef ptrdiff_t GLintptr;
     X(void, glUniform2f, (GLint l, GLfloat a, GLfloat b)) \
     X(void, glUniform3f, (GLint l, GLfloat a, GLfloat b, GLfloat c)) \
     X(void, glUniform4f, (GLint l, GLfloat a, GLfloat b, GLfloat c, GLfloat d)) \
+    X(void, glUniform4fv, (GLint l, GLsizei count, const GLfloat* value)) \
     X(void, glUniformMatrix4fv, (GLint l, GLsizei count, GLboolean transpose, const GLfloat* value)) \
     X(void, glGenVertexArrays, (GLsizei n, GLuint* a)) \
     X(void, glBindVertexArray, (GLuint a)) \
@@ -201,6 +202,7 @@ PC_GL_FUNCS(PC_GL_DECLARE)
 #define glUniform2f pc_glUniform2f
 #define glUniform3f pc_glUniform3f
 #define glUniform4f pc_glUniform4f
+#define glUniform4fv pc_glUniform4fv
 #define glUniformMatrix4fv pc_glUniformMatrix4fv
 #define glGenVertexArrays pc_glGenVertexArrays
 #define glBindVertexArray pc_glBindVertexArray
