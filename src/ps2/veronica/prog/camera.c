@@ -130,6 +130,9 @@ int bhDebugCameraToggle(void)
     pc_debug_camera_mouse_y = 0.0f;
     pc_debug_camera_last_time = pcOsTime();
 
+    if (!pc_debug_camera_active)
+        bhDebugCameraRestoreGameCameraVectors();
+
     pcLog("debug camera: %s", pc_debug_camera_active ? "enabled" : "disabled");
     return pc_debug_camera_active;
 }
