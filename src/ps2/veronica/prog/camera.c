@@ -2,6 +2,7 @@
 #include "../../../ps2/veronica/prog/njplus.h"
 #include "../../../ps2/veronica/prog/ps2_dummy.h"
 #include "../../../ps2/veronica/prog/main.h"
+#include "../../../ps2/veronica/prog/ps2_NaMatrix.h"
 #include <math.h>
 #include <SDL3/SDL.h>
 #include "../../../../pc/include/pc_platform.h"
