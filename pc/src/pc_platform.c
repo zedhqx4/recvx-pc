@@ -32,6 +32,12 @@ static float pcRenderScaleY = 3.0f;
 #define PS2_HEIGHT 480
 
 static SDL_Window* window;
+static double pc_debug_camera_input_last_time;
+static int pc_debug_camera_input_clock_valid;
+static int pc_debug_camera_input_settings_loaded;
+static int pc_debug_camera_input_speed = 500;
+static int pc_debug_camera_input_fast_speed = 2000;
+static int pc_debug_camera_input_mouse_sensitivity = 15;
 extern int bhDebugCameraToggle(void);
 extern int bhDebugCameraActive(void);
 extern void bhDebugCameraMouseMotion(float xrel, float yrel);
@@ -1905,6 +1911,73 @@ void pcPadInit(void)
     {
         pcLog("controller: no mapped SDL gamepad opened; check preceding VID/PID entries");
     }
+}
+
+/* Sample SDL state here: this translation unit is built with PC_NATIVE_LONG,
+ * so Windows/SDL intrinsic headers never see the PS2 long-long compatibility macro.
+ */
+void pcDebugCameraResetInputClock(void)
+{
+    pc_debug_camera_input_last_time = pcOsTime();
+    pc_debug_camera_input_clock_valid = 1;
+}
+
+void pcDebugCameraReadInput(PcDebugCameraInput* input)
+{
+    const bool* keys;
+    double now;
+
+    if (input == NULL)
+        return;
+
+    memset(input, 0, sizeof(*input));
+
+    now = pcOsTime();
+    if (!pc_debug_camera_input_clock_valid)
+    {
+        pc_debug_camera_input_last_time = now;
+        pc_debug_camera_input_clock_valid = 1;
+    }
+    else
+    {
+        double elapsed = now - pc_debug_camera_input_last_time;
+        pc_debug_camera_input_last_time = now;
+        if (elapsed < 0.0)
+            elapsed = 0.0;
+        if (elapsed > 0.10)
+            elapsed = 0.10;
+        input->delta_seconds = (float)elapsed;
+    }
+
+    if (!pc_debug_camera_input_settings_loaded)
+    {
+        pc_debug_camera_input_speed = pcIniGetInt("debug_camera_speed", 500);
+        pc_debug_camera_input_fast_speed = pcIniGetInt("debug_camera_fast_speed", 2000);
+        pc_debug_camera_input_mouse_sensitivity = pcIniGetInt("debug_camera_mouse_sensitivity", 15);
+        if (pc_debug_camera_input_speed < 1)
+            pc_debug_camera_input_speed = 1;
+        if (pc_debug_camera_input_fast_speed < 1)
+            pc_debug_camera_input_fast_speed = 1;
+        if (pc_debug_camera_input_mouse_sensitivity < 1)
+            pc_debug_camera_input_mouse_sensitivity = 1;
+        pc_debug_camera_input_settings_loaded = 1;
+    }
+
+    input->speed = pc_debug_camera_input_speed;
+    input->fast_speed = pc_debug_camera_input_fast_speed;
+    input->mouse_sensitivity = pc_debug_camera_input_mouse_sensitivity;
+
+    keys = SDL_GetKeyboardState(NULL);
+    if (keys == NULL)
+        return;
+
+    input->move_x = (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) -
+                    (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);
+    input->move_y = (keys[SDL_SCANCODE_SPACE] ? 1.0f : 0.0f) -
+                    ((keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_RCTRL]) ? 1.0f : 0.0f);
+    input->move_z = (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f) -
+                    (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f);
+    input->fast = keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT];
 }
 
 /* a binding is held on the keyboard or the controller */

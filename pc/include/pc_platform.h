@@ -38,6 +38,18 @@ int  pcVideoPumpEvents(void);   /* returns 0 when the window was closed */
 float pcVideoAspect(void);      /* display aspect from recvx.ini (4:3 = 1.333) */
 float pcVideoWideScale(void);   /* (4/3) / aspect: horizontal squeeze of the 640 wide frame */
 
+/* Debug free-camera input is sampled by the native-long SDL/platform translation unit. */
+typedef struct PcDebugCameraInput
+{
+    float delta_seconds;
+    float move_x, move_y, move_z;
+    int fast;
+    int speed, fast_speed, mouse_sensitivity;
+} PcDebugCameraInput;
+
+void pcDebugCameraResetInputClock(void);
+void pcDebugCameraReadInput(PcDebugCameraInput* input);
+
 /* Disc */
 int   pcCdOpen(void);
 

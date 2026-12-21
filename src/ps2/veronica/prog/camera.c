@@ -4,9 +4,7 @@
 #include "../../../ps2/veronica/prog/main.h"
 #include "../../../ps2/veronica/prog/ps2_NaMatrix.h"
 #include <math.h>
-#include <SDL3/SDL.h>
 #include "../../../../pc/include/pc_platform.h"
-#include "../../../../pc/src/pc_os.h"
 
 // 100% matching!
 void bhInitCamera() {
@@ -104,15 +102,10 @@ void bhGetCameraPosition()
  */
 static int pc_debug_camera_active;
 static int pc_debug_camera_initialized;
-static double pc_debug_camera_last_time;
 static float pc_debug_camera_x, pc_debug_camera_y, pc_debug_camera_z;
 static float pc_debug_camera_lens;
 static int pc_debug_camera_ax, pc_debug_camera_ay, pc_debug_camera_az;
 static float pc_debug_camera_mouse_x, pc_debug_camera_mouse_y;
-static int pc_debug_camera_speed = 500;
-static int pc_debug_camera_fast_speed = 2000;
-static int pc_debug_camera_sensitivity = 15;
-static int pc_debug_camera_settings_loaded;
 static int pc_debug_camera_saved_game_vectors;
 static NJS_MATRIX pc_debug_camera_saved_view_matrix;
 static NJS_MATRIX pc_debug_camera_saved_view_matrix_b;
@@ -131,7 +124,7 @@ int bhDebugCameraToggle(void)
     pc_debug_camera_initialized = 0;
     pc_debug_camera_mouse_x = 0.0f;
     pc_debug_camera_mouse_y = 0.0f;
-    pc_debug_camera_last_time = pcOsTime();
+    pcDebugCameraResetInputClock();
 
     if (!pc_debug_camera_active)
         bhDebugCameraRestoreGameplayCamera();
@@ -175,7 +168,7 @@ void bhDebugCameraRestoreGameplayCamera(void)
 
 void bhDebugCameraUpdate(void)
 {
-    const bool* keys;
+    PcDebugCameraInput input;
     NJS_MATRIX rotation;
     NJS_MATRIX debug_view;
     NJS_MATRIX camera_world;
@@ -185,21 +178,17 @@ void bhDebugCameraUpdate(void)
     NJS_VECTOR view_direction;
     NJS_POINT3 lens_offset;
     NJS_POINT3 world_eye;
-    double now;
     float dt;
     float mouse_x, mouse_y;
     float speed;
     float move_length;
     float yaw_scale;
-    float vertical_move;
     int yaw_delta;
     int pitch_delta;
     int fast;
 
     if (!pc_debug_camera_active || cam.mtx == NULL || cmat == NULL)
         return;
-
-    now = pcOsTime();
 
     if (!pc_debug_camera_initialized)
     {
@@ -211,25 +200,11 @@ void bhDebugCameraUpdate(void)
         pc_debug_camera_ax = pcDebugCameraSignedAngle(cam.ax);
         pc_debug_camera_ay = pcDebugCameraSignedAngle(cam.ay);
         pc_debug_camera_az = pcDebugCameraSignedAngle(cam.az);
-        pc_debug_camera_last_time = now;
         pc_debug_camera_initialized = 1;
     }
 
-    dt = (float)(now - pc_debug_camera_last_time);
-    pc_debug_camera_last_time = now;
-    if (dt < 0.0f) dt = 0.0f;
-    if (dt > 0.10f) dt = 0.10f;
-
-    if (!pc_debug_camera_settings_loaded)
-    {
-        pc_debug_camera_speed = pcIniGetInt("debug_camera_speed", 500);
-        pc_debug_camera_fast_speed = pcIniGetInt("debug_camera_fast_speed", 2000);
-        pc_debug_camera_sensitivity = pcIniGetInt("debug_camera_mouse_sensitivity", 15);
-        if (pc_debug_camera_speed < 1) pc_debug_camera_speed = 1;
-        if (pc_debug_camera_fast_speed < 1) pc_debug_camera_fast_speed = 1;
-        if (pc_debug_camera_sensitivity < 1) pc_debug_camera_sensitivity = 1;
-        pc_debug_camera_settings_loaded = 1;
-    }
+    pcDebugCameraReadInput(&input);
+    dt = input.delta_seconds;
 
     mouse_x = pc_debug_camera_mouse_x;
     mouse_y = pc_debug_camera_mouse_y;
@@ -237,7 +212,7 @@ void bhDebugCameraUpdate(void)
     pc_debug_camera_mouse_y = 0.0f;
 
     /* Sensitivity is hundredths of a degree per pixel; default 15 = 0.15 degrees/pixel. */
-    yaw_scale = (float)pc_debug_camera_sensitivity * (65536.0f / 36000.0f);
+    yaw_scale = (float)input.mouse_sensitivity * (65536.0f / 36000.0f);
     yaw_delta = (int)(mouse_x * yaw_scale);
     pitch_delta = (int)(mouse_y * yaw_scale);
     pc_debug_camera_ay = (int)(((unsigned int)pc_debug_camera_ay + (unsigned int)yaw_delta) & 0xFFFFu);
@@ -245,14 +220,9 @@ void bhDebugCameraUpdate(void)
     if (pc_debug_camera_ax > 16000) pc_debug_camera_ax = 16000;
     if (pc_debug_camera_ax < -16000) pc_debug_camera_ax = -16000;
 
-    keys = SDL_GetKeyboardState(NULL);
-    local_move.x = (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) -
-                   (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);
+    local_move.x = input.move_x;
     local_move.y = 0.0f;
-    local_move.z = (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f) -
-                   (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f);
-    vertical_move = (keys[SDL_SCANCODE_SPACE] ? 1.0f : 0.0f) -
-                    ((keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_RCTRL]) ? 1.0f : 0.0f);
+    local_move.z = input.move_z;
 
     move_length = sqrtf(local_move.x * local_move.x + local_move.z * local_move.z);
     if (move_length > 1.0f)
@@ -266,7 +236,7 @@ void bhDebugCameraUpdate(void)
     njRotateX(&rotation, (Angle)pc_debug_camera_ax);
     njRotateZ(&rotation, (Angle)pc_debug_camera_az);
     njCalcVector(&rotation, &local_move, &world_move);
-    world_move.y += vertical_move;
+    world_move.y += input.move_y;
 
     move_length = sqrtf(world_move.x * world_move.x +
                         world_move.y * world_move.y +
@@ -278,8 +248,8 @@ void bhDebugCameraUpdate(void)
         world_move.z /= move_length;
     }
 
-    fast = keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT];
-    speed = (float)(fast ? pc_debug_camera_fast_speed : pc_debug_camera_speed);
+    fast = input.fast;
+    speed = (float)(fast ? input.fast_speed : input.speed);
     pc_debug_camera_x += world_move.x * speed * dt;
     pc_debug_camera_y += world_move.y * speed * dt;
     pc_debug_camera_z += world_move.z * speed * dt;
