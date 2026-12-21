@@ -13,5 +13,6 @@ int bhDebugCameraToggle(void);
 int bhDebugCameraActive(void);
 void bhDebugCameraMouseMotion(float xrel, float yrel);
 void bhDebugCameraUpdate(void);
+void bhDebugCameraRestoreGameCameraVectors(void);
 
 #endif

@@ -112,6 +112,9 @@ static int pc_debug_camera_speed = 500;
 static int pc_debug_camera_fast_speed = 2000;
 static int pc_debug_camera_sensitivity = 15;
 static int pc_debug_camera_settings_loaded;
+static int pc_debug_camera_saved_game_vectors;
+static float pc_debug_camera_saved_vx, pc_debug_camera_saved_vy, pc_debug_camera_saved_vz;
+static float pc_debug_camera_saved_wpx, pc_debug_camera_saved_wpy, pc_debug_camera_saved_wpz;
 
 static int pcDebugCameraSignedAngle(int value)
 {
@@ -143,6 +146,20 @@ void bhDebugCameraMouseMotion(float xrel, float yrel)
         pc_debug_camera_mouse_x += xrel;
         pc_debug_camera_mouse_y += yrel;
     }
+}
+
+void bhDebugCameraRestoreGameCameraVectors(void)
+{
+    if (!pc_debug_camera_saved_game_vectors)
+        return;
+
+    cam.vx = pc_debug_camera_saved_vx;
+    cam.vy = pc_debug_camera_saved_vy;
+    cam.vz = pc_debug_camera_saved_vz;
+    cam.wpx = pc_debug_camera_saved_wpx;
+    cam.wpy = pc_debug_camera_saved_wpy;
+    cam.wpz = pc_debug_camera_saved_wpz;
+    pc_debug_camera_saved_game_vectors = 0;
 }
 
 void bhDebugCameraUpdate(void)
@@ -276,6 +293,19 @@ void bhDebugCameraUpdate(void)
     lens_offset.y = 0.0f;
     lens_offset.z = -pc_debug_camera_lens;
     njCalcPoint(&camera_world, &lens_offset, &world_eye);
+
+    /* Rendering helpers use these values, but gameplay must see the original camera next loop. */
+    if (!pc_debug_camera_saved_game_vectors)
+    {
+        pc_debug_camera_saved_vx = cam.vx;
+        pc_debug_camera_saved_vy = cam.vy;
+        pc_debug_camera_saved_vz = cam.vz;
+        pc_debug_camera_saved_wpx = cam.wpx;
+        pc_debug_camera_saved_wpy = cam.wpy;
+        pc_debug_camera_saved_wpz = cam.wpz;
+        pc_debug_camera_saved_game_vectors = 1;
+    }
+
     cam.wpx = world_eye.x;
     cam.wpy = world_eye.y;
     cam.wpz = world_eye.z;

@@ -499,6 +499,7 @@ void bhMainSequence()
     
     for (i = 0; i < sys->loop_ct; i++)
     {
+        bhDebugCameraRestoreGameCameraVectors();
         sys->loop_now = i;
         
         if ((sys->cb_flg & 0x2)) 
