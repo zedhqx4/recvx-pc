@@ -1841,6 +1841,29 @@ extern int pcRendererBurstDiag(void);
  * normal en el VU1, Double = las dos caras), el modo de dibujo global y la bandera 0x10 de la cabecera, mas las coordenadas GS del
  * primer vertice para cruzarlas con "native draw #N: ... v0=(x,y)". No cambia nada de lo que se dibuja. */
 extern float fVu1OffsetX, fVu1OffsetY;
+/* PC opt-in (INI cnk_backcull=1): las tiras opacas SIN la bandera 0x10 (doble cara) del modelo se dibujan con la variante Single aunque el modo
+ * de dibujo global pida Double (njCnkEasy*DrawModel/Object, modos 0 y 1, que usan casi todos los cuartos). Single es la misma funcion del
+ * juego: descarta un triangulo cuando fNz > 0 en sus tres vertices (bit ADC), igual que haria con los modos 2 y 3. La PS2 y la Dreamcast
+ * dibujan esas caras traseras (el modo de culling del juego es "ninguno"), asi que esto es una desviacion deliberada: quita la cara trasera
+ * de piezas como la rejilla del submarino (cuadro #176, nz = +0.67 en sus 4 vertices, que con z_quant=1 empata con la delantera y deja
+ * una linea clara). Las tiras con la bandera 0x10 y las translucidas no se tocan. */
+typedef void (*PcCnkStripFn)(unsigned long, VU1_STRIP_BUF*, unsigned short, unsigned short);
+static PcCnkStripFn pcCnkBackCull(PcCnkStripFn f, unsigned head)
+{
+    extern int pcIniGetInt(const char* key, int def);
+    static int enabled = -1;
+    static unsigned int swapped;
+    if (enabled < 0) {
+        enabled = pcIniGetInt("cnk_backcull", 0) != 0;
+        if (enabled) pcLog("cnk_backcull=1: tiras opacas sin bandera de doble cara usan Single (descartan caras traseras por normal)");
+    }
+    if (enabled && f == vu1DrawTriangleStripOpaqueDouble && !(head & 0x10)) {
+        if (++swapped <= 3 || (swapped % 100000) == 0) pcLog("cnk_backcull: tira opaca Double -> Single (head=0x%02x, total %u)", head, swapped);
+        return vu1DrawTriangleStripOpaqueSingle;
+    }
+    return f;
+}
+
 static void pcCnkStrDiag(const char* fn, unsigned head, int single_op, int single_tr, int trans_double, const VU1_STRIP_BUF* s, int n)
 {
     static int logged;
@@ -1897,6 +1920,7 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
     }
     
     pVu1Func = pCnkCsVu1FuncTbl[(ulMode & 0x18) | ulCnkCurrentDrawMode]; 
+    pVu1Func = pcCnkBackCull(pVu1Func, (unsigned)ulMode);
     
     usColorCalc2 = usColorCalc;
     
@@ -2079,6 +2103,7 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
     }
     
     pVu1Func = pCnkCsVu1FuncTbl[(ucFlag & 0x18) | ulCnkCurrentDrawMode];
+    pVu1Func = pcCnkBackCull(pVu1Func, (unsigned)ucFlag);
 
     uspCnk = (unsigned short*)&pCnk[1];
     
@@ -2222,6 +2247,7 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
     }
     
     pVu1Func = pCnkCsVu1FuncTbl[(ucFlag & 0x18) | ulCnkCurrentDrawMode];
+    pVu1Func = pcCnkBackCull(pVu1Func, (unsigned)ucFlag);
 
     uspCnk = (unsigned short*)&pCnk[1];
     
