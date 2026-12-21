@@ -49,6 +49,8 @@ typedef struct {
 void pcRendererSetIntegerZ(int on);
 
 int pcRendererInit(int width, int height);
+/* INI backface_culling: 1 activa GL_BACK en los modelos 3D opacos; 0 mantiene two-sided. */
+int pcRendererBackfaceCullingEnabled(void);
 void pcRendererShutdown(void);
 void pcRendererBeginFrame(void);
 void pcRendererPresent(void);

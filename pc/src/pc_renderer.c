@@ -233,6 +233,8 @@ static const char* fragment_shader =
  * redondeada a 1/16 px, y con ~6 Z16 de pendiente por pixel el plano de cada triangulo se inclina +-0.1-0.2 Z16 distinto => capas
  * coplanares se cruzan. Ver coord/PLAN_ZFIGHT.md. */
 static int model_precise;
+/* INI backface_culling=1: activa GL_BACK solo para modelos 3D opacos; defecto 0 conserva el render two-sided actual. */
+static int backface_culling;
 /* INI line_quads=1 (opt-in): las lineas 2D (grid del mapa, marcos, calibradores) se dibujan como un rectangulo de 1 pixel de juego de ancho
  * (640x480) en vez de GL_LINES. GL_LINES mide siempre 1 pixel del buffer: a escala de render N la linea queda N veces mas fina y
  * se ve tenue (el grid del mapa). La Dreamcast no tiene primitiva de linea (PowerVR dibuja triangulos/quads), asi que su linea
@@ -455,6 +457,8 @@ int pcRendererInit(int width, int height)
     color_buffer_bits = (pcIniGetInt("color_buffer_bits", 16) == 16) ? 16 : 8;
     if (color_buffer_bits == 16) pcLog("native renderer: color_buffer_bits=16 (escena en RGBA16F)");
     model_precise = pcIniGetInt("model_precise", 0) != 0;
+    backface_culling = pcIniGetInt("backface_culling", 0) != 0;
+    pcLog("native renderer: backface_culling=%d (solo modelos 3D opacos)", backface_culling);
     burst_ot_only = pcIniGetInt("burst_ot_only", 0) != 0;
     burst_every = pcIniGetInt("burst_every", 1);
     if (burst_every < 1) burst_every = 1;
@@ -526,6 +530,11 @@ int pcRendererInit(int width, int height)
     ready = 1;
     pcLog("native renderer: OpenGL 3.3 initialized (%dx%d render target)", width, height);
     return 1;
+}
+
+int pcRendererBackfaceCullingEnabled(void)
+{
+    return backface_culling;
 }
 
 /* CLAUDE-NOTE[N11]: no borra vertex_array, program ni las texturas de native_textures (fugas al cerrar/recrear). */

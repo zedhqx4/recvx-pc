@@ -940,7 +940,8 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     state.fog = !mode->shadow_mask && (prim & PC_PRIM_FGE) != 0;
     /* espacio 1: el fragmento divide S/Q a mano; espacio 2 (homogeneo): la GPU ya interpola UV con correccion de perspectiva */
     state.texture_perspective = (screen_space == 1 || screen_space == 4) && (prim & PC_PRIM_FST) == 0;
-    state.cull_backfaces = 0;
+    /* Solo modelos 3D opacos: no culling en transparencias, sprites ni la mascara de volumenes de sombra. */
+    state.cull_backfaces = pcRendererBackfaceCullingEnabled() && !blend && !mode->shadow_mask && topology != 6;
     if (blend && !state.immediate) {
         state.ot_z_valid = 1;
         state.ot_z = (mode->ot == PC_OT_FIXED) ? mode->ot_z : average_z;
