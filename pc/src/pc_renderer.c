@@ -1617,7 +1617,7 @@ void pcRendererDrawModelStrip(const PcModelVertex* vertices, int count, const fl
     float depth_k;
     int depth_test, depth_write;
     const GLuint target=(active_target==TARGET_MASK)?mask_framebuffer:framebuffer;
-    const PcModelDrawState empty={0,0,0,0,0,0,0};
+    const PcModelDrawState empty={0};
     if(!ready||!model_program||!model_vertex_array||!model_vertex_buffer||
        !vertices||!model_view||count<3||count>594) return;
     if(!state) state=&empty;
