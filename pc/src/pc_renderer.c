@@ -136,6 +136,14 @@ static int probe_have_blk;
  * cualquier separacion real (la lampara de 3130 tiene 0.04 Z16). INI tall_quad_bias=N (defecto 0 = apagado; propuesta 8 = 0.08 Z16). */
 static int tall_quad_bias;
 
+/* ---- depth_exact: profundidad del modo 3 sin pasar por la posicion de clip -------------------------------------------------------
+ * Hoy el vertice mete la profundidad en gl_Position.z como depth*w y la GPU la divide, la interpola y la convierte; la sonda midio hasta
+ * ~5 pasos de 24 bits de desviacion respecto al plano exacto en las barras de la celda (la diferencia real entre las dos piezas es de
+ * 0.002 a 0.006 pasos de Z16). Con depth_exact=1 el vertice tambien manda la profundidad como varying `noperspective` (afin en pantalla,
+ * igual que el Z de la GS) y el fragmento la escribe tal cual en gl_FragDepth, sin pasar por gl_FragCoord.z. La cuantizacion de z_quant
+ * (si esta activa) se aplica igual. Solo afecta al modo 3. INI depth_exact=1 (defecto 0). */
+static int depth_exact;
+
 /* ---- dup_quad_bias: cuadro duplicado que gana un empate de Z16 y deja una linea clara (cubierta del submarino) ---------------
  * Dos cuadros opacos de la misma textura con dos vertices identicos y los otros dos a pocos pixeles (el juego pinta el mismo borde dos
  * veces, uno oscuro y otro claro). Con z_quant=1 los dos se redondean al mismo Z16, empatan y gana el dibujado despues: una linea
@@ -185,8 +193,8 @@ static const char* vertex_shader =
     "uniform vec2 uTarget; uniform float uProjection; uniform vec2 uAspect; uniform vec2 uOffset;\n"
     "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize; uniform int uModelPrecise; uniform int uZInt;\n"
     /* La GS interpola color y niebla linealmente en pantalla (sin correccion de perspectiva); solo ST lleva Q */
-    "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ;\n"
-    "void main(){\n"
+    "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ; noperspective out float vDepth;\n"
+    "void main(){ vDepth=0.0;\n"
     /* uScreenSpace==3: vertices CRUDOS de la VU1. Mismas operaciones, en el mismo orden, que pcSubmitStrip3D en la CPU
      * (ruta CPU de los sprites): XYZ2 es punto fijo 12.4 (FTOI4 trunca a 1/16 de pixel), el Z de la GS es entero de 16 bits afin
      * en Q (FTOI0 trunca), color y niebla se saturan a 0..255 y se truncan (FTOI0), y S/Q se pasa a texels. */
@@ -194,7 +202,7 @@ static const char* vertex_shader =
     "    float q=aQ; if(q>-1e-9&&q<1e-9)q=1e-9;\n"
     "    float sz=-uZbuf.x+q*-uZbuf.y;\n"
     "    float zc=(uModelPrecise!=0&&uZInt==0)?clamp(sz,0.0,65534.0):floor(clamp(sz,0.0,65534.0));\n"
-    "    float depth=clamp(1.0-zc/65535.0,0.0,1.0);\n"
+    "    float depth=clamp(1.0-zc/65535.0,0.0,1.0); vDepth=depth;\n"
     "    vec2 p=((uModelPrecise!=0)?aViewPosition.xy:floor(aViewPosition.xy*16.0)/16.0)-vec2(1728.0,1808.0);\n"
     "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
     "    vColor=vec4(c.rgb/255.0,min(c.a/128.0,1.0));\n"
@@ -232,10 +240,10 @@ static const char* vertex_shader =
 
 static const char* fragment_shader =
     "#version 330 core\n"
-    "noperspective in vec4 vColor; in vec2 vTexCoord; noperspective in float vFog; in float vQ;\n"
+    "noperspective in vec4 vColor; in vec2 vTexCoord; noperspective in float vFog; in float vQ; noperspective in float vDepth;\n"
     "uniform sampler2D uTexture; uniform int uTextured; uniform int uFogEnabled;\n"
     "uniform vec4 uUvClamp; uniform int uUvClampOn, uUiPremul;\n"
-    "uniform vec3 uFogColor; uniform int uAlphaTest; uniform float uAlphaRef; uniform vec2 uTextureSize; uniform int uTextureFunction, uTextureAlpha, uTexturePerspective, uScreenSpace, uAlphaPass, uGsIntMod, uGsIntFog, uZFloat, uZQuant;\n"
+    "uniform vec3 uFogColor; uniform int uAlphaTest; uniform float uAlphaRef; uniform vec2 uTextureSize; uniform int uTextureFunction, uTextureAlpha, uTexturePerspective, uScreenSpace, uAlphaPass, uGsIntMod, uGsIntFog, uZFloat, uZQuant, uDepthExact;\n"
     "out vec4 oColor;\n"
     "void main(){ vec4 c=vColor; if(uTextured!=0){ vec2 uv=vTexCoord; if(uScreenSpace!=0 && uTexturePerspective!=0)uv/=max(vQ,0.000001); if(uUvClampOn!=0)uv=clamp(uv,uUvClamp.xy,uUvClamp.zw); vec4 t;\n"
     /* Filtro bilineal premultiplicado (piezas 2D con ui_premul): GL mezcla RGB y alfa por separado, asi que junto a un texel alfa 0 con RGB negro
@@ -269,7 +277,7 @@ static const char* fragment_shader =
     /* El Z-buffer de la GS es PSMZ16 (ZBUF_1 = PSMCT16S/Z16): el Z interpolado se guarda entero de 16 bits (sz = 0..65535). Dos
      * superficies casi coplanares dan el MISMO Z y gana la dibujada despues (ZTST=GEQUAL). Con la profundidad de 24 bits de GL
      * se peleaban (z-fighting); se reproduce la cuantizacion de la GS. */
-    "  float zs=1.0-gl_FragCoord.z; if(uZQuant!=0)zs=floor(zs*65535.0+0.01)/65535.0; gl_FragDepth=(uZFloat!=0)?zs:1.0-zs; }\n";
+    "  float zs=1.0-((uDepthExact!=0 && uScreenSpace==3)?vDepth:gl_FragCoord.z); if(uZQuant!=0)zs=floor(zs*65535.0+0.01)/65535.0; gl_FragDepth=(uZFloat!=0)?zs:1.0-zs; }\n";
 
 /* INI model_precise=1 (opt-in): modelos 3D (modos 3 y 4) con XY y Z de vertice SIN redondeo de la GS (12.4 / entero). Causa raiz medida del
  * z-fighting de piezas coplanares (lampara sala 3130): el Z se calcula en la posicion exacta pero el vertice se coloca en la posicion
@@ -508,6 +516,8 @@ int pcRendererInit(int width, int height)
     tall_quad_bias = pcIniGetInt("tall_quad_bias", 0);
     if (tall_quad_bias < 0) tall_quad_bias = 0;
     if (tall_quad_bias > 1000) tall_quad_bias = 1000;
+    depth_exact = pcIniGetInt("depth_exact", 0) != 0;
+    if (depth_exact) pcLog("native renderer: depth_exact=1 (profundidad del modo 3 por varying, sin gl_FragCoord.z)");
     dup_quad_bias = pcIniGetInt("dup_quad_bias", 0);
     if (dup_quad_bias < 0) dup_quad_bias = 0;
     if (dup_quad_bias > 1000) dup_quad_bias = 1000;
@@ -537,6 +547,7 @@ int pcRendererInit(int width, int height)
         glUniform1i(glGetUniformLocation(program, "uGsIntFog"), gs_int_fog);
         glUniform1i(glGetUniformLocation(program, "uZFloat"), z_float);
         glUniform1i(glGetUniformLocation(program, "uZQuant"), z_quant);
+        glUniform1i(glGetUniformLocation(program, "uDepthExact"), depth_exact);
     }
     if (!program) return 0;
 
