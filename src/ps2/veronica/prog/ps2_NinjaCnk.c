@@ -44,9 +44,18 @@ static int pc_cnk_source_capacity;
 static unsigned int pc_cnk_generation;
 static int pc_cnk_raw_supported;
 static int pc_cnk_native_mode=-1;
+static int pc_cnk_gpu_lighting=-1;
 extern void (*pColorCalcFuncTbl[11])(VU1_STRIP_BUF*,VU1_PRIM_BUF*);
 extern int pcIniGetInt(const char* key,int def);
 extern void pcLog(const char* fmt,...);
+static int pcCnkGpuLightingEnabled(void)
+{
+    if(pc_cnk_gpu_lighting<0) {
+        pc_cnk_gpu_lighting=pcIniGetInt("cnk_gpu_lighting",1)!=0;
+        pcLog("CNK renderer: GPU VU1 lighting=%d",pc_cnk_gpu_lighting);
+    }
+    return pc_cnk_gpu_lighting;
+}
 static int pcCnkNativeEnabled(void)
 {
     if(pc_cnk_native_mode<0) {
@@ -66,7 +75,7 @@ static int pcCnkSubmitNativeStrip(const VU1_STRIP_BUF* lit,const unsigned short*
     const int single_sided=(draw_fn==vu1DrawTriangleStripOpaqueSingle ||
                             draw_fn==vu1DrawTriangleStripTransSingle);
     if(!pcCnkNativeEnabled()||!pc_cnk_raw_supported||!pc_cnk_source_vertices||!lit||!indices||
-       count<3||count>200||!pNaMatMatrixStuckPtr||cm>10) return 0;
+       count<3||count>200||!pNaMatMatrixStuckPtr||!pNaCnkCrntLighting||cm>10) return 0;
 
     /* The legacy submission path inserts ABE draws into the GS order-table queue. This first
      * geometry path has no equivalent model queue yet, so keep transparent and per-triangle-OT
@@ -77,23 +86,51 @@ static int pcCnkSubmitNativeStrip(const VU1_STRIP_BUF* lit,const unsigned short*
      * The original Single path does NOT cull by geometric winding: it kicks a triangle only when
      * all three transformed normal-Z values are positive. Reproduce that exact per-triangle rule
      * before handing ordinary triangles to OpenGL. */
+    memset(&state,0,sizeof(state));
+    state.lighting_enabled=pcCnkGpuLightingEnabled();
+    state.color_mode=(int)cm;
+    state.diffuse[0]=vu1Diffuse.fR; state.diffuse[1]=vu1Diffuse.fG; state.diffuse[2]=vu1Diffuse.fB;
+    state.ambient[0]=vu1Ambient.fR; state.ambient[1]=vu1Ambient.fG; state.ambient[2]=vu1Ambient.fB;
+    state.specular[0]=vu1Specula.fR; state.specular[1]=vu1Specula.fG; state.specular[2]=vu1Specula.fB;
+    state.alpha_ratio=fVu1AlphaRatio;
+    state.light_count=pNaCnkCrntLighting->lLightMax;
+    if(state.light_count<0) state.light_count=0;
+    if(state.light_count>PC_MODEL_MAX_LIGHTS) state.light_count=PC_MODEL_MAX_LIGHTS;
+    if(!pNaCnkCrntLighting->pLightTop) state.light_count=0;
+    for(i=0;i<(unsigned int)state.light_count;i++) {
+        const CNK_LIGHT* light=&pNaCnkCrntLighting->pLightTop[i];
+        PcModelLight* dst=&state.lights[i];
+        dst->position_mode[0]=light->fCx; dst->position_mode[1]=light->fCy;
+        dst->position_mode[2]=light->fCz; dst->position_mode[3]=(float)light->ulMode;
+        dst->color_intensity[0]=light->fR; dst->color_intensity[1]=light->fG;
+        dst->color_intensity[2]=light->fB; dst->color_intensity[3]=light->fI;
+        dst->range_enabled[0]=light->fNearRR; dst->range_enabled[1]=light->fFarRR;
+        dst->range_enabled[2]=light->ulState!=0?1.0f:0.0f; dst->range_enabled[3]=0.0f;
+    }
+
     for(i=0;i<count;i++) {
         const unsigned int index=indices[i];
         const PcCnkSourceVertex* source;
-        VU1_PRIM_BUF color;
         if(index>=(unsigned int)pc_cnk_source_capacity) return 0;
         source=&pc_cnk_source_vertices[index];
         if(source->generation!=pc_cnk_generation) return 0;
-        memset(&color,0,sizeof(color));
-        if(pColorCalcFuncTbl[cm]) pColorCalcFuncTbl[cm]((VU1_STRIP_BUF*)&lit[i],&color);
         source_vertices[i].x=source->x; source_vertices[i].y=source->y; source_vertices[i].z=source->z;
         source_vertices[i].nx=source->nx; source_vertices[i].ny=source->ny; source_vertices[i].nz=source->nz;
         source_vertices[i].u=uv?uv[i][0]:0.0f; source_vertices[i].v=uv?uv[i][1]:0.0f;
-        source_vertices[i].r=fminf(fmaxf(color.fR/255.0f,0.0f),1.0f);
-        source_vertices[i].g=fminf(fmaxf(color.fG/255.0f,0.0f),1.0f);
-        source_vertices[i].b=fminf(fmaxf(color.fB/255.0f,0.0f),1.0f);
-        source_vertices[i].a=fminf(fmaxf(color.fA/128.0f,0.0f),1.0f);
+        if(state.lighting_enabled) {
+            source_vertices[i].r=source_vertices[i].g=source_vertices[i].b=1.0f;
+            source_vertices[i].a=1.0f;
+        } else {
+            VU1_PRIM_BUF color;
+            memset(&color,0,sizeof(color));
+            if(pColorCalcFuncTbl[cm]) pColorCalcFuncTbl[cm]((VU1_STRIP_BUF*)&lit[i],&color);
+            source_vertices[i].r=fminf(fmaxf(color.fR/255.0f,0.0f),1.0f);
+            source_vertices[i].g=fminf(fmaxf(color.fG/255.0f,0.0f),1.0f);
+            source_vertices[i].b=fminf(fmaxf(color.fB/255.0f,0.0f),1.0f);
+            source_vertices[i].a=fminf(fmaxf(color.fA/128.0f,0.0f),1.0f);
+        }
         source_vertices[i].fog=fminf(fmaxf(lit[i].fFog/255.0f,0.0f),1.0f);
+        source_vertices[i].source_alpha=lit[i].fA;
     }
 
     /* Expand the alternating strip into a triangle list. This also preserves the exact Single
