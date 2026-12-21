@@ -93,6 +93,7 @@ typedef ptrdiff_t GLintptr;
     X(void, glEnable, (GLenum cap)) \
     X(void, glDisable, (GLenum cap)) \
     X(void, glCullFace, (GLenum mode)) \
+    X(void, glFrontFace, (GLenum mode)) \
     X(void, glBlendFuncSeparate, (GLenum sc, GLenum dc, GLenum sa, GLenum da)) \
     X(void, glBlendEquationSeparate, (GLenum c, GLenum a)) \
     X(void, glBlendColor, (GLfloat r, GLfloat g, GLfloat b, GLfloat a)) \
@@ -169,6 +170,7 @@ PC_GL_FUNCS(PC_GL_DECLARE)
 #define glEnable pc_glEnable
 #define glDisable pc_glDisable
 #define glCullFace pc_glCullFace
+#define glFrontFace pc_glFrontFace
 #define glBlendFuncSeparate pc_glBlendFuncSeparate
 #define glBlendEquationSeparate pc_glBlendEquationSeparate
 #define glBlendColor pc_glBlendColor
