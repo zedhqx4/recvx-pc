@@ -115,6 +115,7 @@ static int pc_debug_camera_sensitivity = 15;
 static int pc_debug_camera_settings_loaded;
 static int pc_debug_camera_saved_game_vectors;
 static NJS_MATRIX pc_debug_camera_saved_view_matrix;
+static NJS_MATRIX pc_debug_camera_saved_view_matrix_b;
 static float pc_debug_camera_saved_vx, pc_debug_camera_saved_vy, pc_debug_camera_saved_vz;
 static float pc_debug_camera_saved_wpx, pc_debug_camera_saved_wpy, pc_debug_camera_saved_wpz;
 
@@ -160,6 +161,8 @@ void bhDebugCameraRestoreGameplayCamera(void)
 
     if (cam.mtx != NULL)
         njCopyMatrix(cam.mtx, &pc_debug_camera_saved_view_matrix);
+    if (cam.mtxb != NULL)
+        njCopyMatrix(cam.mtxb, &pc_debug_camera_saved_view_matrix_b);
 
     cam.vx = pc_debug_camera_saved_vx;
     cam.vy = pc_debug_camera_saved_vy;
@@ -305,6 +308,8 @@ void bhDebugCameraUpdate(void)
     if (!pc_debug_camera_saved_game_vectors)
     {
         njCopyMatrix(&pc_debug_camera_saved_view_matrix, cam.mtx);
+        if (cam.mtxb != NULL)
+            njCopyMatrix(&pc_debug_camera_saved_view_matrix_b, cam.mtxb);
         pc_debug_camera_saved_vx = cam.vx;
         pc_debug_camera_saved_vy = cam.vy;
         pc_debug_camera_saved_vz = cam.vz;
