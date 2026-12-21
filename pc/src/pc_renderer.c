@@ -1554,6 +1554,7 @@ void pcRendererDrawModelStrip(const PcModelVertex* vertices, int count, const fl
 {
     float projection[16] = {0};
     float depth_k;
+    int depth_test, depth_write;
     const GLuint target=(active_target==TARGET_MASK)?mask_framebuffer:framebuffer;
     const PcModelDrawState empty={0,0,0,0,0};
     if(!ready||!model_program||!model_vertex_array||!model_vertex_buffer||
@@ -1588,8 +1589,20 @@ void pcRendererDrawModelStrip(const PcModelVertex* vertices, int count, const fl
     glUniform1i(model_u_z_float,z_float);
     glUniform1i(model_u_z_quant,z_quant);
 
-    glEnable(GL_DEPTH_TEST);
-    glDepthMask(state->blend?GL_FALSE:GL_TRUE);
+    /* Match apply_state(): the legacy Ps2ZbuffOff/On wrappers control Z test/write
+     * through depth_override_*. Do not force writes just because this path bypasses the
+     * old screen-space draw state. The shadow target always tests and never writes Z. */
+    if(active_target==TARGET_MASK) {
+        depth_test=1;
+        depth_write=0;
+    } else {
+        depth_test=(depth_override_test>=0)?depth_override_test:1;
+        depth_write=(depth_override_write>=0)?depth_override_write:1;
+        if(state->blend && !ot_writes_depth) depth_write=0;
+        if(alpha_pass==ALPHA_PASS_TRANSLUCENT) depth_write=0;
+    }
+    if(depth_test) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+    glDepthMask(depth_write?GL_TRUE:GL_FALSE);
     if(state->blend) {
         glEnable(GL_BLEND);
         glBlendColor(0.0f,0.0f,0.0f,gs_blend.fix);
