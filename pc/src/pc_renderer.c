@@ -118,6 +118,14 @@ static int probe_frame = -1;               /* frame de la rafaga al que pertenec
 static float probe_last_rgba[4];
 static float probe_last_depth;
 static int probe_have_last;
+/* INI probe_win=N (0..6, defecto 0): en vez de UN pixel se sondea un bloque de (2N+1)x(2N+1) PIXELES DE RENDER (no del juego: el buffer
+ * de render es mas grande que 640x480, p. ej. 768x672) centrado en el de probe_x/probe_y. Sirve para encontrar el pixel exacto de una
+ * linea de 1 px cuando la conversion juego->render deja la sonda una fila o columna al lado. Cada linea del log lleva dx/dy (dy positivo =
+ * hacia abajo en pantalla). Con 0 el formato y el comportamiento son los de siempre. */
+static int probe_win;
+static float probe_last_blk[13 * 13][4];
+static float probe_last_blk_depth[13 * 13];
+static int probe_have_blk;
 
 /* ---- tall_quad_bias: desempate explicito de las barras de la celda (sala rm_0000, escena inicial) -------------------------------
  * Medido con la sonda de pixel (log 1115cd19): una barra vertical y un travesaño se cruzan en un punto donde sus planos de Z coinciden con
@@ -493,7 +501,10 @@ int pcRendererInit(int width, int height)
     probe_x = pcIniGetInt("probe_x", -1);
     probe_y = pcIniGetInt("probe_y", -1);
     if (probe_x < 0 || probe_y < 0 || probe_x > 639 || probe_y > 479) probe_x = probe_y = -1;
-    if (probe_x >= 0) pcLog("native renderer: sonda de pixel en (%d,%d) del juego (solo durante una rafaga con detalle)", probe_x, probe_y);
+    probe_win = pcIniGetInt("probe_win", 0);
+    if (probe_win < 0) probe_win = 0;
+    if (probe_win > 6) probe_win = 6;
+    if (probe_x >= 0) pcLog("native renderer: sonda de pixel en (%d,%d) del juego (solo durante una rafaga con detalle), bloque %dx%d pixeles de render", probe_x, probe_y, 2 * probe_win + 1, 2 * probe_win + 1);
     pcLog("native renderer: model_precise=%d", model_precise);
     line_quads = pcIniGetInt("line_quads", 0) != 0;
     pcLog("native renderer: line_quads=%d", line_quads);
@@ -1182,18 +1193,30 @@ static int probe_on(void)
 static void probe_after_draw(const NativeGpuVertex* upload, int count, const PcNativeDrawState* state, GLenum topology)
 {
     float rgba[4] = { 0, 0, 0, 0 }, depth = 0.0f;
+    float blk_rgba[13 * 13 * 4], blk_depth[13 * 13];
     GLint prev_read = 0;
-    int px, py, changed, k;
+    int px, py, changed, k, side = 2 * probe_win + 1, bx, by, i, j;
     const PcNativeVertex* v = (const PcNativeVertex*)upload;
     if (!probe_on() || active_target != TARGET_SCREEN) return;
-    if (probe_frame != burst_index) { probe_frame = burst_index; probe_draw_seq = 0; probe_have_last = 0; }
+    if (probe_frame != burst_index) { probe_frame = burst_index; probe_draw_seq = 0; probe_have_last = 0; probe_have_blk = 0; }
     px = probe_x * render_width / 640;
     py = render_height - 1 - probe_y * render_height / 480;
+    bx = px - probe_win;
+    by = py - probe_win;
+    if (bx + side > render_width) bx = render_width - side;
+    if (by + side > render_height) by = render_height - side;
+    if (bx < 0) bx = 0;
+    if (by < 0) by = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(px, py, 1, 1, GL_RGBA, GL_FLOAT, rgba);
-    glReadPixels(px, py, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
+    if (probe_win == 0) {
+        glReadPixels(px, py, 1, 1, GL_RGBA, GL_FLOAT, rgba);
+        glReadPixels(px, py, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
+    } else {
+        glReadPixels(bx, by, side, side, GL_RGBA, GL_FLOAT, blk_rgba);
+        glReadPixels(bx, by, side, side, GL_DEPTH_COMPONENT, GL_FLOAT, blk_depth);
+    }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read);
     probe_draw_seq++;
     /* Dibujos de modelo (modo 3) cuyo cuadro de pantalla cubre el pixel (GS = juego + (1728,1808)), cambien o no el pixel: se vuelcan
@@ -1214,6 +1237,28 @@ static void probe_after_draw(const NativeGpuVertex* upload, int count, const PcN
             for (k = 0; k < count; k++)
                 pcLog("      c%d: x=%.4f y=%.4f w=%.5f q=%.7f u=%.4f v=%.4f", k, v[k].x, v[k].y, v[k].z, v[k].q, v[k].u, v[k].v);
         }
+    }
+    if (probe_win > 0) {
+        /* Bloque: una linea por pixel que cambio (color o profundidad) con este dibujo; dy>0 = hacia abajo en pantalla. */
+        for (j = 0; j < side; j++) {
+            for (i = 0; i < side; i++) {
+                const float* c = &blk_rgba[(j * side + i) * 4];
+                float d = blk_depth[j * side + i];
+                int idx = j * side + i, ch = !probe_have_blk || d != probe_last_blk_depth[idx];
+                for (k = 0; k < 4 && !ch; k++) if (c[k] != probe_last_blk[idx][k]) ch = 1;
+                if (!ch) continue;
+                pcLog("probe f=%d #%u %s inm=%u tex=%u topo=0x%x n=%d v0=(%.1f,%.1f,%.3f) vN=(%.1f,%.1f,%.3f) dep=%d/%d dx=%d dy=%d | rgba %.4f %.4f %.4f -> %.4f %.4f %.4f | z %.9f -> %.9f",
+                      burst_index, probe_draw_seq, probe_in_ot ? "OT" : "imm", stat_immediate, state ? state->texture : 0u, (unsigned)topology, count,
+                      v[0].x, v[0].y, v[0].z, v[count - 1].x, v[count - 1].y, v[count - 1].z,
+                      state ? state->depth_test : 0, state ? state->depth_write : 0, bx + i - px, py - (by + j),
+                      probe_have_blk ? probe_last_blk[idx][0] : 0.0f, probe_have_blk ? probe_last_blk[idx][1] : 0.0f, probe_have_blk ? probe_last_blk[idx][2] : 0.0f,
+                      c[0], c[1], c[2], probe_have_blk ? probe_last_blk_depth[idx] : 0.0f, d);
+                memcpy(probe_last_blk[idx], c, sizeof(probe_last_blk[idx]));
+                probe_last_blk_depth[idx] = d;
+            }
+        }
+        probe_have_blk = 1;
+        return;
     }
     changed = !probe_have_last || depth != probe_last_depth;
     for (k = 0; k < 4 && !changed; k++) if (rgba[k] != probe_last_rgba[k]) changed = 1;
