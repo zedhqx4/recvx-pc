@@ -27,6 +27,8 @@ typedef struct {
     int blend;
     int fog;
     int triangles;
+    int texture_function;
+    int texture_alpha;
 } PcModelDrawState;
 
 typedef struct {
