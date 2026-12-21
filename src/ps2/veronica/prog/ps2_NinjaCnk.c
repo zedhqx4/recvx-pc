@@ -1837,6 +1837,20 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
 extern void pcLog(const char* fmt, ...);
 extern int pcRendererBurstDiag(void);
 
+/* PC diag (F8): tiras de 4 vertices (los cuadros de rejillas, barras, etc.). Dice que funcion dibuja la tira (Single = con culling por
+ * normal en el VU1, Double = las dos caras), el modo de dibujo global y la bandera 0x10 de la cabecera, mas las coordenadas GS del
+ * primer vertice para cruzarlas con "native draw #N: ... v0=(x,y)". No cambia nada de lo que se dibuja. */
+extern float fVu1OffsetX, fVu1OffsetY;
+static void pcCnkStrDiag(const char* fn, unsigned head, int single_op, int single_tr, int trans_double, const VU1_STRIP_BUF* s, int n)
+{
+    static int logged;
+    if (n != 4 || !pcRendererBurstDiag() || logged >= 4000) return;
+    logged++;
+    pcLog("cnk4 %s: modo=%d head=0x%02x db=%d single_op=%d single_tr=%d trans_double=%d s0=(%.1f,%.1f) nz=(%.3f,%.3f,%.3f,%.3f)",
+          fn, (int)ulCnkCurrentDrawMode, head, (head & 0x10) != 0, single_op, single_tr, trans_double,
+          fVu1OffsetX + s[0].fSx, fVu1OffsetY + s[0].fSy, s[0].fNz, s[1].fNz, s[2].fNz, s[3].fNz);
+}
+
 CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
 { 
     VU1_STRIP_BUF* pS;
@@ -1961,6 +1975,8 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
                           NaCnkStrBufTop[k].fU, NaCnkStrBufTop[k].fV, NaCnkStrBufTop[k].fIr, NaCnkStrBufTop[k].fIg, NaCnkStrBufTop[k].fIb);
             }
         }
+        pcCnkStrDiag("Cs", (unsigned)ulMode, pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle,
+                     pVu1Func == vu1DrawTriangleStripTransDouble, NaCnkStrBufTop, usMax);
         pVu1Func(ulType, NaCnkStrBufTop, usMax, usClip | usColorCalc2);
     }
     
@@ -2123,6 +2139,8 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
                 PC_CNK_COUNT(usMax, cflag != 0);
                 if (cflag == 0) 
                 {
+                    pcCnkStrDiag("CsUV", (unsigned)ucFlag, pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle,
+                                 pVu1Func == vu1DrawTriangleStripTransDouble, (const VU1_STRIP_BUF*)ulpP, usMax);
                     pVu1Func(ulType, (VU1_STRIP_BUF*)ulpP, usMax, usClip | usColorCalc);
                 }
                
@@ -2264,6 +2282,8 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
                 PC_CNK_COUNT(usMax, cflag != 0);
                 if (cflag == 0) 
                 {
+                    pcCnkStrDiag("CsUV", (unsigned)ucFlag, pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle,
+                                 pVu1Func == vu1DrawTriangleStripTransDouble, (const VU1_STRIP_BUF*)ulpP, usMax);
                     pVu1Func(ulType, (VU1_STRIP_BUF*)ulpP, usMax, usClip | usColorCalc);
                 }
                
