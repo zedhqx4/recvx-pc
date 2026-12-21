@@ -1541,14 +1541,12 @@ static void draw(const PcNativeVertex* v, int n, const PcNativeDrawState* state,
 
 void pcRendererDrawModelStrip(const PcModelVertex* vertices, int count, const float model_view[16], const PcModelDrawState* state)
 {
-    float det;
     float projection[16] = {0};
     float depth_k;
-    GLenum front_face;
     const GLuint target=(active_target==TARGET_MASK)?mask_framebuffer:framebuffer;
-    const PcModelDrawState empty={0,0,0,1,0};
+    const PcModelDrawState empty={0,0,0,0,0};
     if(!ready||!model_program||!model_vertex_array||!model_vertex_buffer||
-       !vertices||!model_view||count<3||count>200) return;
+       !vertices||!model_view||count<3||count>594) return;
     if(!state) state=&empty;
 
     batch_flush();
@@ -1585,16 +1583,8 @@ void pcRendererDrawModelStrip(const PcModelVertex* vertices, int count, const fl
         glBlendFuncSeparate(gs_blend.src,gs_blend.dst,GL_ONE,GL_ZERO);
     } else glDisable(GL_BLEND);
 
-    if(!state->two_sided) {
-        glEnable(GL_CULL_FACE);
-        glCullFace(GL_BACK);
-        det=model_view[0]*(model_view[5]*model_view[10]-model_view[9]*model_view[6])
-            -model_view[4]*(model_view[1]*model_view[10]-model_view[9]*model_view[2])
-            +model_view[8]*(model_view[1]*model_view[6]-model_view[5]*model_view[2]);
-        front_face=backface_culling_cw?GL_CW:GL_CCW;
-        if(det<0.0f) front_face=(front_face==GL_CW)?GL_CCW:GL_CW;
-        glFrontFace(front_face);
-    } else glDisable(GL_CULL_FACE);
+    /* CNK Single culling has already been reproduced from transformed normal-Z per triangle. */
+    glDisable(GL_CULL_FACE);
 
     if(scissor_enabled) {
         const int sx=(int)((float)scissor_rect[0]*(float)render_width/(float)output_width+0.5f);
@@ -1613,7 +1603,7 @@ void pcRendererDrawModelStrip(const PcModelVertex* vertices, int count, const fl
     glBindVertexArray(model_vertex_array);
     glBindBuffer(GL_ARRAY_BUFFER,model_vertex_buffer);
     glBufferData(GL_ARRAY_BUFFER,(GLsizeiptr)((size_t)count*sizeof(NativeModelGpuVertex)),vertices,GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLE_STRIP,0,count);
+    glDrawArrays(state->triangles?GL_TRIANGLES:GL_TRIANGLE_STRIP,0,count);
     glBindVertexArray(0);
     stat_immediate++;
     stat_vertices+=(unsigned)count;
