@@ -82,10 +82,11 @@ static int pcCnkSubmitNativeStrip(const VU1_STRIP_BUF* lit,const unsigned short*
      * strips on the compatibility renderer instead of drawing them in the wrong order. */
     if((prim&PC_PRIM_ABE) || draw_fn==vu1DrawTriangleStripTransDoubleI) return 0;
 
-    /* Reconstruct the VU1 color per source vertex, but keep the original local-space position.
-     * The original Single path does NOT cull by geometric winding: it kicks a triangle only when
-     * all three transformed normal-Z values are positive. Reproduce that exact per-triangle rule
-     * before handing ordinary triangles to OpenGL. */
+    /* Keep source positions/normals in model-local space. With cnk_gpu_lighting=1 the
+     * model vertex shader evaluates the active CNK lights and VU1 color mode; with it disabled,
+     * the verified CPU color function remains available for A/B comparison.
+     * The original Single path does NOT cull by winding: it kicks a triangle only when all three
+     * transformed normal-Z values are positive. Reproduce that per-triangle rule before OpenGL. */
     memset(&state,0,sizeof(state));
     state.lighting_enabled=pcCnkGpuLightingEnabled();
     state.color_mode=(int)cm;
