@@ -18,7 +18,6 @@ typedef struct {
     float u, v;
     float q;
     float fog;
-    float kick;
 } NativeGpuVertex;
 
 /* Buffer circular de vertices (ver draw_immediate). */
@@ -81,7 +80,6 @@ static int active_target = TARGET_SCREEN;
 static GLuint vertex_array;
 static GLuint vertex_buffer;
 static GLuint program;
-static GLuint kick_program;
 static GLint u_target, u_projection, u_aspect, u_offset, u_near, u_far;
 static GLint u_textured, u_texture, u_fog_enabled, u_fog_color, u_alpha_test, u_alpha_ref;
 static GLint u_uv_clamp, u_uv_clamp_on, u_ui_premul;
@@ -141,13 +139,12 @@ static const char* vertex_shader =
     "layout(location=2) in vec2 aTexCoord;\n"
     "layout(location=3) in float aFog;\n"
     "layout(location=4) in float aQ;\n"
-    "layout(location=5) in float aKick;\n"
     "uniform vec2 uTarget; uniform float uProjection; uniform vec2 uAspect; uniform vec2 uOffset;\n"
     "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize; uniform int uModelPrecise; uniform int uZInt;\n"
     /* La GS interpola color y niebla linealmente en pantalla (sin correccion de perspectiva); solo ST lleva Q */
-    "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ; flat out float vKick;\n"
+    "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ;\n"
     "noperspective out vec4 gColor; out vec2 gTexCoord; noperspective out float gFog; out float gQ;\n"
-    "void main(){ vKick=aKick;\n"
+    "void main(){\n"
     /* uScreenSpace==3: vertices CRUDOS de la VU1. Mismas operaciones, en el mismo orden, que pcSubmitStrip3D en la CPU
      * (ruta CPU de los sprites): XYZ2 es punto fijo 12.4 (FTOI4 trunca a 1/16 de pixel), el Z de la GS es entero de 16 bits afin
      * en Q (FTOI0 trunca), color y niebla se saturan a 0..255 y se truncan (FTOI0), y S/Q se pasa a texels. */
@@ -190,14 +187,6 @@ static const char* vertex_shader =
     "  float cz=2.0*(k*z-k*uNear)-z;\n"
     "  gl_Position=vec4(cx,cy,cz,z);\n"
     "}\n";
-
-static const char* kick_geometry_shader =
-    "#version 330 core\n"
-    "layout(triangles) in;\n"
-    "layout(triangle_strip, max_vertices=3) out;\n"
-    "noperspective in vec4 vColor[]; in vec2 vTexCoord[]; noperspective in float vFog[]; in float vQ[]; flat in float vKick[];\n"
-    "noperspective out vec4 gColor; out vec2 gTexCoord; noperspective out float gFog; out float gQ;\n"
-    "void main(){ if(vKick[2] > 0.5) return; for(int i=0; i<3; ++i){ gl_Position=gl_in[i].gl_Position; gColor=vColor[i]; gTexCoord=vTexCoord[i]; gFog=vFog[i]; gQ=vQ[i]; EmitVertex(); } EndPrimitive(); }\n";
 
 static const char* fragment_shader =
     "#version 330 core\n"
@@ -307,7 +296,6 @@ static GLuint create_program(void)
     glBindAttribLocation(p, 1, "aColor");
     glBindAttribLocation(p, 2, "aTexCoord");
     glBindAttribLocation(p, 3, "aFog");
-    glBindAttribLocation(p, 5, "aKick");
     glLinkProgram(p);
     glGetProgramiv(p, GL_LINK_STATUS, &ok);
     if (!ok) {
@@ -318,44 +306,6 @@ static GLuint create_program(void)
     return p;
 }
 
-
-static GLuint create_kick_program(void)
-{
-    GLuint vs = compile_shader(GL_VERTEX_SHADER, vertex_shader);
-    GLuint gs = compile_shader(GL_GEOMETRY_SHADER, kick_geometry_shader);
-    GLuint fs = compile_shader(GL_FRAGMENT_SHADER, fragment_shader);
-    GLuint p = 0;
-    GLint ok = 0;
-    GLchar log[2048];
-    GLsizei length = 0;
-
-    if (!vs || !gs || !fs)
-        goto done;
-    p = glCreateProgram();
-    if (!p) goto done;
-    glAttachShader(p, vs);
-    glAttachShader(p, gs);
-    glAttachShader(p, fs);
-    glBindAttribLocation(p, 0, "aViewPosition");
-    glBindAttribLocation(p, 1, "aColor");
-    glBindAttribLocation(p, 2, "aTexCoord");
-    glBindAttribLocation(p, 3, "aFog");
-    glBindAttribLocation(p, 5, "aKick");
-    glLinkProgram(p);
-    glGetProgramiv(p, GL_LINK_STATUS, &ok);
-    if (!ok) {
-        glGetProgramInfoLog(p, (GLsizei)sizeof(log), &length, log);
-        pcLog("native renderer: GS ADC kick-filter program link failed: %.*s", (int)length, log);
-        glDeleteProgram(p);
-        p = 0;
-    }
-
-done:
-    if (vs) glDeleteShader(vs);
-    if (gs) glDeleteShader(gs);
-    if (fs) glDeleteShader(fs);
-    return p;
-}
 
 static void set_program_uniform_locations(GLuint p)
 {
@@ -573,12 +523,6 @@ int pcRendererInit(int width, int height)
     pcLog("native renderer: gs_int_mod=%d gs_int_fog=%d", gs_int_mod, gs_int_fog);
     program = create_program();
     if (!program) return 0;
-    kick_program = create_kick_program();
-    if (!kick_program) {
-        pcLog("native renderer: required GS ADC kick-filter program could not be created");
-        return 0;
-    }
-    pcLog("native renderer: GS ADC kick filter ready; source triangle order is unchanged");
     glUseProgram(program);
     set_program_uniform_locations(program);
 
@@ -592,13 +536,11 @@ int pcRendererInit(int width, int height)
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, u));
     glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, fog));
     glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, q));
-    glVertexAttribPointer(5, 1, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, kick));
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
     glEnableVertexAttribArray(2);
     glEnableVertexAttribArray(3);
     glEnableVertexAttribArray(4);
-    glEnableVertexAttribArray(5);
     glBindVertexArray(0);
 
     if (!create_targets(width, height)) return 0;
@@ -614,7 +556,6 @@ void pcRendererShutdown(void)
     if (!ready) return;
     glDeleteBuffers(1, &vertex_buffer);
     glDeleteVertexArrays(1, &vertex_array);
-    if (kick_program) { glDeleteProgram(kick_program); kick_program = 0; }
     if (render_texture_fbo) glDeleteFramebuffers(1, &render_texture_fbo);
     if (render_copy_fbo) glDeleteFramebuffers(1, &render_copy_fbo);
     render_copy_fbo = 0;
@@ -1038,7 +979,6 @@ static int uniform_cache_valid;
 static void apply_state(const PcNativeDrawState* st, GLenum topology)
 {
     int sv;   /* la sombra es fiable en esta llamada */
-    int use_kick_program;
     GLuint draw_program;
     PcNativeDrawState d;
     sv = gls.valid;
@@ -1048,9 +988,7 @@ static void apply_state(const PcNativeDrawState* st, GLenum topology)
         d.depth_write = 1;
         st = &d;
     }
-    use_kick_program = st->kick_test && st->screen_space != 1 &&
-        (topology == GL_TRIANGLES || topology == GL_TRIANGLE_STRIP || topology == GL_TRIANGLE_FAN);
-    draw_program = use_kick_program ? kick_program : program;
+    draw_program = program;
 
     {
         const GLuint want_fbo = (active_target == TARGET_MASK) ? mask_framebuffer : framebuffer;
@@ -1291,7 +1229,7 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
     NativeGpuVertex* upload;
     int i;
     if (!ready || vertices == NULL || count <= 0 || (unsigned)count > STREAM_VERTICES) return;
-    /* PcNativeVertex y NativeGpuVertex tienen el mismo diseno (12 floats): se sube directo, sin copiar vertice a vertice */
+    /* PcNativeVertex y NativeGpuVertex tienen el mismo diseno (11 floats): se sube directo, sin copiar vertice a vertice */
     typedef char pc_vertex_layout_check[(sizeof(PcNativeVertex) == sizeof(NativeGpuVertex)) ? 1 : -1];
     upload = (NativeGpuVertex*)vertices;
     stat_immediate++; stat_vertices += (unsigned)count; if (state && state->screen_space) stat_screen_space++;

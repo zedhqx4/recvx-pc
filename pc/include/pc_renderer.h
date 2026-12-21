@@ -10,7 +10,6 @@ typedef struct {
     float u, v;                /* source texture coordinates, in texels */
     float q;                   /* source Q for screen-space perspective interpolation */
     float fog;                 /* fog visibility, 0..1 */
-    float kick;                /* GS ADC: skip the primitive closed by this vertex */
 } PcNativeVertex;
 
 typedef struct {
@@ -34,7 +33,6 @@ typedef struct {
                                   4: registros crudos del empaquetador del EE (Ps2AddPrim3D): posicion en pantalla NO homogenea (w=1),
                                   Z de la GS = (int)(sz*16)/16 desde Q, XY = (int)(X*16)/16, color 0..255, S/Q en el fragmento */
     int cull_backfaces;
-    int kick_test;              /* apply GS ADC flags without changing vertex order */
     int ot_z_valid;            /* 1: ot_z holds the GS Z (0..65534, bigger = nearer) used to order the OT */
     float ot_z;
     int ot_coarse;             /* 1: OT bucket = Z >> 12 instead of Z >> 4 (Ps2AddOT with Ps2_ice_flag) */

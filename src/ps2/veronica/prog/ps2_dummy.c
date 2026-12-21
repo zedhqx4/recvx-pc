@@ -940,38 +940,9 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
         state.ot_coarse = pcOtCoarse();
     }
 
-    if (mode->ot == PC_OT_PER_TRIANGLE && blend && topology == 4 && count > 3 && ViewType < 3 && ((count * 3) - 6) < 167) {
-        PcNativeVertex triangle[3];
-        /* Ps2AddPrim3DExI: cada triangulo de la tira es un item del OT con su propia Z */
-        for (i = 2; i < count; i++) {
-            const float z0 = gs_z[i - 2], z1 = gs_z[i - 1], z2 = gs_z[i];
-            if (kick[i])
-                continue;
-            if (ViewType == 0)
-                state.ot_z = fminf(fminf(z0, z1), z2);
-            else if (ViewType == 1)
-                state.ot_z = 0.33333334f * (z0 + z1 + z2);
-            else
-                state.ot_z = fmaxf(fmaxf(z0, z1), z2);
-            if (i & 1u) {
-                triangle[0] = vertices[i - 1];
-                triangle[1] = vertices[i - 2];
-            } else {
-                triangle[0] = vertices[i - 2];
-                triangle[1] = vertices[i - 1];
-            }
-            triangle[2] = vertices[i];
-            pcRendererDrawTriangles(triangle, 3, &state);
-        }
-        goto done;
-    }
-
     if (topology == 3u || topology == 4u || topology == 5u) {
-        int has_kick = 0;
-        for (i = 0; i < count; i++) {
-            if (kick[i]) { has_kick = 1; break; }
-        }
-        state.kick_test = has_kick;
+        /* No emulamos el ensamblado ni el descarte ADC de la GS de PS2 en este camino:
+         * se entrega la secuencia fuente y su topologia a OpenGL tal cual. */
         if (topology == 3u)
             pcRendererDrawTriangles(vertices, (int)count, &state);
         else if (topology == 4u)
@@ -980,7 +951,6 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
             pcRendererDrawTriangleFan(vertices, (int)count, &state);
         goto done;
     }
-
     assembled = (PcNativeVertex*)pcScratch(0, (size_t)count * 3u * sizeof(*assembled));
     if (assembled == NULL)
         goto done;
@@ -1064,7 +1034,6 @@ static void pcSubmitPrepared3D(unsigned long prim, const void* data, unsigned in
          * resto quedaba en 1.0 (sin niebla): las particulas con PRIM.FGE no se perdian en la niebla. */
         vertices[i].fog = pcFtoi0Sat(source[11]) / 255.0f;
         kick[i] = (d[11] & 0x8000u) != 0;
-        vertices[i].kick = kick[i] ? 1.0f : 0.0f;
     }
 
     pcSubmitVertices(prim, vertices, kick, gs_z, count, mode, average_z, tex_width, tex_height, texture, 1);
@@ -1147,7 +1116,6 @@ static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned
         if (clip_hist & 0x3FFFFu)
             flags |= 0x8000u;
         kick[i] = (flags & 0x8000u) != 0;
-        vertices[i].kick = kick[i] ? 1.0f : 0.0f;
 
         memcpy(&vertices[i].u, &s[0], 3 * sizeof(float));
         if (mode->floating_color) {
@@ -1261,8 +1229,7 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
                 zsum += zc;
             } else gs_z[i] = 0.0f;
             kick[i] = (flags & 0x8000u) != 0;
-            vertices[i].kick = kick[i] ? 1.0f : 0.0f;
-            continue;
+                continue;
         }
         if (q > -1e-9f && q < 1e-9f)
             q = 1e-9f;                                  /* w = 1/q finita */
@@ -1289,7 +1256,6 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
         vertices[i].a = fminf(pcFtoi0Sat(rec[7]) / 128.0f, 1.0f);
         vertices[i].fog = pcFtoi0Sat(rec[11]) / 255.0f;
         kick[i] = (flags & 0x8000u) != 0;
-        vertices[i].kick = kick[i] ? 1.0f : 0.0f;
     }
     if (profile) t_conv = pcGameProfileNowMs();
 
