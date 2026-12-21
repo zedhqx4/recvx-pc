@@ -113,6 +113,7 @@ static int pc_debug_camera_fast_speed = 2000;
 static int pc_debug_camera_sensitivity = 15;
 static int pc_debug_camera_settings_loaded;
 static int pc_debug_camera_saved_game_vectors;
+static NJS_MATRIX pc_debug_camera_saved_view_matrix;
 static float pc_debug_camera_saved_vx, pc_debug_camera_saved_vy, pc_debug_camera_saved_vz;
 static float pc_debug_camera_saved_wpx, pc_debug_camera_saved_wpy, pc_debug_camera_saved_wpz;
 
@@ -131,7 +132,7 @@ int bhDebugCameraToggle(void)
     pc_debug_camera_last_time = pcOsTime();
 
     if (!pc_debug_camera_active)
-        bhDebugCameraRestoreGameCameraVectors();
+        bhDebugCameraRestoreGameplayCamera();
 
     pcLog("debug camera: %s", pc_debug_camera_active ? "enabled" : "disabled");
     return pc_debug_camera_active;
@@ -151,10 +152,13 @@ void bhDebugCameraMouseMotion(float xrel, float yrel)
     }
 }
 
-void bhDebugCameraRestoreGameCameraVectors(void)
+void bhDebugCameraRestoreGameplayCamera(void)
 {
     if (!pc_debug_camera_saved_game_vectors)
         return;
+
+    if (cam.mtx != NULL)
+        njCopyMatrix(cam.mtx, &pc_debug_camera_saved_view_matrix);
 
     cam.vx = pc_debug_camera_saved_vx;
     cam.vy = pc_debug_camera_saved_vy;
@@ -283,7 +287,6 @@ void bhDebugCameraUpdate(void)
     njRotateX(&debug_view, (Angle)pc_debug_camera_ax);
     njRotateY(&debug_view, (Angle)pc_debug_camera_ay);
     njTranslate(&debug_view, -pc_debug_camera_x, -pc_debug_camera_y, -pc_debug_camera_z);
-    njCopyMatrix(cam.mtx, &debug_view);
 
     /* Keep the camera-derived world position and direction consistent for camera-facing effects. */
     njUnitMatrix(&camera_world);
@@ -300,6 +303,7 @@ void bhDebugCameraUpdate(void)
     /* Rendering helpers use these values, but gameplay must see the original camera next loop. */
     if (!pc_debug_camera_saved_game_vectors)
     {
+        njCopyMatrix(&pc_debug_camera_saved_view_matrix, cam.mtx);
         pc_debug_camera_saved_vx = cam.vx;
         pc_debug_camera_saved_vy = cam.vy;
         pc_debug_camera_saved_vz = cam.vz;
@@ -309,6 +313,7 @@ void bhDebugCameraUpdate(void)
         pc_debug_camera_saved_game_vectors = 1;
     }
 
+    njCopyMatrix(cam.mtx, &debug_view);
     cam.wpx = world_eye.x;
     cam.wpy = world_eye.y;
     cam.wpz = world_eye.z;

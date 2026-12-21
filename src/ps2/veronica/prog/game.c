@@ -499,7 +499,7 @@ void bhMainSequence()
     
     for (i = 0; i < sys->loop_ct; i++)
     {
-        bhDebugCameraRestoreGameCameraVectors();
+        bhDebugCameraRestoreGameplayCamera();
         sys->loop_now = i;
         
         if ((sys->cb_flg & 0x2)) 
@@ -580,6 +580,9 @@ void bhMainSequence()
             }
         }
         
+        /* Camera override is for rendering only; restore gameplay camera state before logic continues. */
+        bhDebugCameraRestoreGameplayCamera();
+
         if (((sys->st_flg & 0x200000)) && (!(sys->cb_flg & 0x1)))
         {
             sys->st_flg &= ~0x200080;
