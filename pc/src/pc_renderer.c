@@ -74,14 +74,18 @@ typedef struct {
     float u, v;
     float r, g, b, a;
     float fog;
+    float source_alpha;
 } NativeModelGpuVertex;
 /* PcModelVertex is uploaded byte-for-byte as NativeModelGpuVertex. Fail the build if their layouts ever diverge. */
 typedef char PcModelVertexLayoutMustMatch[(sizeof(PcModelVertex)==sizeof(NativeModelGpuVertex))?1:-1];
+typedef char PcModelLightLayoutMustMatch[(sizeof(PcModelLight)==12u*sizeof(float))?1:-1];
 
 static GLuint model_program, model_vertex_array, model_vertex_buffer;
 static GLint model_u_model_view, model_u_projection, model_u_texture, model_u_textured, model_u_fog_enabled;
 static GLint model_u_fog_color, model_u_alpha_test, model_u_z_float, model_u_z_quant;
 static GLint model_u_texture_function, model_u_texture_alpha, model_u_gs_int_mod, model_u_gs_int_fog;
+static GLint model_u_lighting_enabled, model_u_color_mode, model_u_light_count;
+static GLint model_u_diffuse, model_u_ambient, model_u_specular, model_u_alpha_ratio, model_u_lights;
 
 static GLuint framebuffer;
 static GLuint render_texture, render_texture_fbo;   /* copia reducida de la pantalla usada como textura */
@@ -278,10 +282,54 @@ static const char* model_vertex_shader =
     "layout(location=2) in vec2 aTexCoord;\n"
     "layout(location=3) in vec4 aColor;\n"
     "layout(location=4) in float aFog;\n"
+    "layout(location=5) in float aSourceAlpha;\n"
     "uniform mat4 uModelView; uniform mat4 uProjection;\n"
+    "uniform int uLightingEnabled; uniform int uColorMode; uniform int uLightCount;\n"
+    "uniform vec3 uDiffuse; uniform vec3 uAmbient; uniform vec3 uSpecular; uniform float uAlphaRatio;\n"
+    "uniform vec4 uLights[18];\n"
     "out vec4 vColor; out vec2 vTexCoord; out float vFog;\n"
-    "void main(){ gl_Position=uProjection*(uModelView*vec4(aPosition,1.0));\n"
-    "  vColor=aColor; vTexCoord=aTexCoord; vFog=aFog; float keepNormal=dot(aNormal,aNormal); gl_Position.x+=keepNormal*0.0; }\n";
+    "vec3 clamp01(vec3 v){ return min(max(v,vec3(0.0)),vec3(1.0)); }\n"
+    "vec3 pow17(vec3 v){ vec3 p=vec3(1.0); for(int n=0;n<17;n++) p*=v; return p; }\n"
+    "vec3 evaluateLights(vec3 viewPosition,vec3 viewNormal){\n"
+    "  vec3 lit=vec3(0.0);\n"
+    "  for(int i=0;i<6;i++){\n"
+    "    if(i>=uLightCount) break;\n"
+    "    vec4 pm=uLights[i*3]; vec4 ci=uLights[i*3+1]; vec4 re=uLights[i*3+2];\n"
+    "    if(re.z<0.5) continue;\n"
+    "    if(pm.w<0.5){ float d=dot(viewNormal,pm.xyz); if(d>0.0) lit+=ci.rgb*(d*ci.w); }\n"
+    "    else {\n"
+    "      vec3 delta=pm.xyz-viewPosition; float d2=dot(delta,delta);\n"
+    "      if(d2>0.0 && re.y>d2){ vec3 L=delta*inversesqrt(d2); float d=dot(viewNormal,L);\n"
+    "        if(d>0.0){ if(re.x<d2) d*=re.x/d2; lit+=ci.rgb*d; }\n"
+    "      }\n"
+    "    }\n"
+    "  }\n"
+    "  return lit;\n"
+    "}\n"
+    "vec4 evaluateColor(vec3 c){\n"
+    "  vec3 rgb=vec3(0.0);\n"
+    "  if(uColorMode==0) rgb=c*128.0;\n"
+    "  else if(uColorMode==1) rgb=uDiffuse;\n"
+    "  else if(uColorMode==2) rgb=vec3(128.0);\n"
+    "  else if(uColorMode==3) rgb=clamp01(c)*uDiffuse;\n"
+    "  else if(uColorMode==4) rgb=clamp01(c+uAmbient)*uDiffuse;\n"
+    "  else if(uColorMode==5){ vec3 d=clamp01(c); vec3 s=clamp01(c-vec3(1.0)); rgb=d*c+s*c; }\n"
+    "  else if(uColorMode==6){ vec3 d=clamp01(c); vec3 s=clamp01(c+uAmbient-vec3(1.0)); rgb=d*uDiffuse+s*uSpecular; }\n"
+    "  else if(uColorMode==7){ vec3 d=clamp01(c); vec3 s=clamp01(pow17(c)); rgb=d*uDiffuse+s*uSpecular; }\n"
+    "  else if(uColorMode==8){ vec3 s=clamp01(c-vec3(1.0)); vec3 d=clamp01(c+uAmbient); rgb=d*uDiffuse+s*uSpecular; }\n"
+    "  else if(uColorMode==9){ vec3 d0=c+uAmbient; vec3 s=clamp01(d0-vec3(1.0)); vec3 d=clamp01(d0); rgb=d*uDiffuse+s*uSpecular; }\n"
+    "  else if(uColorMode==10){ vec3 d0=c+uAmbient; vec3 s=clamp01(pow17(d0)); vec3 d=clamp01(d0); rgb=d*uDiffuse+s*uSpecular; }\n"
+    "  float a=(uColorMode==0)?clamp(aSourceAlpha*2.0,0.0,1.0):clamp(uAlphaRatio/128.0,0.0,1.0);\n"
+    "  return vec4(clamp(rgb,vec3(0.0),vec3(255.0))/255.0,a);\n"
+    "}\n"
+    "void main(){\n"
+    "  vec4 viewPosition=uModelView*vec4(aPosition,1.0);\n"
+    "  vec3 viewNormal=mat3(uModelView)*aNormal;\n"
+    "  vec4 color=aColor;\n"
+    "  if(uLightingEnabled!=0) color=evaluateColor(evaluateLights(viewPosition.xyz,viewNormal));\n"
+    "  gl_Position=uProjection*viewPosition;\n"
+    "  vColor=color; vTexCoord=aTexCoord; vFog=aFog;\n"
+    "}\n";
 
 static const char* model_fragment_shader =
     "#version 330 core\n"
@@ -366,6 +414,7 @@ static GLuint create_model_program(void)
     glBindAttribLocation(p,2,"aTexCoord");
     glBindAttribLocation(p,3,"aColor");
     glBindAttribLocation(p,4,"aFog");
+    glBindAttribLocation(p,5,"aSourceAlpha");
     glLinkProgram(p);
     glGetProgramiv(p,GL_LINK_STATUS,&ok);
     if(!ok) {
@@ -579,6 +628,14 @@ int pcRendererInit(int width, int height)
     model_u_texture_alpha = glGetUniformLocation(model_program,"uTextureAlpha");
     model_u_gs_int_mod = glGetUniformLocation(model_program,"uGsIntMod");
     model_u_gs_int_fog = glGetUniformLocation(model_program,"uGsIntFog");
+    model_u_lighting_enabled = glGetUniformLocation(model_program,"uLightingEnabled");
+    model_u_color_mode = glGetUniformLocation(model_program,"uColorMode");
+    model_u_light_count = glGetUniformLocation(model_program,"uLightCount");
+    model_u_diffuse = glGetUniformLocation(model_program,"uDiffuse");
+    model_u_ambient = glGetUniformLocation(model_program,"uAmbient");
+    model_u_specular = glGetUniformLocation(model_program,"uSpecular");
+    model_u_alpha_ratio = glGetUniformLocation(model_program,"uAlphaRatio");
+    model_u_lights = glGetUniformLocation(model_program,"uLights[0]");
 
     glGenVertexArrays(1,&model_vertex_array);
     glBindVertexArray(model_vertex_array);
@@ -590,8 +647,9 @@ int pcRendererInit(int width, int height)
     glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,sizeof(NativeModelGpuVertex),(void*)offsetof(NativeModelGpuVertex,u));
     glVertexAttribPointer(3,4,GL_FLOAT,GL_FALSE,sizeof(NativeModelGpuVertex),(void*)offsetof(NativeModelGpuVertex,r));
     glVertexAttribPointer(4,1,GL_FLOAT,GL_FALSE,sizeof(NativeModelGpuVertex),(void*)offsetof(NativeModelGpuVertex,fog));
+    glVertexAttribPointer(5,1,GL_FLOAT,GL_FALSE,sizeof(NativeModelGpuVertex),(void*)offsetof(NativeModelGpuVertex,source_alpha));
     glEnableVertexAttribArray(0); glEnableVertexAttribArray(1); glEnableVertexAttribArray(2);
-    glEnableVertexAttribArray(3); glEnableVertexAttribArray(4);
+    glEnableVertexAttribArray(3); glEnableVertexAttribArray(4); glEnableVertexAttribArray(5);
     glBindVertexArray(0);
 
     u_target = glGetUniformLocation(program, "uTarget");
@@ -1588,6 +1646,14 @@ void pcRendererDrawModelStrip(const PcModelVertex* vertices, int count, const fl
     glUniform1i(model_u_alpha_test,1);
     glUniform1i(model_u_texture_function,state->texture_function);
     glUniform1i(model_u_texture_alpha,state->texture_alpha);
+    glUniform1i(model_u_lighting_enabled,state->lighting_enabled!=0);
+    glUniform1i(model_u_color_mode,state->color_mode);
+    glUniform1i(model_u_light_count,state->light_count<0?0:(state->light_count>PC_MODEL_MAX_LIGHTS?PC_MODEL_MAX_LIGHTS:state->light_count));
+    glUniform3f(model_u_diffuse,state->diffuse[0],state->diffuse[1],state->diffuse[2]);
+    glUniform3f(model_u_ambient,state->ambient[0],state->ambient[1],state->ambient[2]);
+    glUniform3f(model_u_specular,state->specular[0],state->specular[1],state->specular[2]);
+    glUniform1f(model_u_alpha_ratio,state->alpha_ratio);
+    glUniform4fv(model_u_lights,PC_MODEL_MAX_LIGHTS*3,(const float*)&state->lights[0]);
     glUniform1i(model_u_gs_int_mod,gs_int_mod);
     glUniform1i(model_u_gs_int_fog,gs_int_fog);
     glUniform1i(model_u_z_float,z_float);
