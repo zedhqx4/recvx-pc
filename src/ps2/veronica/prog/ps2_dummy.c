@@ -849,8 +849,20 @@ static unsigned int pcAssemblePrepared(const PcNativeVertex* v, const unsigned c
     case 2: /* tira de lineas */
         for (i = 1; i < count; i++) if (!kick[i]) { out[n++] = v[i - 1]; out[n++] = v[i]; }
         break;
-    case 4: /* tira de triangulos */
-        for (i = 2; i < count; i++) if (!kick[i]) { out[n++] = v[i - 2]; out[n++] = v[i - 1]; out[n++] = v[i]; }
+    case 4: /* tira de triangulos: el winding alterna en cada triangulo */
+        for (i = 2; i < count; i++) if (!kick[i]) {
+            /* GL_TRIANGLE_STRIP alterna el orden de los dos primeros vertices.
+             * La paridad debe usar el indice original de la tira, incluso si
+             * un kick hace que alguno de los triangulos no se emita. */
+            if (i & 1u) {
+                out[n++] = v[i - 1];
+                out[n++] = v[i - 2];
+            } else {
+                out[n++] = v[i - 2];
+                out[n++] = v[i - 1];
+            }
+            out[n++] = v[i];
+        }
         break;
     case 5: /* abanico */
         for (i = 2; i < count; i++) if (!kick[i]) { out[n++] = v[0]; out[n++] = v[i - 1]; out[n++] = v[i]; }
@@ -960,7 +972,15 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
                 state.ot_z = 0.33333334f * (z0 + z1 + z2);
             else
                 state.ot_z = fmaxf(fmaxf(z0, z1), z2);
-            assembled[0] = vertices[i - 2]; assembled[1] = vertices[i - 1]; assembled[2] = vertices[i];
+            /* Cada triangulo de una tira conserva la paridad del indice original. */
+            if (i & 1u) {
+                assembled[0] = vertices[i - 1];
+                assembled[1] = vertices[i - 2];
+            } else {
+                assembled[0] = vertices[i - 2];
+                assembled[1] = vertices[i - 1];
+            }
+            assembled[2] = vertices[i];
             pcRendererDrawTriangles(assembled, 3, &state);
         }
         goto done;
