@@ -1602,9 +1602,14 @@ void pcRendererDrawModelStrip(const PcModelVertex* vertices, int count, const fl
     } else glDisable(GL_CULL_FACE);
 
     if(scissor_enabled) {
+        const int sx=(int)((float)scissor_rect[0]*(float)render_width/(float)output_width+0.5f);
+        const int sy=(int)((float)scissor_rect[1]*(float)render_height/(float)output_height+0.5f);
+        const int sw=(int)((float)scissor_rect[2]*(float)render_width/(float)output_width+0.5f);
+        const int sh=(int)((float)scissor_rect[3]*(float)render_height/(float)output_height+0.5f);
         glEnable(GL_SCISSOR_TEST);
-        glScissor(scissor_rect[0],render_height-scissor_rect[1]-scissor_rect[3],scissor_rect[2],scissor_rect[3]);
+        glScissor(sx,render_height-sy-sh,sw,sh);
     } else glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
     if(state->textured&&state->texture!=0) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D,state->texture);
