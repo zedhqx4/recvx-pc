@@ -287,7 +287,7 @@ static const char* model_vertex_shader =
     "uniform int uLightingEnabled; uniform int uColorMode; uniform int uLightCount;\n"
     "uniform vec3 uDiffuse; uniform vec3 uAmbient; uniform vec3 uSpecular; uniform float uAlphaRatio;\n"
     "uniform vec4 uLights[18];\n"
-    "out vec4 vColor; out vec2 vTexCoord; out float vFog;\n"
+    "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog;\n"
     "vec3 clamp01(vec3 v){ return min(max(v,vec3(0.0)),vec3(1.0)); }\n"
     "vec3 pow17(vec3 v){ vec3 p=vec3(1.0); for(int n=0;n<17;n++) p*=v; return p; }\n"
     "vec3 evaluateLights(vec3 viewPosition,vec3 viewNormal){\n"
@@ -333,7 +333,7 @@ static const char* model_vertex_shader =
 
 static const char* model_fragment_shader =
     "#version 330 core\n"
-    "in vec4 vColor; in vec2 vTexCoord; in float vFog;\n"
+    "noperspective in vec4 vColor; in vec2 vTexCoord; noperspective in float vFog;\n"
     "uniform sampler2D uTexture; uniform int uTextured; uniform int uFogEnabled; uniform vec3 uFogColor; uniform int uAlphaTest;\n"
     "uniform int uTextureFunction; uniform int uTextureAlpha; uniform int uGsIntMod; uniform int uGsIntFog;\n"
     "uniform int uZFloat; uniform int uZQuant;\n"
