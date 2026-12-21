@@ -48,6 +48,7 @@ static int pc_cnk_gpu_lighting=-1;
 extern void (*pColorCalcFuncTbl[11])(VU1_STRIP_BUF*,VU1_PRIM_BUF*);
 extern int pcIniGetInt(const char* key,int def);
 extern void pcLog(const char* fmt,...);
+extern CNK_LIGHTING* pNaCnkCrntLighting;
 static int pcCnkGpuLightingEnabled(void)
 {
     if(pc_cnk_gpu_lighting<0) {
