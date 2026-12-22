@@ -835,6 +835,11 @@ static int pcOtCoarse(void)
 
 /* Ensambla los vertices en una lista respetando el kick (ADC) de la GS: el primitivo que cierra un vertice con kick no se
  * dibuja, pero el vertice sigue contando para los siguientes. Devuelve el numero de vertices de salida. */
+/* Culling por orientacion (INI cnk_backcull=4/5). njCnkCs* lo activa solo mientras dibuja UNA tira opaca: modo 0 = sin culling, 1 = descartar
+ * GL_BACK, 2 = descartar GL_FRONT, y el numero de vertices de esa tira para no afectar a otros dibujos (poligonos de scissor, etc.). */
+int pcCnkCullMode;
+int pcCnkCullCount;
+
 static unsigned int pcAssemblePrepared(const PcNativeVertex* v, const unsigned char* kick, unsigned int count,
                                        unsigned int topology, PcNativeVertex* out)
 {
@@ -850,7 +855,12 @@ static unsigned int pcAssemblePrepared(const PcNativeVertex* v, const unsigned c
         for (i = 1; i < count; i++) if (!kick[i]) { out[n++] = v[i - 1]; out[n++] = v[i]; }
         break;
     case 4: /* tira de triangulos */
-        for (i = 2; i < count; i++) if (!kick[i]) { out[n++] = v[i - 2]; out[n++] = v[i - 1]; out[n++] = v[i]; }
+        /* los triangulos impares de una tira van con el giro invertido: se intercambian los dos primeros vertices para que todos
+         * conserven la orientacion de la tira (el ultimo vertice no cambia, asi que el color plano sigue siendo el mismo). */
+        for (i = 2; i < count; i++) if (!kick[i]) {
+            if ((i - 2) & 1u) { out[n++] = v[i - 1]; out[n++] = v[i - 2]; out[n++] = v[i]; }
+            else { out[n++] = v[i - 2]; out[n++] = v[i - 1]; out[n++] = v[i]; }
+        }
         break;
     case 5: /* abanico */
         for (i = 2; i < count; i++) if (!kick[i]) { out[n++] = v[0]; out[n++] = v[i - 1]; out[n++] = v[i]; }
@@ -941,6 +951,8 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     /* espacio 1: el fragmento divide S/Q a mano; espacio 2 (homogeneo): la GPU ya interpola UV con correccion de perspectiva */
     state.texture_perspective = (screen_space == 1 || screen_space == 4) && (prim & PC_PRIM_FST) == 0;
     state.cull_backfaces = 0;
+    if (topology == 4 && !blend && pcCnkCullMode != 0 && (int)count == pcCnkCullCount)
+        state.cull_backfaces = pcCnkCullMode;
     if (blend && !state.immediate) {
         state.ot_z_valid = 1;
         state.ot_z = (mode->ot == PC_OT_FIXED) ? mode->ot_z : average_z;

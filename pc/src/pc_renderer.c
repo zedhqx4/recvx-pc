@@ -1099,9 +1099,11 @@ static void apply_state(const PcNativeDrawState* st)
         gls.blend = 0;
     }
     {
-        const int cull = st->cull_backfaces != 0;
+        /* 0 = sin culling, 1 = descartar caras traseras (GL_BACK), 2 = descartar caras delanteras (GL_FRONT; el eje Y del juego esta invertido
+         * respecto a GL, asi que segun el giro que use el modelo hace falta uno u otro). */
+        const int cull = st->cull_backfaces;
         if (!sv || gls.cull != cull) {
-            if (cull) { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); } else glDisable(GL_CULL_FACE);
+            if (cull) { glEnable(GL_CULL_FACE); glCullFace(cull == 2 ? GL_FRONT : GL_BACK); } else glDisable(GL_CULL_FACE);
             gls.cull = cull;
         }
     }

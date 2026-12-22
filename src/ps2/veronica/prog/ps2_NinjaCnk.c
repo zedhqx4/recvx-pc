@@ -1859,12 +1859,12 @@ static PcCnkStripFn pcCnkBackCull(PcCnkStripFn f, unsigned head)
     if (enabled < 0) {
         enabled = pcIniGetInt("cnk_backcull", 0);
         if (enabled < 0) enabled = 0;
-        if (enabled > 3) enabled = 3;
+        if (enabled > 5) enabled = 5;
         if (enabled == 1) pcLog("cnk_backcull=1: tiras opacas sin bandera de doble cara usan Single (descartan caras traseras por normal)");
         if (enabled == 2) pcLog("cnk_backcull=2: TODAS las tiras opacas usan Single (tambien las de doble cara 0x10; descartan caras traseras por normal)");
         if (enabled == 3) pcLog("cnk_backcull=3: como 1, y las tiras de doble cara 0x10 solo si miran de espaldas por completo Y tienen una gemela delantera");
     }
-    if (enabled && f == vu1DrawTriangleStripOpaqueDouble && (enabled >= 2 || !(head & 0x10))) {
+    if (enabled && enabled <= 3 && f == vu1DrawTriangleStripOpaqueDouble && (enabled >= 2 || !(head & 0x10))) {
         if (++swapped <= 3 || (swapped % 100000) == 0) pcLog("cnk_backcull: tira opaca Double -> Single (head=0x%02x, total %u)", head, swapped);
         return vu1DrawTriangleStripOpaqueSingle;
     }
@@ -1960,6 +1960,78 @@ static PcCnkStripFn pcCnkTwinCull(PcCnkStripFn f, unsigned head, const VU1_STRIP
         if (ring_cnt < RING) ring_cnt++;
     }
     return f;
+}
+
+/* PC opt-in (INI cnk_backcull=4 o 5): culling por ORIENTACION hecho por OpenGL, como el hardware de la Dreamcast, en vez de descartar triangulos
+ * por la normal de sus vertices (lo que hace Single, el sustituto por software que la PS2 necesita porque no tiene culling de hardware).
+ * La tira llega ENTERA al renderizador (funcion Double, sin ADC por normales) y la GPU descarta los triangulos cuyo giro en pantalla es el "trasero".
+ *   4: solo tiras opacas SIN la bandera 0x10 (las que el modelo no declara de doble cara).
+ *   5: todas las tiras opacas (equivale a descartar siempre las traseras; puede dejar huecos en laminas de una capa).
+ * Que giro es el "trasero" no se supone: se APRENDE. Por cada triangulo con las tres normales claramente de frente (nz < -0.2) o de espaldas
+ * (nz > 0.2) se compara con su orientacion en pantalla (corregida por la paridad de la tira); cuando hay suficientes triangulos decisivos y el
+ * acuerdo es >= 85 % se fija la convencion y desde entonces se activa el culling. Se aprende por separado para las tiras con el bit de signo
+ * de la longitud (usClip = giro invertido en Ninja) y sin el. Mientras no haya convencion firme la tira se dibuja con su funcion original. */
+extern int pcCnkCullMode;    /* definidas en ps2_dummy.c */
+extern int pcCnkCullCount;
+
+static PcCnkStripFn pcCnkHwCull(PcCnkStripFn f, unsigned head, unsigned rev, const VU1_STRIP_BUF* s, int n)
+{
+    extern int pcIniGetInt(const char* key, int def);
+    static int level = -1;
+    static int conv[2];                         /* 0 = sin decidir, +1 / -1 = convencion firme, 2 = no concluyente */
+    static unsigned int total[2];               /* triangulos decisivos acumulados */
+    static long score[2];                       /* +1 por triangulo cuyo giro coincide con "area>0 = delantero", -1 si no */
+    static unsigned int culled_strips;
+    int t, r = rev ? 1 : 0;
+    const unsigned need[2] = { 3000u, 300u };
+
+    if (level < 0) {
+        level = pcIniGetInt("cnk_backcull", 0);
+        if (level >= 4) pcLog("cnk_backcull=%d: culling por orientacion (GL) %s; la convencion de giro se aprende de las normales", level,
+                              level == 4 ? "en tiras opacas sin bandera 0x10" : "en todas las tiras opacas");
+    }
+    if (level < 4 || n < 3) return f;
+    if (f != vu1DrawTriangleStripOpaqueSingle && f != vu1DrawTriangleStripOpaqueDouble) return f;
+
+    /* aprendizaje (con todas las tiras opacas, tambien las de doble cara: la relacion normal <-> giro es la misma) */
+    if (conv[r] == 0) {
+        for (t = 0; t + 2 < n; t++) {
+            float x0 = s[t].fSx, y0 = s[t].fSy, x1 = s[t + 1].fSx, y1 = s[t + 1].fSy, x2 = s[t + 2].fSx, y2 = s[t + 2].fSy;
+            float area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+            int front = s[t].fNz < -0.2f && s[t + 1].fNz < -0.2f && s[t + 2].fNz < -0.2f;
+            int back = s[t].fNz > 0.2f && s[t + 1].fNz > 0.2f && s[t + 2].fNz > 0.2f;
+            if (!(front || back) || area == 0.0f || !(area > -1e7f && area < 1e7f)) continue;
+            if (t & 1) area = -area;            /* paridad de la tira */
+            score[r] += ((area > 0.0f) == (front != 0)) ? 1 : -1;
+            total[r]++;
+        }
+        if (total[r] >= need[r]) {
+            float agree = 0.5f + 0.5f * (float)(score[r] < 0 ? -score[r] : score[r]) / (float)total[r];
+            conv[r] = agree >= 0.85f ? (score[r] >= 0 ? 1 : -1) : 2;
+            pcLog("cnk_backcull: convencion de giro (bit de signo=%d): %s, %u triangulos decisivos, acuerdo %.1f %% (%s)", r,
+                  conv[r] == 2 ? "NO concluyente, sin culling" : (conv[r] > 0 ? "area>0 = delantero" : "area<0 = delantero"),
+                  total[r], 100.0f * agree, conv[r] == 2 ? "se dejan las tiras como estan" : "culling activado");
+        }
+    }
+    if (conv[r] != 1 && conv[r] != -1) return f;                  /* sin convencion firme: funcion original */
+    if (level == 4 && (head & 0x10)) return f;                    /* tira de doble cara declarada por el modelo */
+
+    /* Area>0 = delantero => las traseras tienen area<0 en coordenadas del juego. El eje Y de GL esta invertido, asi que esas son las de giro
+     * antihorario en GL (las que GL considera "delanteras"): hay que descartar GL_FRONT (modo 2). Con la convencion contraria, GL_BACK (modo 1). */
+    pcCnkCullMode = conv[r] > 0 ? 2 : 1;
+    pcCnkCullCount = n;
+    if (++culled_strips <= 3 || (culled_strips % 200000) == 0) pcLog("cnk_backcull: tira con culling GL modo %d (head=0x%02x, bit de signo=%d, total %u)", pcCnkCullMode, head, r, culled_strips);
+    return vu1DrawTriangleStripOpaqueDouble;
+}
+
+/* Dibuja una tira: aplica la regla de gemela (nivel 3) o el culling por orientacion (niveles 4/5) y restablece el estado despues. */
+static void pcCnkDrawStrip(PcCnkStripFn f, unsigned head, unsigned rev, VU1_STRIP_BUF* s, unsigned short n, unsigned long ulType, unsigned short mode)
+{
+    f = pcCnkTwinCull(f, head, s, n);
+    f = pcCnkHwCull(f, head, rev, s, n);
+    f(ulType, s, n, mode);
+    pcCnkCullMode = 0;
+    pcCnkCullCount = 0;
 }
 
 static void pcCnkStrDiag(const char* fn, unsigned head, int single_op, int single_tr, int trans_double, const VU1_STRIP_BUF* s, int n)
@@ -2118,7 +2190,7 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
         }
         pcCnkStrDiag("Cs", (unsigned)ulMode, pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle,
                      pVu1Func == vu1DrawTriangleStripTransDouble, NaCnkStrBufTop, usMax);
-        pcCnkTwinCull(pVu1Func, (unsigned)ulMode, NaCnkStrBufTop, usMax)(ulType, NaCnkStrBufTop, usMax, usClip | usColorCalc2);
+        pcCnkDrawStrip(pVu1Func, (unsigned)ulMode, usClip != 0, NaCnkStrBufTop, usMax, ulType, usClip | usColorCalc2);
     }
     
     return (CHUNK_HEAD*)uspCnk;
@@ -2283,7 +2355,7 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
                 {
                     pcCnkStrDiag("CsUV", (unsigned)ucFlag, pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle,
                                  pVu1Func == vu1DrawTriangleStripTransDouble, (const VU1_STRIP_BUF*)ulpP, usMax);
-                    pcCnkTwinCull(pVu1Func, (unsigned)ucFlag, (const VU1_STRIP_BUF*)ulpP, usMax)(ulType, (VU1_STRIP_BUF*)ulpP, usMax, usClip | usColorCalc);
+                    pcCnkDrawStrip(pVu1Func, (unsigned)ucFlag, usClip != 0, (VU1_STRIP_BUF*)ulpP, usMax, ulType, usClip | usColorCalc);
                 }
                
                 if (sExit == 0) 
@@ -2427,7 +2499,7 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
                 {
                     pcCnkStrDiag("CsUV", (unsigned)ucFlag, pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle,
                                  pVu1Func == vu1DrawTriangleStripTransDouble, (const VU1_STRIP_BUF*)ulpP, usMax);
-                    pcCnkTwinCull(pVu1Func, (unsigned)ucFlag, (const VU1_STRIP_BUF*)ulpP, usMax)(ulType, (VU1_STRIP_BUF*)ulpP, usMax, usClip | usColorCalc);
+                    pcCnkDrawStrip(pVu1Func, (unsigned)ucFlag, usClip != 0, (VU1_STRIP_BUF*)ulpP, usMax, ulType, usClip | usColorCalc);
                 }
                
                 if (sExit == 0) 
