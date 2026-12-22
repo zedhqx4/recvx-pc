@@ -1859,13 +1859,105 @@ static PcCnkStripFn pcCnkBackCull(PcCnkStripFn f, unsigned head)
     if (enabled < 0) {
         enabled = pcIniGetInt("cnk_backcull", 0);
         if (enabled < 0) enabled = 0;
-        if (enabled > 2) enabled = 2;
+        if (enabled > 3) enabled = 3;
         if (enabled == 1) pcLog("cnk_backcull=1: tiras opacas sin bandera de doble cara usan Single (descartan caras traseras por normal)");
         if (enabled == 2) pcLog("cnk_backcull=2: TODAS las tiras opacas usan Single (tambien las de doble cara 0x10; descartan caras traseras por normal)");
+        if (enabled == 3) pcLog("cnk_backcull=3: como 1, y las tiras de doble cara 0x10 solo si miran de espaldas por completo Y tienen una gemela delantera");
     }
     if (enabled && f == vu1DrawTriangleStripOpaqueDouble && (enabled >= 2 || !(head & 0x10))) {
         if (++swapped <= 3 || (swapped % 100000) == 0) pcLog("cnk_backcull: tira opaca Double -> Single (head=0x%02x, total %u)", head, swapped);
         return vu1DrawTriangleStripOpaqueSingle;
+    }
+    return f;
+}
+
+/* Rectangulo (en coordenadas de pantalla GS, sin el offset) que cubren todos los vertices de la tira. Devuelve 0 si algun vertice no es
+ * finito o cae muy fuera de pantalla (tiras recortadas por el volumen de vista), para no decidir nada con ellas. */
+static int pcCnkStripBBox(const VU1_STRIP_BUF* s, int n, float* b)
+{
+    int i;
+    b[0] = b[1] = 1e30f;
+    b[2] = b[3] = -1e30f;
+    for (i = 0; i < n; i++) {
+        float x = s[i].fSx, y = s[i].fSy;
+        if (!(x > -4000.0f && x < 4000.0f && y > -4000.0f && y < 4000.0f)) return 0;
+        if (x < b[0]) b[0] = x;
+        if (y < b[1]) b[1] = y;
+        if (x > b[2]) b[2] = x;
+        if (y > b[3]) b[3] = y;
+    }
+    return 1;
+}
+
+/* Cuenta los triangulos de la tira con el criterio de Single: "trasero" = fNz > 0 en los tres vertices, "delantero" = fNz <= 0 en los tres. */
+static void pcCnkStripFacing(const VU1_STRIP_BUF* s, int n, int* back, int* front)
+{
+    int t;
+    *back = *front = 0;
+    for (t = 0; t + 2 < n; t++) {
+        int nb = (s[t].fNz > 0.0f) + (s[t + 1].fNz > 0.0f) + (s[t + 2].fNz > 0.0f);
+        if (nb == 3) (*back)++;
+        else if (nb == 0) (*front)++;
+    }
+}
+
+/* Interseccion sobre union de dos rectangulos [x0,y0,x1,y1]. */
+static float pcCnkBoxIoU(const float* a, const float* b)
+{
+    float ix = (a[2] < b[2] ? a[2] : b[2]) - (a[0] > b[0] ? a[0] : b[0]);
+    float iy = (a[3] < b[3] ? a[3] : b[3]) - (a[1] > b[1] ? a[1] : b[1]);
+    float inter, uni;
+    if (ix <= 0.0f || iy <= 0.0f) return 0.0f;
+    inter = ix * iy;
+    uni = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter;
+    return uni > 0.0f ? inter / uni : 0.0f;
+}
+
+/* PC opt-in (INI cnk_backcull=3). Las tiras opacas CON la bandera 0x10 (doble cara) se decidian a ciegas: con N=1 se dibujaban siempre por las
+ * dos caras (quedan los puntos claros de la silueta de piezas como la pantalla de la lampara) y con N=2 se descartaban siempre que miraran de
+ * espaldas (quedan huecos en laminas de una sola capa vistas por detras). Aqui se mira cada tira: si TODOS sus triangulos miran de espaldas
+ * y entre las 8 tiras anteriores hay una "gemela" (mayormente delantera, con un rectangulo en pantalla casi igual, IoU >= 0.6), la tira es la
+ * cara interior de una pieza de doble capa y se dibuja con Single (se descarta). Sin gemela se deja como esta (Double). La gemela tiene que
+ * dibujarse antes; si se dibuja despues no se detecta y la tira se dibuja como siempre. Devuelve la funcion con la que dibujar ESTA tira. */
+static PcCnkStripFn pcCnkTwinCull(PcCnkStripFn f, unsigned head, const VU1_STRIP_BUF* s, int n)
+{
+    extern int pcIniGetInt(const char* key, int def);
+    enum { RING = 8 };
+    static int level = -1;
+    static struct { float bb[4]; int tris, front; } ring[RING];
+    static int ring_pos, ring_cnt;
+    static unsigned int culled, kept;
+    float bb[4];
+    int back, front, valid, k, twin = -1;
+    float best = 0.0f;
+
+    if (level < 0) level = pcIniGetInt("cnk_backcull", 0);
+    if (level != 3 || n < 3) return f;
+    if (f != vu1DrawTriangleStripOpaqueDouble && f != vu1DrawTriangleStripOpaqueSingle) return f;   /* solo opacas */
+    valid = pcCnkStripBBox(s, n, bb);
+    pcCnkStripFacing(s, n, &back, &front);
+    if (valid && (head & 0x10) && back == n - 2) {                      /* doble cara declarada y 100% de espaldas */
+        for (k = 0; k < ring_cnt; k++) {
+            float iou = pcCnkBoxIoU(bb, ring[k].bb);
+            if (ring[k].tris > 0 && ring[k].front * 2 >= ring[k].tris && iou >= 0.6f && iou > best) { best = iou; twin = k; }
+        }
+        if (twin >= 0) {
+            if (++culled <= 3 || pcRendererBurstDiag()) {
+                static int logged;
+                if (logged < 400) { logged++; pcLog("cnk_backcull=3: tira trasera 0x%02x n=%d bb=(%.0f,%.0f,%.0f,%.0f) con gemela delantera IoU=%.2f -> Single (total %u)", head, n, bb[0], bb[1], bb[2], bb[3], best, culled); }
+            }
+            f = vu1DrawTriangleStripOpaqueSingle;
+        } else if (pcRendererBurstDiag()) {
+            static int logged;
+            if (logged < 400) { logged++; pcLog("cnk_backcull=3: tira trasera 0x%02x n=%d bb=(%.0f,%.0f,%.0f,%.0f) SIN gemela -> Double (total %u)", head, n, bb[0], bb[1], bb[2], bb[3], ++kept); }
+        }
+    }
+    if (valid) {                                                        /* esta tira entra en el anillo para las siguientes */
+        ring[ring_pos].bb[0] = bb[0]; ring[ring_pos].bb[1] = bb[1]; ring[ring_pos].bb[2] = bb[2]; ring[ring_pos].bb[3] = bb[3];
+        ring[ring_pos].tris = n - 2;
+        ring[ring_pos].front = front;
+        ring_pos = (ring_pos + 1) % RING;
+        if (ring_cnt < RING) ring_cnt++;
     }
     return f;
 }
@@ -1877,24 +1969,25 @@ static void pcCnkStrDiag(const char* fn, unsigned head, int single_op, int singl
     if (n == 4) {
         if (logged4 >= 4000) return;
         logged4++;
-        pcLog("cnk4 %s: modo=%d head=0x%02x db=%d single_op=%d single_tr=%d trans_double=%d s0=(%.1f,%.1f) nz=(%.3f,%.3f,%.3f,%.3f) sN=(%.1f,%.1f)",
+        float bb4[4];
+        if (!pcCnkStripBBox(s, 4, bb4)) bb4[0] = bb4[1] = bb4[2] = bb4[3] = 0.0f;
+        pcLog("cnk4 %s: modo=%d head=0x%02x db=%d single_op=%d single_tr=%d trans_double=%d s0=(%.1f,%.1f) nz=(%.3f,%.3f,%.3f,%.3f) sN=(%.1f,%.1f) bb=(%.0f,%.0f,%.0f,%.0f)",
               fn, (int)ulCnkCurrentDrawMode, head, (head & 0x10) != 0, single_op, single_tr, trans_double,
               fVu1OffsetX + s[0].fSx, fVu1OffsetY + s[0].fSy, s[0].fNz, s[1].fNz, s[2].fNz, s[3].fNz,
-              fVu1OffsetX + s[3].fSx, fVu1OffsetY + s[3].fSy);
+              fVu1OffsetX + s[3].fSx, fVu1OffsetY + s[3].fSy, bb4[0], bb4[1], bb4[2], bb4[3]);
     } else {
         /* Resto de tiras: sin las normales una a una, solo cuantos triangulos son "traseros" (fNz > 0 en sus tres vertices, el criterio de
          * Single) y cuantos "delanteros" (fNz <= 0 en los tres); el resto son mixtos. s0/sN sirven para cruzar con "native draw #N". */
-        int t, back = 0, front = 0;
+        int back, front;
+        float bbn[4];
         if (loggedn >= 16000) return;
         loggedn++;
-        for (t = 0; t + 2 < n; t++) {
-            int nb = (s[t].fNz > 0.0f) + (s[t + 1].fNz > 0.0f) + (s[t + 2].fNz > 0.0f);
-            if (nb == 3) back++;
-            else if (nb == 0) front++;
-        }
-        pcLog("cnks %s: n=%d tris=%d traseros=%d delanteros=%d modo=%d head=0x%02x db=%d single_op=%d single_tr=%d trans_double=%d s0=(%.1f,%.1f) sN=(%.1f,%.1f)",
+        pcCnkStripFacing(s, n, &back, &front);
+        if (!pcCnkStripBBox(s, n, bbn)) bbn[0] = bbn[1] = bbn[2] = bbn[3] = 0.0f;
+        pcLog("cnks %s: n=%d tris=%d traseros=%d delanteros=%d modo=%d head=0x%02x db=%d single_op=%d single_tr=%d trans_double=%d s0=(%.1f,%.1f) sN=(%.1f,%.1f) bb=(%.0f,%.0f,%.0f,%.0f)",
               fn, n, n - 2, back, front, (int)ulCnkCurrentDrawMode, head, (head & 0x10) != 0, single_op, single_tr, trans_double,
-              fVu1OffsetX + s[0].fSx, fVu1OffsetY + s[0].fSy, fVu1OffsetX + s[n - 1].fSx, fVu1OffsetY + s[n - 1].fSy);
+              fVu1OffsetX + s[0].fSx, fVu1OffsetY + s[0].fSy, fVu1OffsetX + s[n - 1].fSx, fVu1OffsetY + s[n - 1].fSy,
+              bbn[0], bbn[1], bbn[2], bbn[3]);
     }
 }
 
@@ -2025,7 +2118,7 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
         }
         pcCnkStrDiag("Cs", (unsigned)ulMode, pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle,
                      pVu1Func == vu1DrawTriangleStripTransDouble, NaCnkStrBufTop, usMax);
-        pVu1Func(ulType, NaCnkStrBufTop, usMax, usClip | usColorCalc2);
+        pcCnkTwinCull(pVu1Func, (unsigned)ulMode, NaCnkStrBufTop, usMax)(ulType, NaCnkStrBufTop, usMax, usClip | usColorCalc2);
     }
     
     return (CHUNK_HEAD*)uspCnk;
@@ -2190,7 +2283,7 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
                 {
                     pcCnkStrDiag("CsUV", (unsigned)ucFlag, pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle,
                                  pVu1Func == vu1DrawTriangleStripTransDouble, (const VU1_STRIP_BUF*)ulpP, usMax);
-                    pVu1Func(ulType, (VU1_STRIP_BUF*)ulpP, usMax, usClip | usColorCalc);
+                    pcCnkTwinCull(pVu1Func, (unsigned)ucFlag, (const VU1_STRIP_BUF*)ulpP, usMax)(ulType, (VU1_STRIP_BUF*)ulpP, usMax, usClip | usColorCalc);
                 }
                
                 if (sExit == 0) 
@@ -2334,7 +2427,7 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
                 {
                     pcCnkStrDiag("CsUV", (unsigned)ucFlag, pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle,
                                  pVu1Func == vu1DrawTriangleStripTransDouble, (const VU1_STRIP_BUF*)ulpP, usMax);
-                    pVu1Func(ulType, (VU1_STRIP_BUF*)ulpP, usMax, usClip | usColorCalc);
+                    pcCnkTwinCull(pVu1Func, (unsigned)ucFlag, (const VU1_STRIP_BUF*)ulpP, usMax)(ulType, (VU1_STRIP_BUF*)ulpP, usMax, usClip | usColorCalc);
                 }
                
                 if (sExit == 0) 
