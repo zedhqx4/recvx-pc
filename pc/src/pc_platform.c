@@ -193,7 +193,7 @@ void pcKickLogInit(void)
     pcPlatformExeDir(dir, (int)sizeof(dir));
     {
         size_t len = strlen(dir);
-        if (len > 0 && dir[len - 1] != '/' && dir[len - 1] != '\\\\')
+        if (len > 0 && dir[len - 1] != '/' && dir[len - 1] != '\\')
             strcat(dir, "/");
     }
 
@@ -222,13 +222,13 @@ void pcKickLogInit(void)
         strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", local);
 
     n = snprintf(header, sizeof(header),
-        "RECVX KICK / TOPOLOGY DIAGNOSTIC\\n"
-        "session_file=%s\\n"
-        "started_local=%s\\n"
-        "initial_state: O=1(original kick enabled) P=1(PC generated clip enabled) U=0(show original rejects) I=0(show PC-clip rejects)\\n"
-        "hotkeys: O toggle original kick | P toggle PC generated clip | U toggle original rejected-triangle wireframe | I toggle PC-clip rejected-triangle wireframe\\n"
-        "note: source kick and PC-generated clip are recorded independently; a triangle may carry both flags.\\n"
-        "frame records are emitted at Ps2DrawOTag; per-draw records are emitted only when a triangle carries a candidate flag.\\n\\n",
+        "RECVX KICK / TOPOLOGY DIAGNOSTIC\n"
+        "session_file=%s\n"
+        "started_local=%s\n"
+        "initial_state: O=1(original kick enabled) P=1(PC generated clip enabled) U=0(show original rejects) I=0(show PC-clip rejects)\n"
+        "hotkeys: O toggle original kick | P toggle PC generated clip | U toggle original rejected-triangle wireframe | I toggle PC-clip rejected-triangle wireframe\n"
+        "note: source kick and PC-generated clip are recorded independently; a triangle may carry both flags.\n"
+        "frame records are emitted at Ps2DrawOTag; per-draw records are emitted only when a triangle carries a candidate flag.\n\n",
         kick_log_path, stamp);
     if (n > 0) {
         if ((size_t)n >= sizeof(header)) n = (int)sizeof(header) - 1;
@@ -252,7 +252,7 @@ void pcKickLog(const char* fmt, ...)
         return;
     if (n > (int)sizeof(line) - 2)
         n = (int)sizeof(line) - 2;
-    line[n++] = '\\n';
+    line[n++] = '\n';
     out_write(2, kick_log_file, line, (size_t)n);
 }
 
