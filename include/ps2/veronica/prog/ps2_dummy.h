@@ -81,5 +81,7 @@ extern unsigned int Ps2_tex_load_tp_cancel;
 extern NJS_TEXMEMLIST* Ps2_now_tex;
 
 void Ps2PcTextureSourceCacheReset(void);
+/* Current model identifier used only by the standalone CNK diagnostic log. */
+unsigned long long pcCnkDiagCurrentModelId(void);
 
 #endif
