@@ -927,6 +927,8 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     state.textured = textured;
     state.blend = blend;
     state.immediate = blend && (mode->shadow_mask || mode->ot == PC_OT_IMMEDIATE);
+    if (pcRendererCpuOtTestEnabled() && !mode->shadow_mask && mode->ot != PC_OT_IMMEDIATE)
+        state.ot_queue = 1;
     state.depth_test = 1;
     state.depth_write = !blend;
     state.alpha_test = !mode->shadow_mask;   /* TEST_1: ATE=1 GREATER 0; TEST_2 del volumen de sombra: ATE=0 */
@@ -941,13 +943,13 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     /* espacio 1: el fragmento divide S/Q a mano; espacio 2 (homogeneo): la GPU ya interpola UV con correccion de perspectiva */
     state.texture_perspective = (screen_space == 1 || screen_space == 4) && (prim & PC_PRIM_FST) == 0;
     state.cull_backfaces = 0;
-    if (blend && !state.immediate) {
+    if ((blend && !state.immediate) || state.ot_queue) {
         state.ot_z_valid = 1;
         state.ot_z = (mode->ot == PC_OT_FIXED) ? mode->ot_z : average_z;
         state.ot_coarse = pcOtCoarse();
     }
 
-    if (mode->ot == PC_OT_PER_TRIANGLE && blend && topology == 4 && count > 3 && ViewType < 3 && ((count * 3) - 6) < 167) {
+    if (mode->ot == PC_OT_PER_TRIANGLE && (blend || state.ot_queue) && topology == 4 && count > 3 && ViewType < 3 && ((count * 3) - 6) < 167) {
         /* Ps2AddPrim3DExI: cada triangulo de la tira es un item del OT con su propia Z */
         for (i = 2; i < count; i++) {
             const float z0 = gs_z[i - 2], z1 = gs_z[i - 1], z2 = gs_z[i];
@@ -1175,7 +1177,8 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
     /* Sprite (topologia 6): la GS usa Z/color/niebla del SEGUNDO vertice y la Q del primero para dos esquinas; el vertex shader
      * saca Z de la Q del vertice, asi que no puede expresar eso. Ese caso sigue por la conversion de la CPU (mismo resultado). */
     const int gpu = PC_PRIM_TOPOLOGY(prim) != 6u;
-    const int need_z = !gpu || (prim & PC_PRIM_ABE) != 0;   /* en GPU, la Z entera solo hace falta en CPU para ordenar el OT */
+    const int cpu_ot = pcRendererCpuOtTestEnabled() && !mode->shadow_mask && mode->ot != PC_OT_IMMEDIATE;
+    const int need_z = !gpu || (prim & PC_PRIM_ABE) != 0 || cpu_ot;   /* el OT CPU necesita Z GS tambien para geometria opaca */
     const int profile = pcGameProfileEnabled();
     double t_start = profile ? pcGameProfileNowMs() : 0.0, t_conv = 0.0;
 

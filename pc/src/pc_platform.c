@@ -1091,6 +1091,16 @@ int pcVideoPumpEvents(void)
             continue;
         }
 
+        /* Q: alterna la prueba de OT completo en CPU. Consume ambos flancos para no enviar Q al juego. */
+        if ((ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) && ev.key.scancode == SDL_SCANCODE_Q)
+        {
+            if ((ev.type == SDL_EVENT_KEY_DOWN) && !ev.key.repeat) {
+                int enabled = pcRendererSetCpuOtTest(!pcRendererCpuOtTestEnabled());
+                title_notice_show(enabled ? "CPU OT TEST: ON" : "CPU OT TEST: OFF");
+            }
+            continue;
+        }
+
         /* the mouse is not used by the game: it hides after 2 seconds without moving */
         if (ev.type == SDL_EVENT_MOUSE_MOTION)
         {

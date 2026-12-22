@@ -1411,6 +1411,7 @@ static int compare_transparent(const void* a, const void* b)
 
 /* Ver PcNativeDrawState.z_int. Se copia el estado solo mientras la marca esta activa (el mapa), no en el resto de draws. */
 static int z_int_hint;
+static int cpu_ot_test;
 void pcRendererSetIntegerZ(int on)
 {
     static int enabled = -1;
@@ -1569,7 +1570,7 @@ static void flush_transparent(int two_pass)
     queue_prev_item = NULL;   /* el OT se agrupa por contexto (draw_queued_item); el lote se vacia al final */
     active_target = TARGET_SCREEN;   /* el OT siempre dibuja en la pantalla, nunca en la mascara de sombras */
     capture_frame_state(&live);
-    if (ot_kind_count > 0) {
+    if (!cpu_ot_test && ot_kind_count > 0) {
         /* cristal de la ventana por delante de la sangre (ver ot_back): la sangre no se toca y los trozos de cristal que quedan detras de la sangre
          * mas cercana suben justo por encima de ella (cubo blood_max+1), con parte fraccionaria que conserva el orden entre ellos */
         float glass_min = 1e9f, blood_max = -1.0f;
@@ -1591,7 +1592,7 @@ static void flush_transparent(int two_pass)
             }
         }
     }
-    if (ot_kind_count > 0) {
+    if (!cpu_ot_test && ot_kind_count > 0) {
         /* Materiales del zombi (kind 3): estan detras del cristal y de la sangre, pero el OT los mezcla con ellos (cubos 90-560 contra sangre 32-152),
          * asi que unos trozos del zombi tapan la sangre y otros no. Se mandan TODOS justo detras de la pieza mas lejana de cristal o sangre,
          * con parte fraccionaria que conserva el orden entre ellos. Solo si hay cristal o sangre en este OT. */
@@ -1609,7 +1610,7 @@ static void flush_transparent(int two_pass)
             }
         }
     }
-    if (ot_kind_count > 0) {
+    if (!cpu_ot_test && ot_kind_count > 0) {
         /* Farola: el cristal de la linterna (kind 4) NO se mueve. Los halos (kind 5) se traen hacia delante, por encima de la pieza mas cercana
          * del cristal, y comparten cubo: asi siempre se dibujan despues del cristal y entre ellos en el orden en que el juego los envio (sus dos
          * texturas, c1544817 y ec2ad6da, se intercalaban distinto cada frame por los cubos de 16). Solo si hay cristal de linterna y halos. */
@@ -1697,6 +1698,24 @@ static void flush_transparent(int two_pass)
 
 void pcRendererFlushTransparent(void) { batch_flush(); flush_transparent(0); }
 void pcRendererFlushTransparentI(void) { batch_flush(); flush_transparent(1); }
+
+int pcRendererCpuOtTestEnabled(void)
+{
+    return cpu_ot_test;
+}
+
+int pcRendererSetCpuOtTest(int enabled)
+{
+    enabled = enabled != 0;
+    if (enabled != cpu_ot_test) {
+        /* Cierra el OT pendiente con el modo anterior antes de cambiar la politica. */
+        batch_flush();
+        flush_transparent(0);
+        cpu_ot_test = enabled;
+        pcLog("native renderer: CPU OT test %s", cpu_ot_test ? "ON" : "OFF");
+    }
+    return cpu_ot_test;
+}
 
 /* ---- Sombras: volumen (prisma) dibujado en la mascara, luego oscurecimiento de la pantalla ---------------------------- */
 

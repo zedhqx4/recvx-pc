@@ -47,6 +47,9 @@ typedef struct {
 
 /* 1 = los draws que se envien hasta el proximo 0 llevan z_int (ver PcNativeDrawState). Lo usa el mapa (bhControlMap). */
 void pcRendererSetIntegerZ(int on);
+/* Prueba experimental: ordenar en CPU los draws 3D con politica OT no inmediata. */
+int pcRendererSetCpuOtTest(int enabled);
+int pcRendererCpuOtTestEnabled(void);
 
 int pcRendererInit(int width, int height);
 void pcRendererShutdown(void);
