@@ -818,6 +818,9 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
     float fSX, fSY;              
     float fZ;                 
     CHUNK_HEAD* pCnk;           
+    CHUNK_HEAD* pc_chunk_start;
+    CHUNK_HEAD* pc_chunk_next;
+    unsigned int pc_chunk_index;
     unsigned int modelclipflag; 
     float temp, temp2; // not from the debugging symbols
     int profile_scope = pcGameProfileScope;
@@ -831,6 +834,7 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
     int profile_cnk = profile_scope != PC_GAME_PROFILE_SCOPE_NONE;
 
     modelclipflag = 0;
+    if (pcCnkLogActive()) pcCnkDiagModelBegin(pModel);
     
     if (ulNaCnkFlagModelClip != 0) 
     {
@@ -842,11 +846,13 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
             
             if ((Center.z + temp) < _fNaViwClipNear) 
             {
+                pcCnkDiagModelEnd("model_frustum_near");
                 return 0;
             }
             
             if (_fNaViwClipFar < (Center.z - temp))
             {
+                pcCnkDiagModelEnd("model_frustum_far");
                 return 0;
             }
             
@@ -868,6 +874,7 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
 
                 if (((fSX + fRW) < -halfw) || (halfw < (fSX - fRW)))
                 {
+                    pcCnkDiagModelEnd("model_frustum_horizontal");
                     return 0;
                 }
             }
@@ -876,11 +883,13 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
             
             if ((fSY + fRH) < -fNaViwHalfH) 
             {
+                pcCnkDiagModelEnd("model_frustum_bottom");
                 return 0;
             }
             
             if (fNaViwHalfH < (fSY - fRH)) 
             {
+                pcCnkDiagModelEnd("model_frustum_top");
                 return 0;
             }
         }
@@ -902,7 +911,9 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
             modelclipflag = 1;
         }
         
-        pCnkFuncTbl[pCnk->ucType](pCnk);
+        pc_chunk_start = pCnk;
+        pc_chunk_next = pCnkFuncTbl[pCnk->ucType](pCnk);
+        pcCnkDiagDumpChunk("VLIST", 0, pc_chunk_start, pc_chunk_next);
         if (profile_cnk)
         {
             profile_vlist_ms = pcGameProfileNowMs() - profile_t0;
@@ -916,6 +927,7 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
     {
         if (profile_cnk)
             pcGameProfileRecordCnk(profile_scope, profile_vlist_ms, 0.0, 1, 0);
+        pcCnkDiagModelEnd("model_clip_vu0_reject");
         return 1;  
     } 
     
@@ -930,6 +942,7 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
         profile_t0 = pcGameProfileNowMs();
     if (pCnk != NULL) 
     {
+        pc_chunk_index = 0;
         while (pCnk->ucType != 0xFF) 
         {
             if (profile_cnk)
@@ -937,7 +950,11 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
                 profile_plist_type = pCnk->ucType;
                 profile_chunk_t0 = pcGameProfileNowMs();
             }
-            pCnk = pCnkFuncTbl[pCnk->ucType](pCnk);
+            pc_chunk_start = pCnk;
+            pc_chunk_next = pCnkFuncTbl[pCnk->ucType](pCnk);
+            pcCnkDiagDumpChunk("PLIST", pc_chunk_index, pc_chunk_start, pc_chunk_next);
+            pCnk = pc_chunk_next;
+            pc_chunk_index++;
             if (profile_cnk)
             {
                 profile_plist_chunks++;
@@ -947,6 +964,10 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
         }
     }
     
+    if (pcCnkLogActive() && pModel->plist != NULL)
+        pcCnkLog("PLIST_END model=%llu chunks=%u marker_type=0x%02X marker_bits=0x%02X marker_size16=%u",
+                 (unsigned long long)pc_cnk_diag_current_model, pc_chunk_index,
+                 pCnk->ucType, pCnk->ucHeadBits, (unsigned)pCnk->usSize);
     if (profile_cnk)
     {
         if (profile_plist_chunks != 0)
@@ -954,6 +975,7 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
         pcGameProfileRecordCnk(profile_scope, profile_vlist_ms, profile_plist_ms,
                                1, profile_plist_chunks);
     }
+    pcCnkDiagModelEnd("drawn");
     return 1;
 }
 
