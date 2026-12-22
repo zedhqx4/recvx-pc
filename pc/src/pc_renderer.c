@@ -2789,6 +2789,7 @@ void pcRendererPresent(void)
                           x, y, x + vw, y + vh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     gl_shadow_invalidate();
+    pcCnkLogEnd(); /* closes the one-frame CNK capture after all queues/batches reached GL */
 }
 
 int pcRendererGetRgbRange(void)
