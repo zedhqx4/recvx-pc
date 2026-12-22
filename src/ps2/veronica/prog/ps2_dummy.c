@@ -1252,7 +1252,8 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     /* espacio 1: el fragmento divide S/Q a mano; espacio 2 (homogeneo): la GPU ya interpola UV con correccion de perspectiva */
     state.texture_perspective = (screen_space == 1 || screen_space == 4) && (prim & PC_PRIM_FST) == 0;
     state.cull_backfaces = 0;
-    pcKickDiagRecord(vertices, count, topology, source_kick, clip_kick, kick, diag_route);
+    if (!mode->shadow_mask)
+        pcKickDiagRecord(vertices, count, topology, source_kick, clip_kick, kick, diag_route);
     if (blend && !state.immediate) {
         state.ot_z_valid = 1;
         state.ot_z = (mode->ot == PC_OT_FIXED) ? mode->ot_z : average_z;
@@ -1301,7 +1302,8 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     }
 
 done:
-    pcKickDiagDrawWire(vertices, count, topology, source_kick, clip_kick, &state, diag_route);
+    if (!mode->shadow_mask)
+        pcKickDiagDrawWire(vertices, count, topology, source_kick, clip_kick, &state, diag_route);
     return;
 }
 
@@ -1379,8 +1381,9 @@ static void pcSubmitPrepared3D(unsigned long prim, const void* data, unsigned in
             memcpy(&original_flags, &source[3], sizeof(original_flags));
             source_kick[i] = (original_flags & 0x8000u) != 0;
             clip_kick[i] = pcKickClipHistoryAdd(&clip_hist, source[8], source[9], source[10]) != 0;
-            kick[i] = (source_kick[i] && pc_kick_original_enabled) ||
-                      (clip_kick[i] && pc_kick_pc_clip_enabled);
+            kick[i] = mode->shadow_mask ? (source_kick[i] || clip_kick[i]) :
+                      ((source_kick[i] && pc_kick_original_enabled) ||
+                       (clip_kick[i] && pc_kick_pc_clip_enabled));
         }
     }
 
@@ -1458,8 +1461,9 @@ static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned
         /* Keep the source ADC/kick separate from the PC-side rolling clip heuristic. */
         source_kick[i] = (flags & 0x8000u) != 0;
         clip_kick[i] = pcKickClipHistoryAdd(&clip_hist, s[8], s[9], s[10]) != 0;
-        kick[i] = (source_kick[i] && pc_kick_original_enabled) ||
-                  (clip_kick[i] && pc_kick_pc_clip_enabled);
+        kick[i] = mode->shadow_mask ? (source_kick[i] || clip_kick[i]) :
+                  ((source_kick[i] && pc_kick_original_enabled) ||
+                   (clip_kick[i] && pc_kick_pc_clip_enabled));
 
         memcpy(&vertices[i].u, &s[0], 3 * sizeof(float));
         if (mode->floating_color) {
@@ -1550,8 +1554,9 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
             }
         }
         source_kick[i] = (flags & 0x8000u) != 0;
-        kick[i] = (source_kick[i] && pc_kick_original_enabled) ||
-                  (clip_kick[i] && pc_kick_pc_clip_enabled);
+        kick[i] = mode->shadow_mask ? (source_kick[i] || clip_kick[i]) :
+                  ((source_kick[i] && pc_kick_original_enabled) ||
+                   (clip_kick[i] && pc_kick_pc_clip_enabled));
         if (gpu) {
             /* Ruta GPU: el registro (S,T,Q, flags, R,G,B,A, X,Y,Z, F) pasa tal cual al vertex shader. PcNativeVertex lleva
              * u,v,q = S,T,Q; r,g,b,a = RGBA crudo; x,y,z = X,Y,Z; fog = F. Sin conversion por vertice en la CPU. */
