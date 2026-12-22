@@ -1123,6 +1123,80 @@ static int batch_count, batch_target;
 static GLenum batch_topology;
 static PcNativeDrawState batch_state;
 
+/* Exact CPU replay of vertex_shader equations for diagnostic comparison only.
+ * This is deliberately labeled as a replay, not GPU readback or transform feedback.
+ */
+static void pcCnkShaderReplayPosition(const NativeGpuVertex* v, const PcNativeDrawState* state,
+                                      float* clip_x, float* clip_y, float* clip_z, float* clip_w,
+                                      float* ndc_x, float* ndc_y, float* ndc_z)
+{
+    const int screen_space = state ? state->screen_space : 0;
+    const float target_x = (float)output_width;
+    const float target_y = (float)output_height;
+    const float q_in = v->q;
+    float x = v->x, y = v->y, z = v->z;
+    float cx, cy, cz, cw;
+
+    if (screen_space == 3) {
+        float q = q_in;
+        float sz, zc, depth, px, py, w;
+        if (q > -1e-9f && q < 1e-9f) q = 1e-9f;
+        sz = -state->zbuff_a + q * -state->zbuff_b;
+        zc = (model_precise != 0 && state->z_int == 0)
+             ? fminf(fmaxf(sz, 0.0f), 65534.0f)
+             : floorf(fminf(fmaxf(sz, 0.0f), 65534.0f));
+        depth = fminf(fmaxf(1.0f - zc / 65535.0f, 0.0f), 1.0f);
+        px = (model_precise != 0) ? x : floorf(x * 16.0f) / 16.0f;
+        py = (model_precise != 0) ? y : floorf(y * 16.0f) / 16.0f;
+        px -= 1728.0f;
+        py -= 1808.0f;
+        w = 1.0f / q;
+        cx = (px / target_x * 2.0f - 1.0f) * w;
+        cy = (1.0f - py / target_y * 2.0f) * w;
+        cz = (depth * 2.0f - 1.0f) * w;
+        cw = w;
+    } else if (screen_space == 4) {
+        float sz = fminf(fmaxf(-state->zbuff_a + q_in * -state->zbuff_b, 0.0f), 65534.0f);
+        float gz = (model_precise != 0) ? sz : truncf(sz * 16.0f) / 16.0f;
+        float depth = fminf(fmaxf(1.0f - gz / 65535.0f, 0.0f), 1.0f);
+        float px = (model_precise != 0) ? x : truncf(x * 16.0f) / 16.0f;
+        float py = (model_precise != 0) ? y : truncf(y * 16.0f) / 16.0f;
+        px -= 1728.0f;
+        py -= 1808.0f;
+        cx = px / target_x * 2.0f - 1.0f;
+        cy = 1.0f - py / target_y * 2.0f;
+        cz = depth * 2.0f - 1.0f;
+        cw = 1.0f;
+    } else if (screen_space == 2) {
+        float w = 1.0f / q_in;
+        cx = (x / target_x * 2.0f - 1.0f) * w;
+        cy = (1.0f - y / target_y * 2.0f) * w;
+        cz = (z * 2.0f - 1.0f) * w;
+        cw = w;
+    } else if (screen_space != 0) {
+        cx = x / target_x * 2.0f - 1.0f;
+        cy = 1.0f - y / target_y * 2.0f;
+        cz = z * 2.0f - 1.0f;
+        cw = 1.0f;
+    } else {
+        float sp_x = x * projection_value * aspect_w;
+        float sp_y = y * projection_value * aspect_h;
+        float k = GS_FAR / (GS_FAR - GS_NEAR);
+        cx = sp_x * 2.0f / target_x + (offset_x * 2.0f / target_x - 1.0f) * z;
+        cy = z * (1.0f - offset_y * 2.0f / target_y) - sp_y * 2.0f / target_y;
+        cz = 2.0f * (k * z - k * GS_NEAR) - z;
+        cw = z;
+    }
+
+    if (clip_x) *clip_x = cx;
+    if (clip_y) *clip_y = cy;
+    if (clip_z) *clip_z = cz;
+    if (clip_w) *clip_w = cw;
+    if (ndc_x) *ndc_x = (cw != 0.0f) ? cx / cw : 0.0f;
+    if (ndc_y) *ndc_y = (cw != 0.0f) ? cy / cw : 0.0f;
+    if (ndc_z) *ndc_z = (cw != 0.0f) ? cz / cw : 0.0f;
+}
+
 static void emit_draw_impl(const NativeGpuVertex* upload, int count, const PcNativeDrawState* state, GLenum topology)
 {
     apply_state(state);
@@ -1159,6 +1233,14 @@ static void emit_draw_impl(const NativeGpuVertex* upload, int count, const PcNat
                      upload[i].x, upload[i].y, upload[i].z,
                      upload[i].r, upload[i].g, upload[i].b, upload[i].a,
                      upload[i].u, upload[i].v, upload[i].q, upload[i].fog);
+        for (i = 0; i < (unsigned int)count; i++) {
+            float cx, cy, cz, cw, nx, ny, nz;
+            pcCnkShaderReplayPosition(&upload[i], state, &cx, &cy, &cz, &cw, &nx, &ny, &nz);
+            pcCnkLog("GL_SHADER_REPLAY_VERTEX id=%llu i=%u source_pos=(%.9g,%.9g,%.9g) q=%.9g clip=(%.9g,%.9g,%.9g,%.9g) ndc=(%.9g,%.9g,%.9g) replay_not_gpu_readback=1",
+                     (unsigned long long)trace_id, i,
+                     upload[i].x, upload[i].y, upload[i].z, upload[i].q,
+                     cx, cy, cz, cw, nx, ny, nz);
+        }
         if (topology == GL_TRIANGLE_STRIP) {
             for (i = 2; i < (unsigned int)count; i++) {
                 unsigned int ia = (i & 1u) ? i - 1u : i - 2u;
@@ -1168,12 +1250,32 @@ static void emit_draw_impl(const NativeGpuVertex* upload, int count, const PcNat
                 pcCnkLog("GL_INPUT_TRIANGLE id=%llu tri=%u order=(%u,%u,%u) input_xy_signed_area2=%.9g",
                          (unsigned long long)trace_id, i - 2u, ia, ib, i, area2);
             }
+            for (i = 2; i < (unsigned int)count; i++) {
+                unsigned int ia = (i & 1u) ? i - 1u : i - 2u;
+                unsigned int ib = (i & 1u) ? i - 2u : i - 1u;
+                float ax, ay, az, aw, bx, by, bz, bw, cx, cy, cz, cw;
+                pcCnkShaderReplayPosition(&upload[ia], state, NULL, NULL, NULL, NULL, &ax, &ay, &az);
+                pcCnkShaderReplayPosition(&upload[ib], state, NULL, NULL, NULL, NULL, &bx, &by, &bz);
+                pcCnkShaderReplayPosition(&upload[i], state, NULL, NULL, NULL, NULL, &cx, &cy, &cz);
+                pcCnkLog("GL_SHADER_REPLAY_TRIANGLE id=%llu tri=%u order=(%u,%u,%u) ndc_area2=%.9g replay_not_gpu_readback=1",
+                         (unsigned long long)trace_id, i - 2u, ia, ib, i,
+                         (bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
+            }
         } else if (topology == GL_TRIANGLES) {
             for (i = 0; i + 2u < (unsigned int)count; i += 3u) {
                 float area2 = (upload[i + 1].x - upload[i].x) * (upload[i + 2].y - upload[i].y) -
                               (upload[i + 1].y - upload[i].y) * (upload[i + 2].x - upload[i].x);
                 pcCnkLog("GL_INPUT_TRIANGLE id=%llu tri=%u order=(%u,%u,%u) input_xy_signed_area2=%.9g",
                          (unsigned long long)trace_id, i / 3u, i, i + 1u, i + 2u, area2);
+                {
+                    float ax, ay, az, bx, by, bz, cx, cy, cz;
+                    pcCnkShaderReplayPosition(&upload[i], state, NULL, NULL, NULL, NULL, &ax, &ay, &az);
+                    pcCnkShaderReplayPosition(&upload[i + 1u], state, NULL, NULL, NULL, NULL, &bx, &by, &bz);
+                    pcCnkShaderReplayPosition(&upload[i + 2u], state, NULL, NULL, NULL, NULL, &cx, &cy, &cz);
+                    pcCnkLog("GL_SHADER_REPLAY_TRIANGLE id=%llu tri=%u order=(%u,%u,%u) ndc_area2=%.9g replay_not_gpu_readback=1",
+                             (unsigned long long)trace_id, i / 3u, i, i + 1u, i + 2u,
+                             (bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
+                }
             }
         }
     }
