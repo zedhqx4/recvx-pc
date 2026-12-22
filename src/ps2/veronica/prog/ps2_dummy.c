@@ -1282,7 +1282,7 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     if (pcCnkLogActive()) {
         const uint64_t trace_id = ++pc_cnk_pc_submit_sequence;
         unsigned int ti;
-        pcCnkLog("PC_SUBMIT_BEGIN id=%" PRIu64 " model=%" PRIu64 " frame=%" PRIu64 " route=%s prim=0x%016llX topology=%u count=%u texture=%u size=(%.9g,%.9g) "
+        pcCnkLog("PC_SUBMIT_BEGIN id=%" PRIu64 " model=%" PRIu64 " frame=%" PRIu64 " route=%s prim=0x%016" PRIX64 " topology=%u count=%u texture=%u size=(%.9g,%.9g) "
                  "screen_space=%d blend=%d textured=%d fog=%d ot_policy=%d ot_z=%.9g depth_test=%d depth_write=%d alpha_test=%d "
                  "texture_function=%d texture_alpha=%d perspective=%d cull_backfaces=%d shadow_mask=%d source_normal_available=NO_VU1_PRIM_LAYOUT",
                  (uint64_t)trace_id, pcCnkDiagCurrentModelId(), (uint64_t)pcRendererFrameNumber(),
