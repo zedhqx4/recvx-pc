@@ -1,6 +1,8 @@
 #ifndef _PS2_DUMMY_H_
 #define _PS2_DUMMY_H_
 
+#include <inttypes.h>
+
 #include "types.h"
 #include "pc_prim.h"
 
@@ -82,6 +84,6 @@ extern NJS_TEXMEMLIST* Ps2_now_tex;
 
 void Ps2PcTextureSourceCacheReset(void);
 /* Current model identifier used only by the standalone CNK diagnostic log. */
-unsigned long long pcCnkDiagCurrentModelId(void);
+uint64_t pcCnkDiagCurrentModelId(void);
 
 #endif
