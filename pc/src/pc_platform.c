@@ -227,8 +227,9 @@ void pcKickLogInit(void)
         "started_local=%s\n"
         "initial_state: O=1(original kick enabled) P=1(PC generated clip enabled) U=0(show original rejects) I=0(show PC-clip rejects)\n"
         "hotkeys: O toggle original kick | P toggle PC generated clip | U toggle original rejected-triangle wireframe | I toggle PC-clip rejected-triangle wireframe\n"
+        "wire colors: U/original=orange-red; I/PC clip=cyan. Wireframes are shown only while their corresponding reject filter is enabled.\n"
         "note: source kick and PC-generated clip are recorded independently; a triangle may carry both flags.\n"
-        "frame records are emitted at Ps2DrawOTag; per-draw records are emitted only when a triangle carries a candidate flag.\n\n",
+        "frame records include complete counters; detailed candidate-triangle rows are capped at 512 per frame.\n\n",
         kick_log_path, stamp);
     if (n > 0) {
         if ((size_t)n >= sizeof(header)) n = (int)sizeof(header) - 1;
