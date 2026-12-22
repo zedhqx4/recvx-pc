@@ -1,7 +1,4 @@
-
-        pcCnkDiagObject("EASY_MULTI_DRAW_I", pObject);
-        pcCnkDiagObject("EASY_MULTI_DRAW", model);
-        pcCnkDiagObject("EASY_DRAW", model);#include "../../../ps2/veronica/prog/ps2_NinjaCnk.h"
+#include "../../../ps2/veronica/prog/ps2_NinjaCnk.h"
 #include "../../../ps2/veronica/prog/objitm.h"
 #include "../../../ps2/veronica/prog/ps2_dummy.h"
 #include "../../../ps2/veronica/prog/ps2_NaDraw2D.h"
@@ -777,6 +774,7 @@ void    njCnkEasyDrawObject( NJS_CNK_OBJECT *model )
     for ( ; model != NULL; model = model->sibling) 
     {
         ulFlags = model->evalflags;
+        pcCnkDiagObject("EASY_DRAW", model);
     
         njPushMatrixEx();
     
@@ -836,6 +834,7 @@ void    njCnkEasyMultiDrawObject( NJS_CNK_OBJECT *model )
     for ( ; model != NULL; model = model->sibling) 
     {
         ulFlags = model->evalflags;
+        pcCnkDiagObject("EASY_MULTI_DRAW", model);
     
         njPushMatrixEx();
     
@@ -2718,6 +2717,7 @@ void njCnkEasyMultiDrawObjectI(NJS_CNK_OBJECT* pObject)
     for ( ; pObject != NULL; pObject = pObject->sibling) 
     {
         ulFlags = pObject->evalflags;
+        pcCnkDiagObject("EASY_MULTI_DRAW_I", pObject);
     
         njPushMatrixEx();
     
