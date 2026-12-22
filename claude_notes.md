@@ -992,3 +992,37 @@ Enlaces al código:
 
 ### Próximo paso
 Esperar y analizar la captura de pantalla del usuario junto con la escena/objeto visible. Después, correlacionar el síntoma con el log F6 correspondiente (`cnk_00x.log`) y separar primero el efecto de `cull_backfaces` del efecto de `winding_reverse`. No pedir otra compilación ni proponer un cambio adicional antes de entender la imagen. El usuario hará llegar la captura en el siguiente mensaje.
+
+
+## 2026-12-22 - Aclaración O/P: triángulo original + polígono scissored (confirmado en código)
+
+Esta sección precisa y corrige cualquier lectura anterior que confundiera P con el scissor real.
+
+### Significado correcto de O y P
+- **O** controla si `pcSubmitStrip3D()` respeta el bit `0x8000` del campo `ulKick` que viene en `VU1_PRIM_BUF` (source kick). Es un descarte por **triángulo que cierra en ese vértice**, no un descarte de vértices aislados.
+- **P** controla un segundo filtro experimental del port PC: `pcKickClipOutcode()` + `pcKickClipHistoryAdd()`, que calcula un rechazo aproximado a partir de las coordenadas del stream. **P no desactiva ni activa el scissor original de VU1**.
+- **U** dibuja el contorno de triángulos marcados por source kick; **I** dibuja los marcados por el filtro PC. Los overlays solo aparecen mientras el filtro correspondiente está habilitado.
+
+### Ruta de scissor confirmada para OpaqueDouble
+En `vu1DrawTriangleStripOpaqueDouble()`:
+1. Para un triángulo que intersecta los planos del volumen, la condición `((flg & 0x7) && (clipflag & 0x3FFFF))` entra al bloque de clipping.
+2. Se establece `pP->ulKick = 32768`: el triángulo del strip original queda marcado para no dibujarse.
+3. Si `_Get_ClipVolumePlane() != 0`, se llama `_Set_NodeArray()`, `_Check_ScissorPlane()` y, si el resultado no es vacío, `DrawScissorPolygonOpaque2(count, ulType)`.
+4. `DrawScissorPolygonOpaque2()` llama a `pcScissorEmit()`, cambia el descriptor PRIM a `PC_PRIM_TRIANGLE_FAN` (topology 5; constante `0x6800000000000`) y envía la geometría recortada con `Ps2AddPrim3DEx()`.
+5. Al terminar el strip, `vu1DrawTriangleStripOpaqueDouble()` también envía el strip original completo con `Ps2AddPrim3DEx()`. El source kick es lo que impide que los triángulos reemplazados por el polígono scissored vuelvan a dibujarse.
+
+### Interpretación de la observación visual del usuario
+- Con **O=ON**, los triángulos originales marcados por VU1 se descartan y queda el polígono/fan generado por scissor. Esta es la pareja prevista por la ruta de clipping.
+- Con **O=OFF**, se dibujan también los triángulos originales que debían ser sustituidos, mientras que el polígono scissored se sigue enviando. Pueden coexistir la cara original y su versión recortada; al moverse cámara/objeto y cambiar los cruces de los planos, el contorno resultante cambia por frame. Esto puede parecer una subdivisión/deformación dinámica, pero no es tessellation adaptativa: es geometría original no descartada coexistiendo con la geometría de reemplazo.
+- Por tanto, **no se debe desactivar O para “evitar culling”** en la ruta de scissor. Se estaría anulando el descarte que hace posible el reemplazo correcto.
+- P=OFF elimina solo el filtro heurístico adicional del port PC. El scissor VU1 y sus polígonos generados siguen activos. Para aislar el comportamiento original de clipping, la combinación más informativa es inicialmente **O=ON, P=OFF**.
+- El back-face culling experimental de OpenGL continúa siendo otro mecanismo independiente. O/P no lo cambian. No confundir source kick, PC clip heurístico y GL back-face culling.
+
+### Referencias de código revisadas en `experiment/cnk-winding-flag-test`
+- `src/ps2/veronica/prog/ps2_Vu1Strip.c`: `vu1DrawTriangleStripOpaqueDouble()`, bloque de kick/scissor y submit final (aprox. líneas 408–523).
+- `src/ps2/veronica/prog/ps2_Vu1Scissor2.c`: `DrawScissorPolygonOpaque2()`; `pcScissorEmit()` seguido de PRIM triangle fan y `Ps2AddPrim3DEx()` (líneas 18–30).
+- `pc/src/vu/pc_scissor.c`: `pcScissorClipPlane()` genera intersecciones al pasar dentro/fuera de cada plano y `pcScissorEmit()` proyecta el polígono resultante (líneas 27–142).
+- `src/ps2/veronica/prog/ps2_dummy.c`: source kick y PC clip se calculan por separado en `pcSubmitStrip3D()`; el kick efectivo es la unión filtrada por O/P (aprox. líneas 1636–1745).
+- `pc/src/pc_platform.c`: el mapa de teclas O/P/U/I está documentado en el encabezado de `kick_###.log` y en `pc_kick_diag_handle_event()`.
+
+**Estado:** diagnóstico estático confirmado por el código; la interpretación de la captura visual concreta sigue pendiente. No se modificó código ejecutable ni se realizó build.
