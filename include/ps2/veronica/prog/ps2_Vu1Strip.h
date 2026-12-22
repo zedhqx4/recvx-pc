@@ -3,6 +3,9 @@
 
 #include "types.h"
 
+/* PC experiment: winding-aware backface culling for CS_UVH opaque-double strips. */
+#define PC_VU1_MODE_CNK_UVH_CULL_TEST 0x4000u
+
 typedef struct PLANE
 {
 	// total size: 0x8
