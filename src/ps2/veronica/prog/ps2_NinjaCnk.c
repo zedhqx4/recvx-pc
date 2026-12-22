@@ -127,7 +127,7 @@ static void pcCnkDiagLogVuVertex(const char* stage, unsigned int strip, unsigned
              "screen=(%.9g,%.9g) iz=%.9g nz=%.9g",
              stage, (unsigned long long)pc_cnk_diag_current_model, strip, pass, stream_index, source_index,
              raw_u & 0xFFFFu, raw_v & 0xFFFFu, v->fU, v->fV,
-             v->fU, v->fV, v->fPad0, v->fPad1, v->fIr, v->fIg, v->fIb, v->fA, v->fVx, v->fVy, v->fVz, v->fFog,
+             v->fPad0, v->fPad1, v->fIr, v->fIg, v->fIb, v->fA, v->fVx, v->fVy, v->fVz, v->fFog,
              v->fSx, v->fSy, v->fIz, v->fNz);
 }
 
