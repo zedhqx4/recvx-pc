@@ -1102,9 +1102,12 @@ int njCnkDrawModelLocalMod(NJS_CNK_MODEL* pModel)
     float fRW, fRH;              
     float fSX, fSY;              
     float fZ;                 
-    CHUNK_HEAD* pCnk;           
+    CHUNK_HEAD* pCnk;
+    CHUNK_HEAD* pc_chunk_start;
+    CHUNK_HEAD* pc_chunk_next;
     float temp, temp2, temp3; // not from the debugging symbols
 
+    if (pcCnkLogActive()) pcCnkDiagModelBegin(pModel);
     if (ulNaCnkFlagModelClip != 0) 
     {
         temp = pModel->r;
@@ -1119,11 +1122,13 @@ int njCnkDrawModelLocalMod(NJS_CNK_MODEL* pModel)
             
             if ((temp3 + temp) < _fNaViwClipNear) 
             {
+                pcCnkDiagModelEnd("mod_model_frustum_near");
                 return 0;
             }
             
             if (_fNaViwClipFar < (temp3 - temp))
             {
+                pcCnkDiagModelEnd("mod_model_frustum_far");
                 return 0;
             }
             
@@ -1145,6 +1150,7 @@ int njCnkDrawModelLocalMod(NJS_CNK_MODEL* pModel)
 
                 if (((fSX + fRW) < -halfw) || (halfw < (fSX - fRW)))
                 {
+                    pcCnkDiagModelEnd("mod_model_frustum_horizontal");
                     return 0;
                 }
             }
@@ -1153,11 +1159,13 @@ int njCnkDrawModelLocalMod(NJS_CNK_MODEL* pModel)
             
             if ((fSY + fRH) < -fNaViwHalfH) 
             {
+                pcCnkDiagModelEnd("mod_model_frustum_bottom");
                 return 0;
             }
             
             if (fNaViwHalfH < (fSY - fRH)) 
             {
+                pcCnkDiagModelEnd("mod_model_frustum_top");
                 return 0;
             }
         }
@@ -1169,16 +1177,25 @@ int njCnkDrawModelLocalMod(NJS_CNK_MODEL* pModel)
     
     if (pModel->vlist != NULL)
     {
-        njCnkCvVMod((CHUNK_HEAD*)pModel->vlist);
+        pc_chunk_start = (CHUNK_HEAD*)pModel->vlist;
+        pcCnkDiagLogRenderState("MOD_VLIST_BEFORE", 0, pc_chunk_start);
+        pc_chunk_next = njCnkCvVMod(pc_chunk_start);
+        pcCnkDiagDumpChunk("MOD_VLIST", 0, pc_chunk_start, pc_chunk_next);
+        pcCnkDiagLogRenderState("MOD_VLIST_AFTER", 0, pc_chunk_start);
     }
 
     njPopMatrixEx();
     
     if (pModel->plist != NULL) 
     {
-        njCnkCoP3((CHUNK_HEAD*)pModel->plist);
+        pc_chunk_start = (CHUNK_HEAD*)pModel->plist;
+        pcCnkDiagLogRenderState("MOD_PLIST_BEFORE", 0, pc_chunk_start);
+        pc_chunk_next = njCnkCoP3(pc_chunk_start);
+        pcCnkDiagDumpChunk("MOD_PLIST", 0, pc_chunk_start, pc_chunk_next);
+        pcCnkDiagLogRenderState("MOD_PLIST_AFTER", 0, pc_chunk_start);
     }
     
+    pcCnkDiagModelEnd("mod_drawn");
     return 1;
 }
 
