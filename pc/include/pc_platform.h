@@ -10,6 +10,7 @@ void pcKickLog(const char* fmt, ...);
 /* Runtime controls for the PS2 primitive kick/PC clipping diagnostic: O, P, U, I. */
 int pcPs2KickDiagToggle(int option);
 void pcPs2KickDiagGet(int* original, int* pc_clip, int* show_original, int* show_pc_clip);
+void pcPs2KickDiagFlush(void); /* one summary after each presented frame */
 void pcLogFlush(void);
 int pcPerfOn(void);      /* INI perf_log=1 */
 void pcPerfEvent(const char* what, double ms, const char* detail);   /* line in perf_events.txt (thread safe; no-op unless perf_log=1) */
