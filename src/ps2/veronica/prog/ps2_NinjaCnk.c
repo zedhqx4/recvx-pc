@@ -1488,6 +1488,9 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
     float f25;           // not from the debugging symbols
     float f26, f27, f28; // not from the debugging symbols
     float f29, f30, f31; // not from the debugging symbols
+    const float* pcDiagInput;
+    VU1_STRIP_BUF* pcDiagOutput;
+    unsigned int pcDiagCount, pcDiagStart;
 
     pBuffer = &pNaCnkVerBufTop[*(unsigned short*)&pCnk[1]];
     
@@ -1512,6 +1515,10 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
     pLightTop = pNaCnkCrntLighting->pLightTop;
     lLightMax = pNaCnkCrntLighting->lLightMax;
     ulIndex = ((unsigned short*)&pCnk[1])[1];
+    pcDiagInput = fpCnk;
+    pcDiagOutput = pBuffer;
+    pcDiagCount = ulIndex;
+    pcDiagStart = *(unsigned short*)&pCnk[1];
 
     if (ulIndex >= 8 && pcCnkCvVnDirectionalOnly(pLightTop, lLightMax))
     {
@@ -1617,7 +1624,26 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
         pBuffer->fIg = fG;
         pBuffer->fIb = fB;
     } 
-    
+
+    if (pcCnkLogActive()) {
+        unsigned int diag_i;
+        for (diag_i = 0; diag_i < pcDiagCount; diag_i++) {
+            const float* src = pcDiagInput + diag_i * 6u;
+            const VU1_STRIP_BUF* dst = &pcDiagOutput[diag_i];
+            const float nx = (fR00 * src[3]) + (fR10 * src[4]) + (fR20 * src[5]);
+            const float ny = (fR01 * src[3]) + (fR11 * src[4]) + (fR21 * src[5]);
+            const float nz = (fR02 * src[3]) + (fR12 * src[4]) + (fR22 * src[5]);
+            pcCnkLog("VLIST_VERTEX model=%llu format=CV_VN chunk_vertex=%u vbuf_index=%u local_pos=(%.9g,%.9g,%.9g) local_normal=(%.9g,%.9g,%.9g) "
+                     "transformed_pos=(%.9g,%.9g,%.9g) transformed_normal_replay=(%.9g,%.9g,%.9g) native_fNz=%.9g "
+                     "screen=(%.9g,%.9g) iz=%.9g fog=%.9g lighting=(%.9g,%.9g,%.9g) uv=(%.9g,%.9g)",
+                     (unsigned long long)pc_cnk_diag_current_model, diag_i, pcDiagStart + diag_i,
+                     src[0], src[1], src[2], src[3], src[4], src[5],
+                     dst->fVx, dst->fVy, dst->fVz, nx, ny, nz, dst->fNz,
+                     dst->fSx, dst->fSy, dst->fIz, dst->fFog, dst->fIr, dst->fIg, dst->fIb,
+                     dst->fU, dst->fV);
+        }
+    }
+
     return (CHUNK_HEAD*)fpCnk;
 }
 
