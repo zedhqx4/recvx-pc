@@ -414,3 +414,8 @@ Motivo: `Single` (ps2_Vu1Strip.c) es el sustituto por software del culling que l
 - `pcAssemblePrepared` (tira con ADC, ensamblada como lista): los triangulos impares intercambian sus dos primeros vertices para conservar el giro de la tira (el ultimo vertice no cambia; color plano igual). Sin culling no cambia la imagen.
 - `pc_renderer.c`: `cull_backfaces` pasa a 0/1/2 (`glCullFace` GL_BACK/GL_FRONT; el eje Y del juego esta invertido respecto a GL).
 - Pendiente de verificar: que el sentido aprendido sea estable en el juego real, que las tiras con ADC por recorte no pierdan triangulos, y que el modo 4 quite los puntos claros sin dejar huecos. Prueba sintetica de la calibracion (ambos giros, DB excluida en nivel 4): como se esperaba. No compilado el archivo completo (falta ninja.h).
+
+### 0.9.339: diagnostico de giro por tira (cnk4/cnks)
+
+Las lineas `cnk4`/`cnks` de una rafaga llevan ahora `rev=` (bit de signo de la longitud de la tira) y `wnd=p,m,fp,fm,bp,bm`: triangulos con area en pantalla > 0 (`p`) o < 0 (`m`) tras corregir la paridad de la tira, y entre los que las normales dan claramente de frente (`f`, nz < -0.2 en los tres vertices) o de espaldas (`b`, nz > 0.2) cuantos tienen area > 0 (`fp`/`bp`) o < 0 (`fm`/`bm`). Un modelo coherente solo llena `fp+bm` o `fm+bp` segun `rev`. Sirve para saber de DONDE sale el ~13 % de desacuerdo giro/normal que midio la calibracion de `cnk_backcull=4` (acuerdo 86-87 %): si cada tira es coherente en si misma y el desacuerdo es de tiras enteras, o si hay tiras con el giro mezclado. No cambia el dibujo.
+

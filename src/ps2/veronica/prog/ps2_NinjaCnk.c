@@ -2034,8 +2034,33 @@ static void pcCnkDrawStrip(PcCnkStripFn f, unsigned head, unsigned rev, VU1_STRI
     pcCnkCullCount = 0;
 }
 
-static void pcCnkStrDiag(const char* fn, unsigned head, int single_op, int single_tr, int trans_double, const VU1_STRIP_BUF* s, int n)
+/* Giro de los triangulos de una tira contra sus normales (para saber POR QUE el giro y las normales no coinciden siempre). Area con signo en
+ * pantalla, corregida por la paridad de la tira (el triangulo impar de una tira tiene el giro invertido por construccion):
+ *   p/m  = triangulos con area > 0 / < 0 (todos, sin mirar normales): si la tira tiene giro uniforme, uno de los dos es 0.
+ *   fp/fm = triangulos "delanteros" por normal (nz < -0.2 en los tres) con area > 0 / < 0.
+ *   bp/bm = triangulos "traseros" por normal (nz > 0.2 en los tres) con area > 0 / < 0.
+ * Con un modelo coherente solo estan llenos fp+bm o fm+bp (segun el bit de signo). Los otros dos son el desacuerdo. */
+static void pcCnkWindingCounts(const VU1_STRIP_BUF* s, int n, int* c)
 {
+    int t;
+    for (t = 0; t < 6; t++) c[t] = 0;
+    for (t = 0; t + 2 < n; t++) {
+        float x0 = s[t].fSx, y0 = s[t].fSy, x1 = s[t + 1].fSx, y1 = s[t + 1].fSy, x2 = s[t + 2].fSx, y2 = s[t + 2].fSy;
+        float a = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+        int fr = s[t].fNz < -0.2f && s[t + 1].fNz < -0.2f && s[t + 2].fNz < -0.2f;
+        int bk = s[t].fNz > 0.2f && s[t + 1].fNz > 0.2f && s[t + 2].fNz > 0.2f;
+        if (a == 0.0f || !(a > -1e7f && a < 1e7f)) continue;
+        if (t & 1) a = -a;
+        c[a > 0.0f ? 0 : 1]++;
+        if (fr) c[a > 0.0f ? 2 : 3]++;
+        if (bk) c[a > 0.0f ? 4 : 5]++;
+    }
+}
+
+static void pcCnkStrDiag(const char* fn, unsigned head, unsigned rev, int single_op, int single_tr, int trans_double, const VU1_STRIP_BUF* s, int n)
+{
+    int wc[6];
+    pcCnkWindingCounts(s, n, wc);
     static int logged4, loggedn;
     if (n < 3 || !pcRendererBurstDiag()) return;
     if (n == 4) {
@@ -2043,10 +2068,11 @@ static void pcCnkStrDiag(const char* fn, unsigned head, int single_op, int singl
         logged4++;
         float bb4[4];
         if (!pcCnkStripBBox(s, 4, bb4)) bb4[0] = bb4[1] = bb4[2] = bb4[3] = 0.0f;
-        pcLog("cnk4 %s: modo=%d head=0x%02x db=%d single_op=%d single_tr=%d trans_double=%d s0=(%.1f,%.1f) nz=(%.3f,%.3f,%.3f,%.3f) sN=(%.1f,%.1f) bb=(%.0f,%.0f,%.0f,%.0f)",
+        pcLog("cnk4 %s: modo=%d head=0x%02x db=%d single_op=%d single_tr=%d trans_double=%d s0=(%.1f,%.1f) nz=(%.3f,%.3f,%.3f,%.3f) sN=(%.1f,%.1f) bb=(%.0f,%.0f,%.0f,%.0f) rev=%u wnd=p%d,m%d,fp%d,fm%d,bp%d,bm%d",
               fn, (int)ulCnkCurrentDrawMode, head, (head & 0x10) != 0, single_op, single_tr, trans_double,
               fVu1OffsetX + s[0].fSx, fVu1OffsetY + s[0].fSy, s[0].fNz, s[1].fNz, s[2].fNz, s[3].fNz,
-              fVu1OffsetX + s[3].fSx, fVu1OffsetY + s[3].fSy, bb4[0], bb4[1], bb4[2], bb4[3]);
+              fVu1OffsetX + s[3].fSx, fVu1OffsetY + s[3].fSy, bb4[0], bb4[1], bb4[2], bb4[3],
+              rev, wc[0], wc[1], wc[2], wc[3], wc[4], wc[5]);
     } else {
         /* Resto de tiras: sin las normales una a una, solo cuantos triangulos son "traseros" (fNz > 0 en sus tres vertices, el criterio de
          * Single) y cuantos "delanteros" (fNz <= 0 en los tres); el resto son mixtos. s0/sN sirven para cruzar con "native draw #N". */
@@ -2056,10 +2082,10 @@ static void pcCnkStrDiag(const char* fn, unsigned head, int single_op, int singl
         loggedn++;
         pcCnkStripFacing(s, n, &back, &front);
         if (!pcCnkStripBBox(s, n, bbn)) bbn[0] = bbn[1] = bbn[2] = bbn[3] = 0.0f;
-        pcLog("cnks %s: n=%d tris=%d traseros=%d delanteros=%d modo=%d head=0x%02x db=%d single_op=%d single_tr=%d trans_double=%d s0=(%.1f,%.1f) sN=(%.1f,%.1f) bb=(%.0f,%.0f,%.0f,%.0f)",
+        pcLog("cnks %s: n=%d tris=%d traseros=%d delanteros=%d modo=%d head=0x%02x db=%d single_op=%d single_tr=%d trans_double=%d s0=(%.1f,%.1f) sN=(%.1f,%.1f) bb=(%.0f,%.0f,%.0f,%.0f) rev=%u wnd=p%d,m%d,fp%d,fm%d,bp%d,bm%d",
               fn, n, n - 2, back, front, (int)ulCnkCurrentDrawMode, head, (head & 0x10) != 0, single_op, single_tr, trans_double,
               fVu1OffsetX + s[0].fSx, fVu1OffsetY + s[0].fSy, fVu1OffsetX + s[n - 1].fSx, fVu1OffsetY + s[n - 1].fSy,
-              bbn[0], bbn[1], bbn[2], bbn[3]);
+              bbn[0], bbn[1], bbn[2], bbn[3], rev, wc[0], wc[1], wc[2], wc[3], wc[4], wc[5]);
     }
 }
 
@@ -2188,7 +2214,7 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
                           NaCnkStrBufTop[k].fU, NaCnkStrBufTop[k].fV, NaCnkStrBufTop[k].fIr, NaCnkStrBufTop[k].fIg, NaCnkStrBufTop[k].fIb);
             }
         }
-        pcCnkStrDiag("Cs", (unsigned)ulMode, pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle,
+        pcCnkStrDiag("Cs", (unsigned)ulMode, usClip != 0, pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle,
                      pVu1Func == vu1DrawTriangleStripTransDouble, NaCnkStrBufTop, usMax);
         pcCnkDrawStrip(pVu1Func, (unsigned)ulMode, usClip != 0, NaCnkStrBufTop, usMax, ulType, usClip | usColorCalc2);
     }
@@ -2353,7 +2379,7 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
                 PC_CNK_COUNT(usMax, cflag != 0);
                 if (cflag == 0) 
                 {
-                    pcCnkStrDiag("CsUV", (unsigned)ucFlag, pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle,
+                    pcCnkStrDiag("CsUV", (unsigned)ucFlag, usClip != 0, pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle,
                                  pVu1Func == vu1DrawTriangleStripTransDouble, (const VU1_STRIP_BUF*)ulpP, usMax);
                     pcCnkDrawStrip(pVu1Func, (unsigned)ucFlag, usClip != 0, (VU1_STRIP_BUF*)ulpP, usMax, ulType, usClip | usColorCalc);
                 }
@@ -2497,7 +2523,7 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
                 PC_CNK_COUNT(usMax, cflag != 0);
                 if (cflag == 0) 
                 {
-                    pcCnkStrDiag("CsUV", (unsigned)ucFlag, pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle,
+                    pcCnkStrDiag("CsUV", (unsigned)ucFlag, usClip != 0, pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle,
                                  pVu1Func == vu1DrawTriangleStripTransDouble, (const VU1_STRIP_BUF*)ulpP, usMax);
                     pcCnkDrawStrip(pVu1Func, (unsigned)ucFlag, usClip != 0, (VU1_STRIP_BUF*)ulpP, usMax, ulType, usClip | usColorCalc);
                 }
