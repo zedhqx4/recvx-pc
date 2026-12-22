@@ -2033,6 +2033,9 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
     unsigned short* uspCnk;                                                        
     unsigned short usStrip;                                                      
     unsigned short pcIdx[64]; int pcN;
+    unsigned short pcRawLen, pcSourceIndex, pcPrev0, pcPrev1;
+    unsigned int pcStripNo, pcStreamIndex;
+    unsigned short pcExtra0, pcExtra1, pcExtra2;
     unsigned short usColorCalc2; // not from the debugging symbols
     void (*pVu1Func)(unsigned long, VU1_STRIP_BUF*, unsigned short, unsigned short); 
 
@@ -2069,6 +2072,7 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
     usColorCalc2 = usColorCalc;
     
     uspCnk = (unsigned short*)&pCnk[1];
+    pcStripNo = 0;
     
     usNext = (*uspCnk >> 14) & 0x3;
     
@@ -2076,51 +2080,82 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
     
     uspCnk++; 
     
-    for ( ; usStrip; usStrip--)
+    for ( ; usStrip; usStrip--, pcStripNo++)
     {
         pS = NaCnkStrBufTop;
+        pcRawLen = *uspCnk;
+        usClip = pcRawLen & 0x8000; 
         
-        usClip = *uspCnk & 0x8000; 
-        
-        usCnt = usMax = usClip ? ~*uspCnk + 1 : *uspCnk; 
+        usCnt = usMax = usClip ? ~pcRawLen + 1 : pcRawLen;
+        pcStreamIndex = 0;
+        if (pcCnkLogActive())
+            pcCnkLog("STRIP_BEGIN model=%llu stage=CS strip=%u raw_length_word=0x%04X bit15=%u decoded_vertex_count=%u usNext=%u chunk_headbits=0x%02X draw_mode=%d colorcalc=%u ulType=0x%lx single_route=%d trans_single_route=%d",
+                     (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcRawLen, (unsigned)(pcRawLen >> 15),
+                     (unsigned)usMax, (unsigned)usNext, (unsigned)pCnk->ucHeadBits,
+                     (int)((ulMode & 0x18) | ulCnkCurrentDrawMode), (unsigned)usColorCalc2, ulType,
+                     pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle);
         
         uspCnk++;
         
-        pcN = 0; pcIdx[pcN++] = *uspCnk;
-        pV = &pNaCnkVerBufTop[*uspCnk];
+        pcN = 0;
+        pcSourceIndex = *uspCnk;
+        pcIdx[pcN++] = pcSourceIndex;
+        pV = &pNaCnkVerBufTop[pcSourceIndex];
 
         uspCnk++;
         
         *(u_long128*)&pS->fVx = *(u_long128*)&pV->fVx; 
         *(u_long128*)&pS->fSx = *(u_long128*)&pV->fSx; 
         *(u_long128*)&pS->fIr = *(u_long128*)&pV->fIr; 
-        
+        if (pcCnkLogActive()) pcCnkDiagLogVuVertex("CS", pcStripNo, 0, pcStreamIndex, pcSourceIndex, 0, 0, pS);
+        pcStreamIndex++;
+        pcPrev0 = pcSourceIndex;
         pS++;
         
-        pcIdx[pcN++] = *uspCnk;
-        pV = &pNaCnkVerBufTop[*uspCnk];
+        pcSourceIndex = *uspCnk;
+        pcIdx[pcN++] = pcSourceIndex;
+        pV = &pNaCnkVerBufTop[pcSourceIndex];
 
         uspCnk++;
         
         *(u_long128*)&pS->fVx = *(u_long128*)&pV->fVx; 
         *(u_long128*)&pS->fSx = *(u_long128*)&pV->fSx; 
         *(u_long128*)&pS->fIr = *(u_long128*)&pV->fIr; 
-
+        if (pcCnkLogActive()) pcCnkDiagLogVuVertex("CS", pcStripNo, 0, pcStreamIndex, pcSourceIndex, 0, 0, pS);
+        pcStreamIndex++;
+        pcPrev1 = pcSourceIndex;
         pS++;
         
         for (usCnt = usMax - 2; usCnt; usCnt--) 
         {
-            if (pcN < 64) pcIdx[pcN++] = *uspCnk;
-            pV = &pNaCnkVerBufTop[*uspCnk];
+            pcSourceIndex = *uspCnk;
+            if (pcN < 64) pcIdx[pcN++] = pcSourceIndex;
+            pV = &pNaCnkVerBufTop[pcSourceIndex];
 
             uspCnk++;
             
             *(u_long128*)&pS->fVx = *(u_long128*)&pV->fVx; 
             *(u_long128*)&pS->fSx = *(u_long128*)&pV->fSx; 
             *(u_long128*)&pS->fIr = *(u_long128*)&pV->fIr; 
-            
+            if (pcCnkLogActive()) {
+                pcExtra0 = (usNext > 0) ? uspCnk[1] : 0;
+                pcExtra1 = (usNext > 1) ? uspCnk[2] : 0;
+                pcExtra2 = (usNext > 2) ? uspCnk[3] : 0;
+                pcCnkLog("STRIP_INDEX model=%llu stage=CS strip=%u stream=%u source_index=%u skip_count=%u skip_words=(0x%04X,0x%04X,0x%04X)",
+                         (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcStreamIndex,
+                         pcSourceIndex, (unsigned)usNext, pcExtra0, pcExtra1, pcExtra2);
+                pcCnkDiagLogVuVertex("CS", pcStripNo, 0, pcStreamIndex, pcSourceIndex, 0, 0, pS);
+                if (pcStreamIndex & 1u)
+                    pcCnkDiagLogTriangle("CS", pcStripNo, pcStreamIndex - 2u, pcPrev1, pcPrev0, pcSourceIndex,
+                                         &NaCnkStrBufTop[pcStreamIndex - 1u], &NaCnkStrBufTop[pcStreamIndex - 2u], &NaCnkStrBufTop[pcStreamIndex]);
+                else
+                    pcCnkDiagLogTriangle("CS", pcStripNo, pcStreamIndex - 2u, pcPrev0, pcPrev1, pcSourceIndex,
+                                         &NaCnkStrBufTop[pcStreamIndex - 2u], &NaCnkStrBufTop[pcStreamIndex - 1u], &NaCnkStrBufTop[pcStreamIndex]);
+            }
+            pcPrev0 = pcPrev1;
+            pcPrev1 = pcSourceIndex;
+            pcStreamIndex++;
             pS++; 
-            
             uspCnk += usNext;
         }
         
@@ -2143,6 +2178,10 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
                           NaCnkStrBufTop[k].fU, NaCnkStrBufTop[k].fV, NaCnkStrBufTop[k].fIr, NaCnkStrBufTop[k].fIg, NaCnkStrBufTop[k].fIb);
             }
         }
+        if (pcCnkLogActive())
+            pcCnkLog("STRIP_END model=%llu stage=CS strip=%u emitted_vertices=%u triangles=%u raw_length_word=0x%04X bit15=%u usNext=%u",
+                     (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcStreamIndex,
+                     pcStreamIndex >= 2 ? pcStreamIndex - 2u : 0u, pcRawLen, (unsigned)(pcRawLen >> 15), (unsigned)usNext);
         pVu1Func(ulType, NaCnkStrBufTop, usMax, usClip | usColorCalc2);
     }
     
