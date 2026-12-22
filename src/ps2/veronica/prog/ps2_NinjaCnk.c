@@ -2138,12 +2138,54 @@ static void pcCnkWindingCounts(const VU1_STRIP_BUF* s, int n, int* c)
     }
 }
 
+/* Diagnostico de "caras que desaparecen": para cada tira cuenta los triangulos traseros segun la
+ * convencion de la especificacion (bit 15 = 0 -> delantero con area<0; bit 15 = 1 -> area>0) y,
+ * entre ellos, cuantos tienen algun vertice fuera de la ventana de render (768x672 del port) o con
+ * profundidad inversa/cero. Si el culling por giro quitara caras "por un vertice fuera de pantalla",
+ * esas tiras aparecerian aqui con off>0 o behind>0. Solo se escribe cuando hay algo que mirar. */
+static void pcCnkCullDiag(const char* fn, unsigned head, unsigned rev, const VU1_STRIP_BUF* s, int n)
+{
+    static int logged;
+    int t, back = 0, back_off = 0, back_behind = 0, front = 0;
+    float izmin = 1e30f, izmax = -1e30f, vzmin = 1e30f, vzmax = -1e30f;
+    if (n < 3 || logged >= 3000) return;
+    for (t = 0; t + 2 < n; t++) {
+        float x0 = s[t].fSx, y0 = s[t].fSy, x1 = s[t + 1].fSx, y1 = s[t + 1].fSy, x2 = s[t + 2].fSx, y2 = s[t + 2].fSy;
+        float a = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+        int k, off = 0, behind = 0, isback;
+        if (a == 0.0f || !(a > -1e7f && a < 1e7f)) continue;
+        if (t & 1) a = -a;
+        isback = rev ? (a < 0.0f) : (a > 0.0f);
+        if (!isback) { front++; continue; }
+        back++;
+        for (k = 0; k < 3; k++) {
+            float gx = fVu1OffsetX + s[t + k].fSx, gy = fVu1OffsetY + s[t + k].fSy;
+            if (gx < 1664.0f || gx > 2432.0f || gy < 1712.0f || gy > 2384.0f) off = 1;
+            if (!(s[t + k].fIz > 0.0f)) behind = 1;
+        }
+        back_off += off;
+        back_behind += behind;
+    }
+    for (t = 0; t < n; t++) {
+        if (s[t].fIz < izmin) izmin = s[t].fIz;
+        if (s[t].fIz > izmax) izmax = s[t].fIz;
+        if (s[t].fVz < vzmin) vzmin = s[t].fVz;
+        if (s[t].fVz > vzmax) vzmax = s[t].fVz;
+    }
+    if (back == 0 || (back_off == 0 && back_behind == 0)) return;
+    logged++;
+    pcLog("cnkc %s: n=%d head=0x%02x db=%d rev=%u back=%d front=%d back_off=%d back_behind=%d iz=[%.5g,%.5g] vz=[%.5g,%.5g] s0=(%.1f,%.1f)",
+          fn, n, head, (head & 0x10) != 0, rev, back, front, back_off, back_behind, izmin, izmax, vzmin, vzmax,
+          fVu1OffsetX + s[0].fSx, fVu1OffsetY + s[0].fSy);
+}
+
 static void pcCnkStrDiag(const char* fn, unsigned head, unsigned rev, int single_op, int single_tr, int trans_double, const VU1_STRIP_BUF* s, int n)
 {
     int wc[6];
     pcCnkWindingCounts(s, n, wc);
     static int logged4, loggedn;
     if (n < 3 || !pcRendererBurstDiag()) return;
+    pcCnkCullDiag(fn, head, rev, s, n);
     if (n == 4) {
         if (logged4 >= 4000) return;
         logged4++;

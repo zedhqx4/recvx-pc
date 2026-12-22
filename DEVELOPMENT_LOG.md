@@ -438,3 +438,17 @@ Con `cnk_back_push=150` desaparecian los puntos pero tambien las puertas de las 
 El scope=1 (modelo con tira delantera previa) no separaba la puerta de la pantalla de carga: el modelo de la puerta tambien dibuja delanteras. Se sustituye el criterio por el que propuso el usuario: vertices que comparten posicion. En `pcCnkHwCull`, por modelo (`pcCnkModelSerial`), los vertices de los triangulos delanteros (bits de fVx/fVy/fVz) se guardan en una tabla de 8192 entradas con el numero de modelo como sello; un triangulo de espaldas esta emparejado si alguno de sus vertices esta en ella. No hace falta tabla por frame ni indices de vertice.
 `cnk_back_exact=1` usa profundidad sin cuantizar para esos triangulos en vez del desplazamiento (el renderizador pone `uZQuant` por dibujo cuando `state.depth_push < 0`). Prueba sintetica: trasera con vertices comunes con la delantera de su modelo: se trata; sin vertices comunes: sin cambio (con push=150 y con exact=1). Sin verificar en juego: que separe la puerta de carga de la cara interior de la lampara.
 
+### 0.9.343: diagnostico `cnkc` (tiras traseras con vertices fuera de pantalla)
+
+Contexto: la rama `experiment/cnk-winding-flag-test` aplica el bit 15 de la longitud de tira (bandera de
+giro de Ninja, que el parser decodifica en `usClip` y las funciones VU1 ignoran) y activa culling GL sobre
+las tiras `CS_UVH`. Arregla los puntos blancos, pero a veces desaparecen caras. Hipotesis a descartar: que
+el culling por giro quite triangulos por tener un vertice fuera de pantalla o con q <= 0.
+
+`pcCnkCullDiag` (solo en rafaga F8, tope 3000 lineas) escribe `cnkc ...` solo para tiras con triangulos
+traseros segun la convencion de la especificacion (bit 15 = 0: delantero con area<0; bit 15 = 1: area>0)
+donde algun vertice cae fuera de la ventana de render (768x672) o tiene `fIz <= 0`. Campos: `back`, `front`,
+`back_off`, `back_behind`, rango de `fIz` y `fVz`, y `s0` para cruzar con `native draw #N`. Si el log no
+trae ninguna linea `cnkc` en una escena donde desaparecen caras, la hipotesis queda descartada.
+No cambia el dibujado.
+
