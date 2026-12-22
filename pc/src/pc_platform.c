@@ -346,6 +346,9 @@ void pcCnkLogStart(void)
     if (n < 0) { cnk_log_active = 0; return; }
     if ((size_t)n >= sizeof(header)) n = (int)sizeof(header) - 1;
     out_write(3, cnk_log_file, header, (size_t)n);
+    pcCnkLog("CAPTURE_ARMED after_frame=%llu expected_capture_frame=%llu trigger=F6",
+             (unsigned long long)pcRendererFrameNumber(),
+             (unsigned long long)pcRendererFrameNumber() + 1u);
 }
 
 int pcCnkLogActive(void)
