@@ -2321,8 +2321,8 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
         usCnt = usMax = usClip ? ~pcRawLen + 1 : pcRawLen;
         pcStreamIndex = 0;
         if (pcCnkLogActive())
-            pcCnkLog("STRIP_BEGIN model=%llu stage=CS strip=%u raw_length_word=0x%04X bit15=%u decoded_vertex_count=%u usNext=%u chunk_headbits=0x%02X draw_mode=%d colorcalc=%u ulType=0x%lx single_route=%d trans_single_route=%d",
-                     (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcRawLen, (unsigned)(pcRawLen >> 15),
+            pcCnkLog("STRIP_BEGIN model=%llu stage=CS strip=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u decoded_vertex_count=%u usNext=%u chunk_headbits=0x%02X draw_mode=%d colorcalc=%u ulType=0x%lx single_route=%d trans_single_route=%d",
+                     (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcRawLen, (int)(int16_t)pcRawLen, (unsigned)(pcRawLen >> 15),
                      (unsigned)usMax, (unsigned)usNext, (unsigned)pCnk->ucHeadBits,
                      (int)((ulMode & 0x18) | ulCnkCurrentDrawMode), (unsigned)usColorCalc2, ulType,
                      pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle);
@@ -2411,9 +2411,9 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
             }
         }
         if (pcCnkLogActive())
-            pcCnkLog("STRIP_END model=%llu stage=CS strip=%u emitted_vertices=%u triangles=%u raw_length_word=0x%04X bit15=%u usNext=%u",
+            pcCnkLog("STRIP_END model=%llu stage=CS strip=%u emitted_vertices=%u triangles=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u usNext=%u",
                      (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcStreamIndex,
-                     pcStreamIndex >= 2 ? pcStreamIndex - 2u : 0u, pcRawLen, (unsigned)(pcRawLen >> 15), (unsigned)usNext);
+                     pcStreamIndex >= 2 ? pcStreamIndex - 2u : 0u, pcRawLen, (int)(int16_t)pcRawLen, (unsigned)(pcRawLen >> 15), (unsigned)usNext);
         pVu1Func(ulType, NaCnkStrBufTop, usMax, usClip | usColorCalc2);
     }
     
