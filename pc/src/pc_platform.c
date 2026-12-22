@@ -1291,12 +1291,12 @@ static int pc_rgb_range_handle_event(const SDL_Event* ev)
 }
 
         
-/* Experimental primitive-topology diagnostic. These keys are deliberately consumed so they never reach game input. */
+/* Experimental primitive-topology diagnostic. O/P/U/I/B are deliberately consumed so they never reach game input. */
 static int pc_kick_diag_handle_event(const SDL_Event* ev)
 {
     int option = -1;
     char notice[160];
-    int original, pc_clip, show_original, show_pc_clip;
+    int original, pc_clip, show_original, show_pc_clip, cnk_winding_cull;
 
     if (ev->type != SDL_EVENT_KEY_DOWN && ev->type != SDL_EVENT_KEY_UP)
         return 0;
@@ -1306,18 +1306,20 @@ static int pc_kick_diag_handle_event(const SDL_Event* ev)
     case SDL_SCANCODE_P: option = 1; break;
     case SDL_SCANCODE_U: option = 2; break;
     case SDL_SCANCODE_I: option = 3; break;
+    case SDL_SCANCODE_B: option = 4; break;
     default: return 0;
     }
 
     if (ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat) {
         const int value = pcPs2KickDiagToggle(option);
         const unsigned long long event_frame = (unsigned long long)pcRendererFrameNumber();
-        pcPs2KickDiagGet(&original, &pc_clip, &show_original, &show_pc_clip);
-        pcKickLog("HOTKEY after_frame=%llu applies_from_frame=%llu key=%c value=%d state O=%d P=%d U=%d I=%d",
+        pcPs2KickDiagGet(&original, &pc_clip, &show_original, &show_pc_clip, &cnk_winding_cull);
+        pcKickLog("HOTKEY after_frame=%llu applies_from_frame=%llu key=%c value=%d state O=%d P=%d U=%d I=%d B=%d",
                   event_frame, event_frame + 1u,
-                  option == 0 ? 'O' : option == 1 ? 'P' : option == 2 ? 'U' : 'I',
-                  value, original, pc_clip, show_original, show_pc_clip);
-        snprintf(notice, sizeof(notice), "KICK O:%s P:%s U:%s I:%s",
+                  option == 0 ? 'O' : option == 1 ? 'P' : option == 2 ? 'U' : option == 3 ? 'I' : 'B',
+                  value, original, pc_clip, show_original, show_pc_clip, cnk_winding_cull);
+        snprintf(notice, sizeof(notice), "CNK BACKFACE CULL:%s (B) | O:%s P:%s U:%s I:%s",
+                 cnk_winding_cull ? "ON" : "OFF",
                  original ? "ON" : "OFF", pc_clip ? "ON" : "OFF",
                  show_original ? "ON" : "OFF", show_pc_clip ? "ON" : "OFF");
         title_notice_show(notice);
