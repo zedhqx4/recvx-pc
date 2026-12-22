@@ -1094,8 +1094,9 @@ static void pcStrips3DRecord(int kind, int gpu, double convert_ms, double submit
  * conversion por vertice: copia el registro de 12 floats (S,T,Q,flags,R,G,B,A,X,Y,Z,F) y el vertex shader hace lo mismo que la
  * ruta CPU de pcSubmitPrepared3D: XY = (int)(X*16)/16 (FTOI4 trunca hacia cero), Z de la GS = (int)(sz*16)/16 con sz = -a - b*Q
  * entre 0 y 65534, color y niebla FTOI0 saturados, S,T en texels. En la CPU quedan solo lo que decide el CPU de verdad: el kick
- * (filtro de recorte ADC de 6 bits) y, solo con ABE, la Z media del OT. El color entero (floating_color=0) se pasa como float
- * 0..255 (mascara 0xFF) para no depender de que la GPU conserve patrones de bits denormales. */
+ * (filtro de recorte ADC de 6 bits); la Z media del OT se calcula para ABE y tambien para geometria opaca cuando cpu_ot_test
+ * esta activo. El color entero (floating_color=0) se pasa como float 0..255 (mascara 0xFF) para no depender de que la GPU
+ * conserve patrones de bits denormales. */
 static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned int count, const PcPrim3DMode* mode)
 {
     const float* s = (const float*)data;
