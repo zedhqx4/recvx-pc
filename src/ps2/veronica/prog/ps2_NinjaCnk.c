@@ -352,6 +352,63 @@ CNK_LIGHTING NaCnkLighting[4] = { { &NaCnkLightEs, 1, &NaCnkDefaultOne, &NaCnkSp
 														       { NaCnkLightEm, 6, &NaCnkDefaultOne, &NaCnkDefaultOne, &NaCnkAmbientEm, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 														       { &NaCnkLightSs, 1, &NaCnkDiffuseMaterial, &NaCnkSpeculaMaterial, &NaCnkAmbientSs, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 														       { NaCnkLightSm, 6, &NaCnkDiffuseMaterial, &NaCnkDefaultOne, &NaCnkAmbientSm, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } };
+static void pcCnkDiagLogColor(const char* name, const VU1_COLOR* c)
+{
+    if (pcCnkLogActive() && c != NULL)
+        pcCnkLog("CNK_COLOR name=%s rgba=(%.9g,%.9g,%.9g,%.9g) ptr=%p",
+                 name, c->fR, c->fG, c->fB, c->fA, (const void*)c);
+}
+
+static void pcCnkDiagLogRenderState(const char* phase, unsigned int chunk_index, const CHUNK_HEAD* chunk)
+{
+    CNK_LIGHTING* lighting;
+    NJS_TEXMEMLIST* texture;
+    int i, light_count;
+    if (!pcCnkLogActive()) return;
+    lighting = pNaCnkCrntLighting;
+    texture = Ps2_now_tex;
+    pcCnkLog("CNK_RENDER_STATE phase=%s model=%llu chunk=%u type=0x%02X headbits=0x%02X size16=%u "
+             "draw_mode=%u current_attr=0x%02X const_attr=%u const_material=%u "
+             "clip_face=%d blend_control=0x%08X alpha_material=%.9g material_specular_exp=%.9g "
+             "texture_ptr=%p texture_global_index=%u texture_load_tp_cancel=%u",
+             phase, (unsigned long long)pc_cnk_diag_current_model, chunk_index,
+             chunk ? chunk->ucType : 0xFFu, chunk ? chunk->ucHeadBits : 0u, chunk ? (unsigned)chunk->usSize : 0u,
+             ulCnkCurrentDrawMode, (unsigned)ucNaCnkAttr, ulNaCnkFlagConstAttr, ulNaCnkFlagConstMaterial,
+             lCnkModClipFace, Ps2_njControl3D_flag, fNaCnkAlphaMaterial, fNaCnkMaterialSpeE,
+             (void*)texture, texture ? texture->globalIndex : 0u, Ps2_tex_load_tp_cancel);
+    pcCnkDiagLogColor("constant", &NaCnkConstantMaterial);
+    pcCnkDiagLogColor("diffuse_material", &NaCnkDiffuseMaterial);
+    pcCnkDiagLogColor("specular_material", &NaCnkSpeculaMaterial);
+    pcCnkDiagLogColor("ambient_material", &NaCnkAmbientMaterial);
+    pcCnkDiagLogColor("ambient_function_em", &NaCnkAmbientFunctionEm);
+    pcCnkDiagLogColor("ambient_function_sm", &NaCnkAmbientFunctionSm);
+    if (lighting == NULL) {
+        pcCnkLog("CNK_LIGHTING phase=%s missing=1", phase);
+        return;
+    }
+    pcCnkLog("CNK_LIGHTING phase=%s ptr=%p max=%d light_top=%p diffuse_ptr=%p specular_ptr=%p ambient_ptr=%p",
+             phase, (void*)lighting, lighting->lLightMax, (void*)lighting->pLightTop,
+             (void*)lighting->pDiffuse, (void*)lighting->pSpecula, (void*)lighting->pAmbient);
+    pcCnkDiagLogColor("lighting_diffuse", lighting->pDiffuse);
+    pcCnkDiagLogColor("lighting_specular", lighting->pSpecula);
+    pcCnkDiagLogColor("lighting_ambient", lighting->pAmbient);
+    light_count = lighting->lLightMax;
+    if (light_count < 0) light_count = 0;
+    if (light_count > 6) light_count = 6; /* backing arrays in this PS2 CNK implementation contain at most six lights */
+    for (i = 0; i < light_count && lighting->pLightTop != NULL; i++) {
+        const CNK_LIGHT* light = &lighting->pLightTop[i];
+        pcCnkLog("CNK_LIGHT phase=%s index=%d state=0x%08X mode=%u "
+                 "world=(%.9g,%.9g,%.9g) transformed=(%.9g,%.9g,%.9g) "
+                 "color=(%.9g,%.9g,%.9g) intensity=%.9g near_rr=%.9g far_rr=%.9g",
+                 phase, i, light->ulState, light->ulMode,
+                 light->fWx, light->fWy, light->fWz, light->fCx, light->fCy, light->fCz,
+                 light->fR, light->fG, light->fB, light->fI, light->fNearRR, light->fFarRR);
+    }
+    if (lighting->lLightMax > 6)
+        pcCnkLog("CNK_LIGHT_WARNING phase=%s requested_count=%d logged_count=6 backing_array_max=6",
+                 phase, lighting->lLightMax);
+}
+
 /*unsigned int njCnkConvTest; - unused*/
 extern void VU0_CALCPOINT() __attribute__((section(".vutext")));
 extern void VU0_CALCPOINT_END() __attribute__((section(".vutext")));
