@@ -2814,11 +2814,11 @@ void pcRendererPresent(void)
     if (ready) debug_dump_frame();
     int vw, vh, x, y;
     GLuint present_source;
-    if (!ready) return;
+    if (!ready) { pcCnkLogEnd(); return; }
 
     window = SDL_GL_GetCurrentWindow();
     if (window) SDL_GetWindowSizeInPixels(window, &ww, &wh);
-    if (ww <= 0 || wh <= 0) return;
+    if (ww <= 0 || wh <= 0) { pcCnkLogEnd(); return; }
 
     batch_flush();
     gpu_timer_end();   /* fin de la medicion de la escena: lo diferido y lo agrupado ya se enviaron */
