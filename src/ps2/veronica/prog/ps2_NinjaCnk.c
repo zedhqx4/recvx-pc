@@ -42,6 +42,7 @@ static void pcCnkCount(unsigned int verts, int culled)
  */
 static uint64_t pc_cnk_diag_model_sequence;
 static uint64_t pc_cnk_diag_current_model;
+static uint64_t pc_cnk_diag_buffer_generation;
 static uint64_t pc_cnk_diag_object_sequence;
 
 static void pcCnkDiagObject(const char* traversal, const NJS_CNK_OBJECT* object)
@@ -127,16 +128,32 @@ static void pcCnkDiagModelBegin(NJS_CNK_MODEL* model)
     if (!pcCnkLogActive() || model == NULL)
         return;
     pc_cnk_diag_current_model = ++pc_cnk_diag_model_sequence;
-    pcCnkLog("MODEL_BEGIN id=%llu ptr=%p center=(%.9g,%.9g,%.9g) radius=%.9g vlist=%p plist=%p draw_mode=%u model_clip=%u const_attr=%u const_material=%u clip_face=%d",
-             (unsigned long long)pc_cnk_diag_current_model, (void*)model,
-             model->center.x, model->center.y, model->center.z, model->r,
-             model->vlist, model->plist, ulCnkCurrentDrawMode,
-             ulNaCnkFlagModelClip, ulNaCnkFlagConstAttr, ulNaCnkFlagConstMaterial, lCnkModClipFace);
-    for (row = 0; row < 4; row++) {
+    {
         const float* m = pNaMatMatrixStuckPtr[0];
-        pcCnkLog("MODEL_MATRIX id=%llu row=%d values=(%.9g,%.9g,%.9g,%.9g)",
-                 (unsigned long long)pc_cnk_diag_current_model, row,
-                 m[row], m[4 + row], m[8 + row], m[12 + row]);
+        const float* view = pcViewClipMatrix();
+        const float det3 =
+            m[0] * (m[5] * m[10] - m[9] * m[6]) -
+            m[4] * (m[1] * m[10] - m[9] * m[2]) +
+            m[8] * (m[1] * m[6] - m[5] * m[2]);
+        pcCnkLog("MODEL_BEGIN id=%llu ptr=%p center=(%.9g,%.9g,%.9g) radius=%.9g vlist=%p plist=%p "
+                 "buffer_generation=%llu vertex_buffer=%p vertex_capacity=%d draw_mode=%u model_clip=%u const_attr=%u const_material=%u clip_face=%d",
+                 (unsigned long long)pc_cnk_diag_current_model, (void*)model,
+                 model->center.x, model->center.y, model->center.z, model->r,
+                 model->vlist, model->plist, (unsigned long long)pc_cnk_diag_buffer_generation,
+                 (void*)pNaCnkVerBufTop, iNaCnkVerBufMax, ulCnkCurrentDrawMode,
+                 ulNaCnkFlagModelClip, ulNaCnkFlagConstAttr, ulNaCnkFlagConstMaterial, lCnkModClipFace);
+        pcCnkLog("MODEL_TRANSFORM determinant3x3=%.9g screen_dist=%.9g aspect=(%.9g,%.9g) vu1_projection=%.9g vu1_aspect=(%.9g,%.9g) "
+                 "clip_near_far=(%.9g,%.9g)",
+                 det3, _nj_screen_.dist, fNaViwAspectW, fNaViwAspectH, fVu1Projection,
+                 fVu1AspectW, fVu1AspectH, _fNaViwClipNear, _fNaViwClipFar);
+        for (row = 0; row < 4; row++) {
+            pcCnkLog("MODEL_MATRIX id=%llu row=%d values=(%.9g,%.9g,%.9g,%.9g)",
+                     (unsigned long long)pc_cnk_diag_current_model, row,
+                     m[row], m[4 + row], m[8 + row], m[12 + row]);
+            pcCnkLog("MODEL_VIEW_MATRIX id=%llu row=%d values=(%.9g,%.9g,%.9g,%.9g)",
+                     (unsigned long long)pc_cnk_diag_current_model, row,
+                     view[row], view[4 + row], view[8 + row], view[12 + row]);
+        }
     }
 }
 
@@ -417,6 +434,11 @@ void	njInit3D( NJS_VERTEX_BUF *vbuf, Int vn )
     pNaCnkVerBufTop = (VU1_STRIP_BUF*)vbuf; 
     
     iNaCnkVerBufMax = vn; 
+    pc_cnk_diag_buffer_generation++;
+    if (pcCnkLogActive())
+        pcCnkLog("VLIST_BUFFER generation=%llu ptr=%p capacity_vertices=%d stride=%zu total_bytes=%zu",
+                 (unsigned long long)pc_cnk_diag_buffer_generation, (void*)pNaCnkVerBufTop,
+                 iNaCnkVerBufMax, sizeof(VU1_STRIP_BUF), (size_t)(vn > 0 ? vn : 0) * sizeof(VU1_STRIP_BUF));
     
     _Init_ScissorSystem(); 
 }
