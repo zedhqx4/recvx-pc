@@ -181,7 +181,7 @@ static void out_write(int which, FILE* f, const char* text, size_t len)
 /* A separate numbered log is created on every launch; never truncate a previous diagnostic session. */
 void pcKickLogInit(void)
 {
-    char dir[1024], path[1200], header[512], stamp[80] = "unknown";
+    char dir[1024], path[1200], header[1024], stamp[80] = "unknown";
     unsigned int index;
     time_t now;
     struct tm* local;
