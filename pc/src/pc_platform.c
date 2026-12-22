@@ -198,19 +198,17 @@ void pcKickLogInit(void)
     }
 
     for (index = 1; index < 1000000u; index++) {
-        FILE* existing;
         snprintf(path, sizeof(path), "%skick_%03u.log", dir, index);
-        existing = fopen(path, "rb");
-        if (existing != NULL) {
-            fclose(existing);
+        if (_access(path, 0) == 0)
             continue;
-        }
         kick_log_file = fopen(path, "wb");
         if (kick_log_file != NULL) {
             strncpy(kick_log_path, path, sizeof(kick_log_path) - 1);
             kick_log_path[sizeof(kick_log_path) - 1] = 0;
             break;
         }
+        break; /* no writable log directory: don't probe a million names */
+
     }
 
     if (kick_log_file == NULL)
