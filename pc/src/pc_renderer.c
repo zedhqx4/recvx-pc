@@ -1363,7 +1363,6 @@ static void queue_transparent(const PcNativeVertex* vertices, int count, const P
         transparent_queue = grown;
         transparent_capacity = cap;
     }
-    stat_queued++;
     item = &transparent_queue[transparent_count];
     memset(item, 0, sizeof(*item));
     item->vertices = (PcNativeVertex*)malloc((size_t)count * sizeof(*vertices));
@@ -1393,6 +1392,7 @@ static void queue_transparent(const PcNativeVertex* vertices, int count, const P
             if (ot_kind_ids[g] == state->texture) { item->ot_kind = ot_kind_of[g]; break; }
     }
     transparent_count++;
+    stat_queued++;   /* solo draws copiados correctamente a la cola */
 }
 
 /* CLAUDE-NOTE[N8]: sort_depth mezcla espacios distintos: z de vista (unidades de mundo, 3D por VU1) contra profundidad
