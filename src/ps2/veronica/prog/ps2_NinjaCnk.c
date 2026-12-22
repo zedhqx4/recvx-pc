@@ -169,6 +169,12 @@ static void pcCnkDiagModelEnd(const char* result)
 {
     if (pcCnkLogActive())
         pcCnkLog("MODEL_END id=%llu result=%s", (unsigned long long)pc_cnk_diag_current_model, result);
+    pc_cnk_diag_current_model = 0;
+}
+
+unsigned long long pcCnkDiagCurrentModelId(void)
+{
+    return (unsigned long long)pc_cnk_diag_current_model;
 }
 
 static void pcCnkDiagLogVuVertex(const char* stage, unsigned int strip, unsigned int pass,
