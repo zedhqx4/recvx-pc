@@ -193,8 +193,11 @@ void pcKickLogInit(void)
     pcPlatformExeDir(dir, (int)sizeof(dir));
     {
         size_t len = strlen(dir);
-        if (len > 0 && dir[len - 1] != '/' && dir[len - 1] != '\\')
+        if (len > 0 && dir[len - 1] != '/' && dir[len - 1] != '\\') {
+            if (len + 2 >= sizeof(dir))
+                return;
             strcat(dir, "/");
+        }
     }
 
     for (index = 1; index < 1000000u; index++) {
