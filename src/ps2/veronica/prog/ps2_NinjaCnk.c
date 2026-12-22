@@ -2019,14 +2019,14 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
                 pcExtra1 = (usNext > 1) ? uspCnk[1] : 0;
                 pcExtra2 = (usNext > 2) ? uspCnk[2] : 0;
                 pcCnkLog("CNK_FACE_LIST model=%llu stage=CO_P3 polygon=%u indices=(%u,%u,%u) raw_area_expression=%.9g clip_face=%d kick=%u "
-                         "screen=(%.9g,%.9g)(%.9g,%.9g)(%.9g,%.9g) prim_q=(%.9g,%.9g,%.9g) "
-                         "prim_rgba=(%.9g,%.9g,%.9g,%.9g) prim_xyzf=(%.9g,%.9g,%.9g,%.9g) skip_count=%u skip_words=(0x%04X,0x%04X,0x%04X)",
+                         "screen=(%.9g,%.9g)(%.9g,%.9g)(%.9g,%.9g) "
+                         "prim2_q=%.9g prim2_rgba=(%.9g,%.9g,%.9g,%.9g) prim2_xyzf=(%.9g,%.9g,%.9g,%.9g) "
+                         "skip_count=%u skip_words=(0x%04X,0x%04X,0x%04X)",
                          (unsigned long long)pc_cnk_diag_current_model, pcPolyIndex, pcIndex0, pcIndex1, pcIndex2,
-                         fNormal, lCnkModClipFace, pP->ulKick,
+                         fNormal, lCnkModClipFace, pP[-1].ulKick,
                          pV0->fSx, pV0->fSy, pV1->fSx, pV1->fSy, pV2->fSx, pV2->fSy,
-                         pV0->fIz, pV1->fIz, pV2->fIz,
-                         pP[-2].fR, pP[-2].fG, pP[-2].fB, pP[-2].fA,
-                         pP[-2].fX, pP[-2].fY, pP[-2].fZ, pP[-2].fF,
+                         pP[-1].fQ, pP[-1].fR, pP[-1].fG, pP[-1].fB, pP[-1].fA,
+                         pP[-1].fX, pP[-1].fY, pP[-1].fZ, pP[-1].fF,
                          (unsigned)usNext, pcExtra0, pcExtra1, pcExtra2);
             }
             pcPolyIndex++;
