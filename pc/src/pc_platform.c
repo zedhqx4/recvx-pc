@@ -74,6 +74,9 @@ static SDL_GLContext gl_context;
 static FILE* log_file;
 static FILE* kick_log_file;
 static char kick_log_path[1024];
+static FILE* cnk_log_file;
+static char cnk_log_path[1024];
+static int cnk_log_active;
 
 /* ------------------------------------------------------------------------------------------- */
 /* file output on a thread of its own: recvx.log and the input recording are written there, so a
@@ -87,7 +90,7 @@ typedef struct
     size_t len, cap;
 } OutQueue;
 
-static OutQueue out_q[3];   /* 0 = log, 1 = input recording, 2 = kick diagnostic */
+static OutQueue out_q[4];   /* 0 = log, 1 = input recording, 2 = kick diagnostic, 3 = CNK model capture */
 static SDL_Mutex* out_lock;
 static SDL_Condition* out_wake;
 static int out_busy;
@@ -102,14 +105,14 @@ static int out_thread(void* param)
 
         SDL_LockMutex(out_lock);
 
-        while ((out_q[0].len == 0) && (out_q[1].len == 0) && (out_q[2].len == 0))
+        while ((out_q[0].len == 0) && (out_q[1].len == 0) && (out_q[2].len == 0) && (out_q[3].len == 0))
         {
             SDL_WaitCondition(out_wake, out_lock);
         }
 
         out_busy = 1;
 
-        for (i = 0; i < 3; i++)
+        for (i = 0; i < 4; i++)
         {
             OutQueue* q = &out_q[i];
 
@@ -162,6 +165,21 @@ static void out_write(int which, FILE* f, const char* text, size_t len)
 
         if ((buf = (char*)realloc(q->buf, cap)) == NULL)
         {
+            if (which == 3)
+            {
+                /* CNK capture must not silently lose raw model data. Apply backpressure only on allocation failure. */
+                while (q->len != 0 || out_busy)
+                {
+                    SDL_UnlockMutex(out_lock);
+                    SDL_Delay(1);
+                    SDL_LockMutex(out_lock);
+                }
+                q->f = f;
+                if (fwrite(text, 1, len, f) != len || fflush(f) != 0)
+                    cnk_log_active = 0;
+                SDL_UnlockMutex(out_lock);
+                return;
+            }
             SDL_UnlockMutex(out_lock);
             return;
         }
@@ -258,6 +276,103 @@ void pcKickLog(const char* fmt, ...)
     out_write(2, kick_log_file, line, (size_t)n);
 }
 
+/* One-frame, standalone CNK/model trace. Each F6 capture gets a new cnk_NNN.log. */
+void pcCnkLogStart(void)
+{
+    char dir[1024], path[1200], header[1024], stamp[80] = "unknown";
+    unsigned int index;
+    time_t now;
+    struct tm* local;
+    int n;
+
+    if (cnk_log_active)
+        return;
+
+    /* Do not change out_q[3].f until the previous capture has completely drained. */
+    if (out_lock != NULL) {
+        for (;;) {
+            int done;
+            SDL_LockMutex(out_lock);
+            done = (out_q[3].len == 0) && !out_busy;
+            SDL_UnlockMutex(out_lock);
+            if (done) break;
+            SDL_Delay(1);
+        }
+    }
+
+    pcPlatformExeDir(dir, (int)sizeof(dir));
+    {
+        size_t len = strlen(dir);
+        if (len > 0 && dir[len - 1] != '/' && dir[len - 1] != '\\') {
+            if (len + 2 >= sizeof(dir)) return;
+            strcat(dir, "/");
+        }
+    }
+
+    for (index = 1; index < 1000000u; index++) {
+        snprintf(path, sizeof(path), "%scnk_%03u.log", dir, index);
+        if (_access(path, 0) == 0) continue;
+        cnk_log_file = fopen(path, "wb");
+        if (cnk_log_file != NULL) {
+            strncpy(cnk_log_path, path, sizeof(cnk_log_path) - 1);
+            cnk_log_path[sizeof(cnk_log_path) - 1] = 0;
+            break;
+        }
+        break;
+    }
+    if (cnk_log_file == NULL) return;
+
+    now = time(NULL);
+    local = localtime(&now);
+    if (local != NULL) strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", local);
+    cnk_log_active = 1;
+    n = snprintf(header, sizeof(header),
+        "RECVX CNK MODEL TRACE\n"
+        "schema=1\n"
+        "file=%s\n"
+        "started_local=%s\n"
+        "source_branch=experiment/cnk-winding-trace\n"
+        "source_base=67d227ad4944e7841c8f44af0e440af05f20da7c\n"
+        "capture=all CNK models/chunks processed between F6 and the end of this rendered frame\n"
+        "scope=runtime model data; raw VLIST/PLIST chunk bytes plus parsed/conversion/render stages where instrumented\n"
+        "no_geometry_changes=1\n"
+        "records_are_unlimited=1\n"
+        "columns use hexadecimal bytes for exact source representation\n\n",
+        cnk_log_path, stamp);
+    if (n < 0) { cnk_log_active = 0; return; }
+    if ((size_t)n >= sizeof(header)) n = (int)sizeof(header) - 1;
+    out_write(3, cnk_log_file, header, (size_t)n);
+}
+
+int pcCnkLogActive(void)
+{
+    return cnk_log_active;
+}
+
+void pcCnkLog(const char* fmt, ...)
+{
+    char line[8192];
+    va_list ap;
+    int n;
+
+    if (!cnk_log_active || cnk_log_file == NULL) return;
+    va_start(ap, fmt);
+    n = vsnprintf(line, sizeof(line) - 2, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if (n > (int)sizeof(line) - 2) n = (int)sizeof(line) - 2;
+    line[n++] = '\n';
+    out_write(3, cnk_log_file, line, (size_t)n);
+}
+
+void pcCnkLogEnd(void)
+{
+    if (!cnk_log_active) return;
+    pcCnkLog("CAPTURE_END frame=%llu file=%s", (unsigned long long)pcRendererFrameNumber(), cnk_log_path);
+    cnk_log_active = 0;
+}
+
+
 /* waits (at most 3 seconds) until everything queued is in the files: before exiting, and on crashes */
 void pcLogFlush(void)
 {
@@ -273,7 +388,7 @@ void pcLogFlush(void)
         int done;
 
         SDL_LockMutex(out_lock);
-        done = (out_q[0].len == 0) && (out_q[1].len == 0) && (out_q[2].len == 0) && !out_busy;
+        done = (out_q[0].len == 0) && (out_q[1].len == 0) && (out_q[2].len == 0) && (out_q[3].len == 0) && !out_busy;
         SDL_UnlockMutex(out_lock);
 
         if (done)
@@ -1208,6 +1323,16 @@ int pcVideoPumpEvents(void)
         /* El ajuste de imagen tiene la primera opcion: con ambos modos activos, el 2 del teclado numerico es brillo (el 2 de la fila superior sigue siendo rango RGB). */
         if (pc_image_adjustment_handle_event(&ev) || pc_rgb_range_handle_event(&ev) || pc_kick_diag_handle_event(&ev))
         {
+            continue;
+        }
+
+        /* F6: capture one complete frame of runtime CNK model data into a separate cnk_NNN.log. */
+        if ((ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) && ev.key.scancode == SDL_SCANCODE_F6)
+        {
+            if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
+                pcCnkLogStart();
+                title_notice_show(pcCnkLogActive() ? "CNK MODEL CAPTURE: FRAME ARMED" : "CNK CAPTURE: FILE ERROR");
+            }
             continue;
         }
 
