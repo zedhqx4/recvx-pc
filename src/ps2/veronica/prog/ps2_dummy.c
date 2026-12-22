@@ -24,14 +24,17 @@ extern void* Ps2_tex_cache_buff[4];
 extern unsigned int Ps2_tex_cache_beflag[4];
 
 
-/* Kick diagnostic controls:
+/* Kick / CNK diagnostic controls:
  * O = honor original source kick (ulKick / ADC)
  * P = honor the questionable PC-side 4096-window clipping heuristic
- * U/I = draw wireframes for triangles actually rejected by O/P respectively. */
+ * U/I = draw wireframes for triangles actually rejected by O/P respectively
+ * B = enable OpenGL back-face culling on CNK winding-test draws only.
+ * B does not affect the bit-15 winding rewrite or either kick source. */
 static int pc_kick_original_enabled = 1;
 static int pc_kick_pc_clip_enabled = 1;
 static int pc_kick_show_original = 0;
 static int pc_kick_show_pc_clip = 0;
+static int pc_cnk_winding_cull_enabled = 1;
 
 typedef struct {
     uint64_t submissions, vertices, triangles;
@@ -49,6 +52,7 @@ static unsigned int pc_kick_detail_lines;
 static int pc_kick_detail_limit_logged;
 static int pc_kick_frame_original_enabled, pc_kick_frame_pc_clip_enabled;
 static int pc_kick_frame_show_original, pc_kick_frame_show_pc_clip;
+static int pc_kick_frame_cnk_winding_cull_enabled;
 static uint64_t pc_cnk_pc_submit_sequence;
 
 int pcPs2KickDiagToggle(int option)
@@ -59,18 +63,21 @@ int pcPs2KickDiagToggle(int option)
     case 1: value = &pc_kick_pc_clip_enabled; break;
     case 2: value = &pc_kick_show_original; break;
     case 3: value = &pc_kick_show_pc_clip; break;
+    case 4: value = &pc_cnk_winding_cull_enabled; break;
     default: return 0;
     }
     *value = !*value;
     return *value;
 }
 
-void pcPs2KickDiagGet(int* original, int* pc_clip, int* show_original, int* show_pc_clip)
+void pcPs2KickDiagGet(int* original, int* pc_clip, int* show_original, int* show_pc_clip,
+                      int* cnk_winding_cull)
 {
     if (original) *original = pc_kick_original_enabled;
     if (pc_clip) *pc_clip = pc_kick_pc_clip_enabled;
     if (show_original) *show_original = pc_kick_show_original;
     if (show_pc_clip) *show_pc_clip = pc_kick_show_pc_clip;
+    if (cnk_winding_cull) *cnk_winding_cull = pc_cnk_winding_cull_enabled;
 }
 
 void pcPs2KickDiagFlush(void)
@@ -78,12 +85,13 @@ void pcPs2KickDiagFlush(void)
     if (!pc_kick_stats_valid)
         return;
 
-    pcKickLog("FRAME frame=%" PRIu64 " flush=%" PRIu64 " O=%d P=%d U=%d I=%d | "
+    pcKickLog("FRAME frame=%" PRIu64 " flush=%" PRIu64 " O=%d P=%d U=%d I=%d B=%d | "
               "VU1 draws=%" PRIu64 " verts=%" PRIu64 " tris=%" PRIu64 " src=%" PRIu64 " pc=%" PRIu64 " both=%" PRIu64 " O_rej=%" PRIu64 " P_rej=%" PRIu64 " reject=%" PRIu64 " kept=%" PRIu64 " wireU=%" PRIu64 " wireI=%" PRIu64 " | "
               "EE draws=%" PRIu64 " verts=%" PRIu64 " tris=%" PRIu64 " src=%" PRIu64 " pc=%" PRIu64 " both=%" PRIu64 " O_rej=%" PRIu64 " P_rej=%" PRIu64 " reject=%" PRIu64 " kept=%" PRIu64 " wireU=%" PRIu64 " wireI=%" PRIu64 "",
               pc_kick_stats_frame, ++pc_kick_flush_sequence,
               pc_kick_frame_original_enabled, pc_kick_frame_pc_clip_enabled,
               pc_kick_frame_show_original, pc_kick_frame_show_pc_clip,
+              pc_kick_frame_cnk_winding_cull_enabled,
               pc_kick_stats[0].submissions, pc_kick_stats[0].vertices, pc_kick_stats[0].triangles,
               pc_kick_stats[0].source_flags, pc_kick_stats[0].pc_clip_flags, pc_kick_stats[0].both_flags,
               pc_kick_stats[0].source_rejected, pc_kick_stats[0].pc_clip_rejected,
@@ -1123,6 +1131,7 @@ static void pcKickDiagRecord(const PcNativeVertex* v, unsigned int count, unsign
         pc_kick_frame_pc_clip_enabled = pc_kick_pc_clip_enabled;
         pc_kick_frame_show_original = pc_kick_show_original;
         pc_kick_frame_show_pc_clip = pc_kick_show_pc_clip;
+        pc_kick_frame_cnk_winding_cull_enabled = pc_cnk_winding_cull_enabled;
     }
 
     s->submissions++;
@@ -1293,7 +1302,7 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     state.fog = !mode->shadow_mask && (prim & PC_PRIM_FGE) != 0;
     /* espacio 1: el fragmento divide S/Q a mano; espacio 2 (homogeneo): la GPU ya interpola UV con correccion de perspectiva */
     state.texture_perspective = (screen_space == 1 || screen_space == 4) && (prim & PC_PRIM_FST) == 0;
-    state.cull_backfaces = cnk_winding_test;
+    state.cull_backfaces = cnk_winding_test && pc_cnk_winding_cull_enabled;
 
     /* Full native boundary snapshot: after VU1_PRIM conversion, before any GL batching/queueing. */
     if (pcCnkLogActive()) {
@@ -1301,13 +1310,13 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
         submit_trace_id = ++pc_cnk_pc_submit_sequence;
         pcCnkLog("PC_SUBMIT_BEGIN id=%" PRIu64 " model=%" PRIu64 " frame=%" PRIu64 " route=%s prim=0x%016" PRIX64 " topology=%u count=%u texture=%u size=(%.9g,%.9g) "
                  "screen_space=%d blend=%d textured=%d fog=%d ot_policy=%d ot_z=%.9g depth_test=%d depth_write=%d alpha_test=%d "
-                 "texture_function=%d texture_alpha=%d perspective=%d cull_backfaces=%d cnk_winding_test=%d cnk_winding_reverse=%d shadow_mask=%d source_normal_available=NO_VU1_PRIM_LAYOUT",
+                 "texture_function=%d texture_alpha=%d perspective=%d cull_backfaces=%d cnk_winding_test=%d cnk_winding_reverse=%d cnk_winding_cull_enabled=%d shadow_mask=%d source_normal_available=NO_VU1_PRIM_LAYOUT",
                  (uint64_t)submit_trace_id, pcCnkDiagCurrentModelId(), (uint64_t)pcRendererFrameNumber(),
                  diag_route == 0 ? "VU1" : "EE", (uint64_t)prim, topology, count, texture,
                  tex_width, tex_height, screen_space, state.blend, state.textured, state.fog, (int)mode->ot,
                  state.ot_z, state.depth_test, state.depth_write, state.alpha_test,
                  state.texture_function, state.texture_alpha, state.texture_perspective, state.cull_backfaces,
-                  cnk_winding_test, reverse_winding, mode->shadow_mask);
+                  cnk_winding_test, reverse_winding, pc_cnk_winding_cull_enabled, mode->shadow_mask);
         for (ti = 0; ti < count; ti++) {
             pcCnkLog("PC_SUBMIT_VERTEX id=%" PRIu64 " i=%u kick=%u source_kick=%u pc_clip_kick=%u gs_z=%.9g "
                      "pos=(%.9g,%.9g,%.9g) rgba=(%.9g,%.9g,%.9g,%.9g) uv=(%.9g,%.9g) q=%.9g fog=%.9g",
@@ -1418,8 +1427,8 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
                 emitted_triangles++;
             }
             if (pcCnkLogActive())
-                pcCnkLog("PC_WINDING_REWRITE_END id=%" PRIu64 " emitted_triangles=%u output_vertices=%u topology=TRIANGLES cull_backfaces=1",
-                         submit_trace_id, emitted_triangles, emitted_triangles * 3u);
+                pcCnkLog("PC_WINDING_REWRITE_END id=%" PRIu64 " emitted_triangles=%u output_vertices=%u topology=TRIANGLES cull_backfaces=%d",
+                         submit_trace_id, emitted_triangles, emitted_triangles * 3u, state.cull_backfaces);
             if (emitted_triangles != 0u)
                 pcRendererDrawTriangles(assembled, (int)(emitted_triangles * 3u), &state);
             goto done;
