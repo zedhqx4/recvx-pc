@@ -32,16 +32,16 @@ static int pc_kick_show_original = 0;
 static int pc_kick_show_pc_clip = 0;
 
 typedef struct {
-    unsigned long long submissions, vertices, triangles;
-    unsigned long long source_flags, pc_clip_flags, both_flags;
-    unsigned long long source_rejected, pc_clip_rejected, total_rejected, kept;
-    unsigned long long wire_original, wire_pc_clip;
+    uint64_t submissions, vertices, triangles;
+    uint64_t source_flags, pc_clip_flags, both_flags;
+    uint64_t source_rejected, pc_clip_rejected, total_rejected, kept;
+    uint64_t wire_original, wire_pc_clip;
 } PcKickDiagStats;
 
 static PcKickDiagStats pc_kick_stats[2]; /* 0 = direct VU1 strips, 1 = EE Ps2AddPrim3D */
-static unsigned long long pc_kick_draw_sequence;
-static unsigned long long pc_kick_flush_sequence;
-static unsigned long long pc_kick_stats_frame;
+static uint64_t pc_kick_draw_sequence;
+static uint64_t pc_kick_flush_sequence;
+static uint64_t pc_kick_stats_frame;
 static int pc_kick_stats_valid;
 static unsigned int pc_kick_detail_lines;
 static int pc_kick_detail_limit_logged;
@@ -1035,10 +1035,10 @@ static void pcKickDiagRecordOne(int route, unsigned int topology, unsigned int t
                                 unsigned int ia, unsigned int ib, unsigned int ic, unsigned int end,
                                 const PcNativeVertex* v, const unsigned char* source_kick,
                                 const unsigned char* clip_kick, const unsigned char* effective_kick,
-                                unsigned long long sequence,
-                                unsigned long long* source_count, unsigned long long* clip_count,
-                                unsigned long long* both_count, unsigned long long* rejected_count,
-                                unsigned long long* source_rejected_count, unsigned long long* clip_rejected_count)
+                                uint64_t sequence,
+                                uint64_t* source_count, uint64_t* clip_count,
+                                uint64_t* both_count, uint64_t* rejected_count,
+                                uint64_t* source_rejected_count, uint64_t* clip_rejected_count)
 {
     PcKickDiagStats* s = &pc_kick_stats[route];
     const int src = source_kick[end] != 0;
@@ -1060,7 +1060,7 @@ static void pcKickDiagRecordOne(int route, unsigned int topology, unsigned int t
         } else {
             if (!pc_kick_detail_limit_logged) {
                 pcKickLog("DETAIL_LIMIT frame=%llu max=512 candidate triangles; per-frame counters remain complete",
-                          (unsigned long long)pcRendererFrameNumber());
+                          (uint64_t)pcRendererFrameNumber());
                 pc_kick_detail_limit_logged = 1;
             }
             return;
@@ -1069,18 +1069,18 @@ static void pcKickDiagRecordOne(int route, unsigned int topology, unsigned int t
             const float x0 = v[ia].x, y0 = v[ia].y, x1 = v[ib].x, y1 = v[ib].y;
             if (tri_index & 1u)
                 pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=sprite tri=%u pair=%u,%u source=%d pc_clip=%d rejected=%d O=%d P=%d xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
-                          (unsigned long long)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
+                          (uint64_t)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
                           tri_index, ia, ib, src, clip, rejected, pc_kick_original_enabled, pc_kick_pc_clip_enabled,
                           x0, y0, x1, y1, x0, y1);
             else
                 pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=sprite tri=%u pair=%u,%u source=%d pc_clip=%d rejected=%d O=%d P=%d xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
-                          (unsigned long long)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
+                          (uint64_t)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
                           tri_index, ia, ib, src, clip, rejected, pc_kick_original_enabled, pc_kick_pc_clip_enabled,
                           x0, y0, x1, y0, x1, y1);
         } else {
             pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=%u tri=%u end=%u v=%u,%u,%u source=%d pc_clip=%d rejected=%d O=%d P=%d "
                       "xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
-                      (unsigned long long)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
+                      (uint64_t)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
                       topology, tri_index, end, ia, ib, ic, src, clip, rejected,
                       pc_kick_original_enabled, pc_kick_pc_clip_enabled, v[ia].x, v[ia].y, v[ib].x, v[ib].y, v[ic].x, v[ic].y);
         }
@@ -1092,11 +1092,11 @@ static void pcKickDiagRecord(const PcNativeVertex* v, unsigned int count, unsign
                              const unsigned char* effective_kick, int route)
 {
     unsigned int i, tri = 0;
-    unsigned long long src_n = 0, clip_n = 0, both_n = 0, rejected_n = 0;
-    unsigned long long source_rejected_n = 0, clip_rejected_n = 0;
-    const unsigned long long sequence = ++pc_kick_draw_sequence;
+    uint64_t src_n = 0, clip_n = 0, both_n = 0, rejected_n = 0;
+    uint64_t source_rejected_n = 0, clip_rejected_n = 0;
+    const uint64_t sequence = ++pc_kick_draw_sequence;
     PcKickDiagStats* s = &pc_kick_stats[route];
-    const unsigned long long frame = (unsigned long long)pcRendererFrameNumber();
+    const uint64_t frame = (uint64_t)pcRendererFrameNumber();
 
     if (pc_kick_stats_valid && frame != pc_kick_stats_frame)
         pcPs2KickDiagFlush();
