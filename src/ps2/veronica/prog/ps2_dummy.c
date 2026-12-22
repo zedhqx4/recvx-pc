@@ -15,10 +15,101 @@
 #include "../../../ps2/veronica/prog/sdfunc.h"
 #include "../../../ps2/veronica/prog/main.h"
 #include "pc_renderer.h"
+#include "pc_platform.h"
 #include "pc_uvtable.h"
 
 extern void* Ps2_tex_cache_buff[4];
 extern unsigned int Ps2_tex_cache_beflag[4];
+
+
+/* Kick diagnostic controls:
+ * O = honor original source kick (ulKick / ADC)
+ * P = honor the questionable PC-side 4096-window clipping heuristic
+ * U/I = draw wireframes for triangles actually rejected by O/P respectively. */
+static int pc_kick_original_enabled = 1;
+static int pc_kick_pc_clip_enabled = 1;
+static int pc_kick_show_original = 0;
+static int pc_kick_show_pc_clip = 0;
+
+typedef struct {
+    unsigned long long submissions, vertices, triangles;
+    unsigned long long source_flags, pc_clip_flags, both_flags;
+    unsigned long long source_rejected, pc_clip_rejected, total_rejected, kept;
+    unsigned long long wire_original, wire_pc_clip;
+} PcKickDiagStats;
+
+static PcKickDiagStats pc_kick_stats[2]; /* 0 = direct VU1 strips, 1 = EE Ps2AddPrim3D */
+static unsigned long long pc_kick_draw_sequence;
+static unsigned long long pc_kick_flush_sequence;
+static unsigned long long pc_kick_stats_frame;
+static int pc_kick_stats_valid;
+
+int pcPs2KickDiagToggle(int option)
+{
+    int* value = NULL;
+    switch (option) {
+    case 0: value = &pc_kick_original_enabled; break;
+    case 1: value = &pc_kick_pc_clip_enabled; break;
+    case 2: value = &pc_kick_show_original; break;
+    case 3: value = &pc_kick_show_pc_clip; break;
+    default: return 0;
+    }
+    *value = !*value;
+    return *value;
+}
+
+void pcPs2KickDiagGet(int* original, int* pc_clip, int* show_original, int* show_pc_clip)
+{
+    if (original) *original = pc_kick_original_enabled;
+    if (pc_clip) *pc_clip = pc_kick_pc_clip_enabled;
+    if (show_original) *show_original = pc_kick_show_original;
+    if (show_pc_clip) *show_pc_clip = pc_kick_show_pc_clip;
+}
+
+void pcPs2KickDiagFlush(void)
+{
+    if (!pc_kick_stats_valid)
+        return;
+
+    pcKickLog("FRAME frame=%llu flush=%llu O=%d P=%d U=%d I=%d | "
+              "VU1 draws=%llu verts=%llu tris=%llu src=%llu pc=%llu both=%llu reject=%llu kept=%llu wireU=%llu wireI=%llu | "
+              "EE draws=%llu verts=%llu tris=%llu src=%llu pc=%llu both=%llu reject=%llu kept=%llu wireU=%llu wireI=%llu",
+              pc_kick_stats_frame, ++pc_kick_flush_sequence,
+              pc_kick_original_enabled, pc_kick_pc_clip_enabled, pc_kick_show_original, pc_kick_show_pc_clip,
+              pc_kick_stats[0].submissions, pc_kick_stats[0].vertices, pc_kick_stats[0].triangles,
+              pc_kick_stats[0].source_flags, pc_kick_stats[0].pc_clip_flags, pc_kick_stats[0].both_flags,
+              pc_kick_stats[0].total_rejected, pc_kick_stats[0].kept,
+              pc_kick_stats[0].wire_original, pc_kick_stats[0].wire_pc_clip,
+              pc_kick_stats[1].submissions, pc_kick_stats[1].vertices, pc_kick_stats[1].triangles,
+              pc_kick_stats[1].source_flags, pc_kick_stats[1].pc_clip_flags, pc_kick_stats[1].both_flags,
+              pc_kick_stats[1].total_rejected, pc_kick_stats[1].kept,
+              pc_kick_stats[1].wire_original, pc_kick_stats[1].wire_pc_clip);
+
+    memset(pc_kick_stats, 0, sizeof(pc_kick_stats));
+    pc_kick_stats_valid = 0;
+}
+
+static unsigned int pcKickClipOutcode(float x, float y, float z)
+{
+    const float cx = x - 2048.0f;
+    const float cy = y - 2048.0f;
+    const float cz = (z - 2048.0625f) + z * 0.062501907f;
+    unsigned int f = 0;
+    if (cx > 2047.0f) f |= 0x01;
+    if (cx < -2047.0f) f |= 0x02;
+    if (cy > 2047.0f) f |= 0x04;
+    if (cy < -2047.0f) f |= 0x08;
+    if (cz > 2047.0f) f |= 0x10;
+    if (cz < -2047.0f) f |= 0x20;
+    return f;
+}
+
+static int pcKickClipHistoryAdd(unsigned int* history, float x, float y, float z)
+{
+    *history = ((*history << 6) | pcKickClipOutcode(x, y, z)) & 0xFFFFFFu;
+    return (*history & 0x3FFFFu) != 0;
+}
+
 
 void Ps2PcTextureSourceCacheReset(void)
 {
