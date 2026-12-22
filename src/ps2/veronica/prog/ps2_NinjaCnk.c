@@ -43,6 +43,14 @@ static void pcCnkCount(unsigned int verts, int culled)
 static uint64_t pc_cnk_diag_model_sequence;
 static uint64_t pc_cnk_diag_current_model;
 static uint64_t pc_cnk_diag_buffer_generation;
+
+/* Forward declarations for model metadata read by the diagnostic helpers below. */
+static VU1_STRIP_BUF* pNaCnkVerBufTop;
+static int iNaCnkVerBufMax;
+extern unsigned int ulCnkCurrentDrawMode;
+extern unsigned int ulNaCnkFlagModelClip;
+extern unsigned int ulNaCnkFlagConstAttr;
+extern unsigned int ulNaCnkFlagConstMaterial;
 static uint64_t pc_cnk_diag_object_sequence;
 
 static void pcCnkDiagObject(const char* traversal, const NJS_CNK_OBJECT* object)
@@ -196,8 +204,6 @@ static void pcCnkDiagLogTriangle(const char* stage, unsigned int strip, unsigned
              nx, ny, nz, area2, a->fVx, a->fVy, a->fVz, b->fVx, b->fVy, b->fVz, c->fVx, c->fVy, c->fVz);
 }
 
-static VU1_STRIP_BUF* pNaCnkVerBufTop;
-static int iNaCnkVerBufMax;
 static VU1_STRIP_BUF NaCnkStrBufTop[200];
 static unsigned int Vu0ClipFlag;
 static unsigned int Ps2_chunk_buff_flip;
