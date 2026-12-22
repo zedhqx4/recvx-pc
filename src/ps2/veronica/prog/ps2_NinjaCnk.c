@@ -2601,9 +2601,17 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
                              pcPassBase, pcPassVertex, pcPassNo > 1u ? 2u : 0u, cflag == 0, (unsigned)usNum);
              
                 PC_CNK_COUNT(usMax, cflag != 0);
-                if (cflag == 0) 
+                if (cflag == 0)
                 {
-                    pVu1Func(ulType, (VU1_STRIP_BUF*)ulpP, usMax, usClip | usColorCalc);
+                    unsigned short pcSubmitMode = (unsigned short)(usClip | usColorCalc);
+                    /* Experimento acotado a CS_UVH enviado por la ruta opaca doble. */
+                    if (pVu1Func == vu1DrawTriangleStripOpaqueDouble)
+                        pcSubmitMode |= PC_VU1_MODE_CNK_UVH_CULL_TEST;
+                    if (pcCnkLogActive() && (pcSubmitMode & PC_VU1_MODE_CNK_UVH_CULL_TEST))
+                        pcCnkLog("STRIP_BACKEND model=%" PRIu64 " stage=CS_UVH strip=%u pass=%u winding_test=1 winding_reverse=%u decoded_vertices=%u",
+                                 (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcPassNo - 1u,
+                                 (unsigned)((pcSubmitMode >> 15) & 1u), (unsigned)usMax);
+                    pVu1Func(ulType, (VU1_STRIP_BUF*)ulpP, usMax, pcSubmitMode);
                 }
                
                 if (sExit == 0) 
