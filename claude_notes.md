@@ -885,3 +885,84 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 - Usuario valido 0.9.238 (`model_precise=1`). `optimizacion-zfight` incluia un commit del usuario (e2311388, offsets de texel de glifos a 0; tambien toco la rama `#else` no-PC de ps2_NaDraw2D.c). Merge --no-ff a `optimizacion` = cc5792df; `milestone/0.9.238` en cc5792df. Diff neto del merge: 4 archivos (PLAN_ZFIGHT, version.h, pc_renderer.c, ps2_NaDraw2D.c); los experimentos de la rama quedan solo en el historial.
 - Pendientes nuevos del usuario (capturas PC/DC/PS2): niebla en rango limitado, brillo del grid del mapa PRISON 1F, puntos blancos en bordes. Ver coord/PROGRESS.md. Sin cambios de codigo todavia.
 
+
+
+## 2026-12-22 - Diagnóstico CNK: winding flag por strip (conclusiones; sin corrección aplicada)
+
+### Contexto y artefacto
+- Rama de diagnóstico: `experiment/cnk-winding-trace`.
+- Base de la rama: `67d227ad4944e7841c8f44af0e440af05f20da7c`.
+- Captura del usuario: `cnk_001.log`, schema 2, frame 1786. El ZIP contiene un único log de 18,758,153 bytes. El log no se incorpora al repositorio; conservar el archivo original fuera de Git para poder repetir el análisis.
+- Modelo afectado investigado: `MODEL id=107`, líneas 91050–112909 del log.
+- Esta sección documenta evidencia y el siguiente experimento. No se ha aplicado ninguna corrección de winding en esta rama.
+
+### Evidencia cuantitativa del modelo 107
+- VLIST: 738 registros `VLIST_VERTEX` de formato `CV_VN_PS2` (log líneas 91073–91810), con posición y normal de origen.
+- PLIST: 302 tiras `CS_UVH` (líneas 93374–112631), 2,002 pares índice/UV y 1,398 triángulos expandidos (`sum(vertex_count - 2)`). Los 2,002 registros `STRIP_INDEX` coinciden con los conteos decodificados; no hay índices ausentes en esta captura.
+- En el límite de envío hay 302 `PC_SUBMIT_BEGIN`, todos `route=VU1`, `topology=4` (triangle strip) y `cull_backfaces=0`. Los registros `PC_SUBMIT_TRIANGLE` contienen exactamente 1,398 triángulos: `vertex_count - 2` por cada submit.
+- Distribución del bit 15 del WORD de longitud de cada tira:
+  - bit 15 = 0: 193 tiras, 683 triángulos.
+  - bit 15 = 1: 109 tiras, 715 triángulos.
+- Ejemplo consecutivo en el log:
+  - línea 93374: `raw_length_word=0x0006`, bit15=0, 6 vértices.
+  - línea 93403: `raw_length_word=0xFFFA`, bit15=1, 6 vértices.
+  - Para `0xFFFA`, el código obtiene la magnitud 6 y conserva por separado el bit 15.
+- Importante: `flags=0x02` y `flags=0x12` en `STRIP_BEGIN` son los flags del header del chunk; NO son el winding flag del word de longitud. El winding flag es el bit 15 de `raw_length_word`.
+
+### Correlación entre el winding y las normales
+Se calculó fuera del juego usando los datos del log:
+1. Posiciones transformadas `vu1_pos` de los VLIST para calcular la normal geométrica por producto cruzado.
+2. Normales de origen `raw_normal4`, transformadas por la matriz 3x3 del modelo (la transformación registrada tiene `determinant3x3=+0.999920607)).
+3. Expansión de cada triangle strip con la paridad que registra el submit: triángulo par `(i, i+1, i+2)`, impar `(i+1, i, i+2)`.
+4. Coseno entre la normal geométrica normalizada y el promedio normalizado de las tres normales de vértice transformadas.
+
+Resultados:
+- Bit 15 = 0: N=683, coseno medio=+0.9265629, mediana=+0.9757209; 681 positivos y 2 negativos.
+- Bit 15 = 1: N=715, coseno medio=-0.9014575, mediana=-0.9782723; 699 negativos y 16 positivos.
+- Por tanto, 99.7% de los triángulos sin flag se alinean con las normales de vértice y 97.8% de los triángulos con flag tienen orientación opuesta.
+- Esto es una correlación offline derivada de VLIST + índices; NO es un GPU readback ni una lectura de normales en `PC_SUBMIT`. El propio submit indica `source_normal_available=NO_VU1_PRIM_LAYOUT`, porque `VU1_PRIM_BUF` no conserva XYZ de la normal.
+- Los 2 y 16 casos atípicos no se deben ocultar: revisar si son triángulos degenerados, normales interpoladas en costuras u otra condición antes de usar el porcentaje como criterio de aceptación. La correlación global es fuerte, pero no equivale a que cada triángulo individual esté perfecto.
+
+### Contraste con la especificación del formato
+La documentación Ninja Chunk describe el encabezado de strip como:
+- bits 0–14: cantidad de vértices;
+- bit 15: `Winding flag`;
+- si está activo, invertir el orden.
+También identifica `NJD_CS_UVH` como tira con UV de rango 0–1023.
+Referencia: https://sadocs.unreliable.network/wiki/Ninja_Model_Formats (sección “Strip Chunks”, tabla de encabezado y tipos).
+
+### Dónde se pierde el indicador en el código actual
+- `src/ps2/veronica/prog/ps2_NinjaCnk.c`, función `njCnkCsUvh()` (aprox. líneas 2458–2627):
+  - `pcRawLen = *uspCnk`;
+  - `usClip = pcRawLen & 0x8000`;
+  - `usNum = (usClip != 0) ? ~pcRawLen + 1 : pcRawLen`;
+  - lee índice, U y V y los copia al buffer en el orden del stream original;
+  - al someter llama `pVu1Func(..., usClip | usColorCalc)`.
+  La magnitud se decodifica correctamente, pero el bit se transporta como parte de `usMode` sin que la ruta de dibujo aplique una inversión.
+- `pCnkCsVu1FuncTbl` se selecciona a partir de `(ucFlag & 0x18) | ulCnkCurrentDrawMode`; eso usa flags del chunk/draw mode, no el bit 15 del word de longitud.
+- Para el modelo 107 y draw_mode=1, los flags de chunk 0x02 y 0x12 seleccionan `vu1DrawTriangleStripOpaqueDouble` (índices 1 y 17 de la tabla, ambos apuntan a esa función).
+- `src/ps2/veronica/prog/ps2_Vu1Strip.c`, `vu1DrawTriangleStripOpaqueDouble()` (líneas 408–519):
+  - `usMode` solo participa en `pcColorCalcFunc((usMode & 0xFFFF) & 0xF)`, que conserva los cuatro bits bajos para elegir color y descarta el bit 15;
+  - construye los vértices en el orden recibido;
+  - termina con `Ps2AddPrim3DEx(ulType, Ps2_DRAW_TMP, usStripMax)`;
+  - no hay rama que utilice el bit 15 ni reordenamiento de vértices.
+- En consecuencia, en esta ruta el parser reconoce y preserva temporalmente el bit, pero la función que convierte el buffer a la primitiva enviada no lo aplica. Esta es la causa raíz mejor respaldada para la inversión observada en el modelo 107.
+- El determinante positivo del modelo descarta una reflexión global como explicación de esta correlación. Además, todos los submits del modelo tienen `cull_backfaces=0`; no es un descarte por back-face culling.
+
+### Diagnóstico y alcance
+**Diagnóstico:** la ruta `CS_UVH -> vu1DrawTriangleStripOpaqueDouble -> Ps2AddPrim3DEx` ignora el winding flag por tira (bit 15 del word de longitud). El resultado es que la orientación de los triángulos enviados no respeta la orientación declarada por el stream CNK. La correlación de normales del modelo 107 respalda fuertemente que esto explica las caras invertidas observadas.
+
+Esto todavía NO demuestra que sea la única causa de todos los artefactos ni que todas las otras variantes (`CS`, `CS_UVN`, transparentes, single, clipping, multi-pass) tengan exactamente el mismo punto de pérdida. El siguiente experimento comienza específicamente por `CS_UVH` opaco del modelo 107.
+
+### Plan para la rama experimental hija
+1. Crear una rama de prueba desde el commit que contiene estas conclusiones, sin modificar `experiment/cnk-winding-trace` excepto este apunte.
+2. Aplicar el winding flag individualmente por tira cuando bit15=1; dejar bit15=0 sin cambios.
+3. Preservar el conjunto de triángulos, sus índices y las asociaciones UV. Solo debe cambiar la paridad/orientación de cada triángulo.
+4. No invertir ciegamente todo el array de vértices: una tira se expande con paridad alterna y el resultado debe ser correcto tanto para longitudes pares como impares. Verificar un caso mínimo con 3, 4, 5 y 6 vértices, comparando el conjunto de triángulos antes/después: mismas caras, cada una con una permutación impar del orden.
+5. Mantener `cull_backfaces=0`, transformaciones y normales sin cambios durante la prueba. No tocar `glFrontFace`, culling global ni matrices.
+6. Repetir la captura sobre el modelo 107 y comparar, por separado, tiras con bit15=0 y bit15=1. Deben permanecer iguales las no marcadas y quedar invertidas solo las marcadas. Volver a calcular la alineación de normales y revisar explícitamente los outliers.
+7. Solo después de validar el caso opaco `CS_UVH`, evaluar las demás funciones/tipos de strip. No generalizar la corrección antes de esa prueba.
+
+Enlaces al código:
+- https://github.com/zedhqx4/recvx-pc/blob/experiment/cnk-winding-trace/src/ps2/veronica/prog/ps2_NinjaCnk.c#L2458-L2627
+- https://github.com/zedhqx4/recvx-pc/blob/experiment/cnk-winding-trace/src/ps2/veronica/prog/ps2_Vu1Strip.c#L408-L520
