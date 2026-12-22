@@ -1782,7 +1782,6 @@ void Ps2AddPrim3DMod(unsigned long prim, void* dp, unsigned int num)
  * (otz) que implementaba el antiguo Ps2DrawOTagSub (retirado) no existe. Ademas ya no envuelve el dibujo con Ps2ZbuffOff()/Ps2ZbuffOn(). */
 void Ps2DrawOTag()
 {
-    pcPs2KickDiagFlush();
     pcRendererFlushTransparent();
     Ps2_current_texbreak = 1;
 }
