@@ -16,6 +16,7 @@
 #include "../../../ps2/veronica/prog/sdfunc.h"
 #include "../../../ps2/veronica/prog/main.h"
 #include "pc_renderer.h"
+#include "pc_prim.h"
 #include "pc_platform.h"
 #include "pc_uvtable.h"
 
@@ -938,7 +939,7 @@ static int pcOtCoarse(void)
 /* Ensambla los vertices en una lista respetando el kick (ADC) de la GS: el primitivo que cierra un vertice con kick no se
  * dibuja, pero el vertice sigue contando para los siguientes. Devuelve el numero de vertices de salida. */
 static unsigned int pcAssemblePrepared(const PcNativeVertex* v, const unsigned char* kick, unsigned int count,
-                                       unsigned int topology, PcNativeVertex* out)
+                                       unsigned int topology, PcNativeVertex* out, int reverse_winding)
 {
     unsigned int i, n = 0;
     switch (topology) {
@@ -951,15 +952,24 @@ static unsigned int pcAssemblePrepared(const PcNativeVertex* v, const unsigned c
     case 2: /* tira de lineas */
         for (i = 1; i < count; i++) if (!kick[i]) { out[n++] = v[i - 1]; out[n++] = v[i]; }
         break;
-    case 4: /* tira de triangulos: alternar winding como lo hace el GS / GL_TRIANGLE_STRIP */
+    case 4: /* strip: conserva la paridad alterna; opcionalmente invierte cada cara individual */
         for (i = 2; i < count; i++) if (!kick[i]) {
-            if (i & 1u) { out[n++] = v[i - 1]; out[n++] = v[i - 2]; }
-            else        { out[n++] = v[i - 2]; out[n++] = v[i - 1]; }
+            if (i & 1u) {
+                out[n++] = v[reverse_winding ? i - 2 : i - 1];
+                out[n++] = v[reverse_winding ? i - 1 : i - 2];
+            } else {
+                out[n++] = v[reverse_winding ? i - 1 : i - 2];
+                out[n++] = v[reverse_winding ? i - 2 : i - 1];
+            }
             out[n++] = v[i];
         }
         break;
-    case 5: /* abanico */
-        for (i = 2; i < count; i++) if (!kick[i]) { out[n++] = v[0]; out[n++] = v[i - 1]; out[n++] = v[i]; }
+    case 5: /* fan */
+        for (i = 2; i < count; i++) if (!kick[i]) {
+            out[n++] = v[reverse_winding ? i - 1 : 0];
+            out[n++] = v[reverse_winding ? 0 : i - 1];
+            out[n++] = v[i];
+        }
         break;
     case 6: /* sprite: 2 vertices = esquina y esquina opuesta; rectangulo alineado a los ejes (2 triangulos) */
         for (i = 1; i < count; i += 2) {
@@ -978,7 +988,11 @@ static unsigned int pcAssemblePrepared(const PcNativeVertex* v, const unsigned c
         }
         break;
     default: /* lista de triangulos */
-        for (i = 2; i < count; i += 3) if (!kick[i]) { out[n++] = v[i - 2]; out[n++] = v[i - 1]; out[n++] = v[i]; }
+        for (i = 2; i < count; i += 3) if (!kick[i]) {
+            out[n++] = v[reverse_winding ? i - 1 : i - 2];
+            out[n++] = v[reverse_winding ? i - 2 : i - 1];
+            out[n++] = v[i];
+        }
         break;
     }
     return n;
@@ -1250,6 +1264,9 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     unsigned int i, n, topology = PC_PRIM_TOPOLOGY(prim);
     int textured = (prim & PC_PRIM_TME) != 0;
     int blend = (prim & PC_PRIM_ABE) != 0;
+    int cnk_winding_test = (prim & PC_PRIM_PC_CNK_WINDING_CULL) != 0;
+    int reverse_winding = (prim & PC_PRIM_PC_CNK_WINDING_REVERSE) != 0;
+    uint64_t submit_trace_id = 0;
 
     assembled = (PcNativeVertex*)pcScratch(0, (size_t)count * 6u * sizeof(*assembled));
     if (assembled == NULL)
@@ -1276,24 +1293,25 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     state.fog = !mode->shadow_mask && (prim & PC_PRIM_FGE) != 0;
     /* espacio 1: el fragmento divide S/Q a mano; espacio 2 (homogeneo): la GPU ya interpola UV con correccion de perspectiva */
     state.texture_perspective = (screen_space == 1 || screen_space == 4) && (prim & PC_PRIM_FST) == 0;
-    state.cull_backfaces = 0;
+    state.cull_backfaces = cnk_winding_test;
 
     /* Full native boundary snapshot: after VU1_PRIM conversion, before any GL batching/queueing. */
     if (pcCnkLogActive()) {
-        const uint64_t trace_id = ++pc_cnk_pc_submit_sequence;
+        submit_trace_id = ++pc_cnk_pc_submit_sequence;
         unsigned int ti;
         pcCnkLog("PC_SUBMIT_BEGIN id=%" PRIu64 " model=%" PRIu64 " frame=%" PRIu64 " route=%s prim=0x%016" PRIX64 " topology=%u count=%u texture=%u size=(%.9g,%.9g) "
                  "screen_space=%d blend=%d textured=%d fog=%d ot_policy=%d ot_z=%.9g depth_test=%d depth_write=%d alpha_test=%d "
-                 "texture_function=%d texture_alpha=%d perspective=%d cull_backfaces=%d shadow_mask=%d source_normal_available=NO_VU1_PRIM_LAYOUT",
-                 (uint64_t)trace_id, pcCnkDiagCurrentModelId(), (uint64_t)pcRendererFrameNumber(),
+                 "texture_function=%d texture_alpha=%d perspective=%d cull_backfaces=%d cnk_winding_test=%d cnk_winding_reverse=%d shadow_mask=%d source_normal_available=NO_VU1_PRIM_LAYOUT",
+                 (uint64_t)submit_trace_id, pcCnkDiagCurrentModelId(), (uint64_t)pcRendererFrameNumber()
                  diag_route == 0 ? "VU1" : "EE", (uint64_t)prim, topology, count, texture,
                  tex_width, tex_height, screen_space, state.blend, state.textured, state.fog, (int)mode->ot,
                  state.ot_z, state.depth_test, state.depth_write, state.alpha_test,
-                 state.texture_function, state.texture_alpha, state.texture_perspective, state.cull_backfaces, mode->shadow_mask);
+                 state.texture_function, state.texture_alpha, state.texture_perspective, state.cull_backfaces,
+                  cnk_winding_test, reverse_winding, mode->shadow_mask);
         for (ti = 0; ti < count; ti++) {
             pcCnkLog("PC_SUBMIT_VERTEX id=%" PRIu64 " i=%u kick=%u source_kick=%u pc_clip_kick=%u gs_z=%.9g "
                      "pos=(%.9g,%.9g,%.9g) rgba=(%.9g,%.9g,%.9g,%.9g) uv=(%.9g,%.9g) q=%.9g fog=%.9g",
-                     (uint64_t)trace_id, ti, kick ? kick[ti] : 0,
+                     (uint64_t)submit_trace_id, ti, kick ? kick[ti] : 0,
                      source_kick ? source_kick[ti] : 0, clip_kick ? clip_kick[ti] : 0,
                      gs_z ? gs_z[ti] : -1.0f,
                      vertices[ti].x, vertices[ti].y, vertices[ti].z,
@@ -1320,7 +1338,7 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
                         (vertices[ib].y - vertices[ia].y) * (vertices[ic].x - vertices[ia].x);
                 pcCnkLog("PC_SUBMIT_TRIANGLE id=%" PRIu64 " tri=%u order=(%u,%u,%u) accepted=%d closing_kick=%u source_kick=%u pc_clip_kick=%u "
                          "face_normal_native=(%.9g,%.9g,%.9g) projected_signed_area2=%.9g",
-                         (uint64_t)trace_id, ti - 2u, ia, ib, ic,
+                         (uint64_t)submit_trace_id, ti - 2u, ia, ib, ic,
                          kick ? !kick[ti] : 1, kick ? kick[ti] : 0,
                          source_kick ? source_kick[ti] : 0, clip_kick ? clip_kick[ti] : 0,
                          nx, ny, nz, area2);
@@ -1336,12 +1354,12 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
                 float e2z = vertices[ic].z - vertices[ia].z;
                 pcCnkLog("PC_SUBMIT_TRIANGLE id=%" PRIu64 " tri=%u order=(%u,%u,%u) accepted=%d closing_kick=%u "
                          "face_normal_native=(%.9g,%.9g,%.9g)",
-                         (uint64_t)trace_id, (ti - 2u) / 3u, ia, ib, ic,
+                         (uint64_t)submit_trace_id, (ti - 2u) / 3u, ia, ib, ic,
                          kick ? !kick[ic] : 1, kick ? kick[ic] : 0,
                          e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x);
             }
         }
-        pcCnkLog("PC_SUBMIT_END id=%" PRIu64 "", (uint64_t)trace_id);
+        pcCnkLog("PC_SUBMIT_END id=%" PRIu64 "", (uint64_t)submit_trace_id);
     }
     if (!mode->shadow_mask)
         pcKickDiagRecord(vertices, count, topology, source_kick, clip_kick, kick, diag_route);
@@ -1375,6 +1393,37 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     }
 
     if (topology == 4) {
+        if (reverse_winding) {
+            unsigned int source_triangles = count >= 3 ? count - 2u : 0u;
+            unsigned int emitted_triangles = 0;
+            if (pcCnkLogActive())
+                pcCnkLog("PC_WINDING_REWRITE_BEGIN id=%" PRIu64 " model=%" PRIu64 " source_triangles=%u reverse=1",
+                         submit_trace_id, pcCnkDiagCurrentModelId(), source_triangles);
+            for (i = 2; i < count; i++) {
+                unsigned int ia, ib, ic = i;
+                if (i & 1u) { ia = i - 1u; ib = i - 2u; }
+                else        { ia = i - 2u; ib = i - 1u; }
+                if (kick && kick[i]) {
+                    if (pcCnkLogActive())
+                        pcCnkLog("PC_WINDING_REWRITE_TRIANGLE id=%" PRIu64 " source_tri=%u source_order=(%u,%u,%u) output=SKIPPED kick=%u",
+                                 submit_trace_id, i - 2u, ia, ib, ic, (unsigned)kick[i]);
+                    continue;
+                }
+                assembled[emitted_triangles * 3u + 0u] = vertices[ib];
+                assembled[emitted_triangles * 3u + 1u] = vertices[ia];
+                assembled[emitted_triangles * 3u + 2u] = vertices[ic];
+                if (pcCnkLogActive())
+                    pcCnkLog("PC_WINDING_REWRITE_TRIANGLE id=%" PRIu64 " source_tri=%u source_order=(%u,%u,%u) output_order=(%u,%u,%u)",
+                             submit_trace_id, i - 2u, ia, ib, ic, ib, ia, ic);
+                emitted_triangles++;
+            }
+            if (pcCnkLogActive())
+                pcCnkLog("PC_WINDING_REWRITE_END id=%" PRIu64 " emitted_triangles=%u output_vertices=%u topology=TRIANGLES cull_backfaces=1",
+                         submit_trace_id, emitted_triangles, emitted_triangles * 3u);
+            if (emitted_triangles != 0u)
+                pcRendererDrawTriangles(assembled, (int)(emitted_triangles * 3u), &state);
+            goto done;
+        }
         for (i = 2; i < count && !kick[i]; i++) { }
         if (i == count) {                    /* ningun kick: la tira se dibuja tal cual */
             pcRendererDrawTriangleStrip(vertices, (int)count, &state);
@@ -1382,7 +1431,7 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
         }
     }
 
-    n = pcAssemblePrepared(vertices, kick, count, topology, assembled);
+    n = pcAssemblePrepared(vertices, kick, count, topology, assembled, reverse_winding);
     if (n == 0)
         goto done;
     switch (topology) {
