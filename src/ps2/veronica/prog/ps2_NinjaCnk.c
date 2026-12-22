@@ -1659,6 +1659,9 @@ CHUNK_HEAD* njCnkCvVnPs2(CHUNK_HEAD* pCnk)
     PcCalcPointCtx ctx;
     uint32_t clip = 0;
     int n, i;
+    const float* pcDiagInput;
+    VU1_STRIP_BUF* pcDiagOutput;
+    unsigned int pcDiagStart;
     static unsigned int mask[5] = { 0, 0x88, 0xCC, 0xEE, 0xFF };
 
     lp = pNaCnkCrntLighting->pLightTop;
@@ -1725,6 +1728,9 @@ CHUNK_HEAD* njCnkCvVnPs2(CHUNK_HEAD* pCnk)
     fpCnk = (float*)&pCnk[1];
     fpCnk += 14;
     pBuffer = &pNaCnkVerBufTop[*(unsigned short*)&pCnk[0]];
+    pcDiagInput = fpCnk;
+    pcDiagOutput = pBuffer;
+    pcDiagStart = *(unsigned short*)&pCnk[0];
 
     njSetMatrixCN(pNaMatMatrixStuckPtr);
 
@@ -1745,6 +1751,18 @@ CHUNK_HEAD* njCnkCvVnPs2(CHUNK_HEAD* pCnk)
         if (n >= 2)
         {
             Vu0ClipFlag = clip;   /* con un solo vertice conserva el valor anterior, igual que el micro */
+        }
+        if (pcCnkLogActive()) {
+            for (i = 0; i < n; i++) {
+                const float* src = pcDiagInput + i * 8;
+                const VU1_STRIP_BUF* dst = &pcDiagOutput[i];
+                pcCnkLog("VLIST_VERTEX model=%llu format=CV_VN_PS2 chunk_vertex=%d vbuf_index=%u raw_position4=(%.9g,%.9g,%.9g,%.9g) raw_normal4=(%.9g,%.9g,%.9g,%.9g) "
+                         "vu1_pos=(%.9g,%.9g,%.9g) fog=%.9g screen=(%.9g,%.9g) iz=%.9g native_fNz=%.9g lighting=(%.9g,%.9g,%.9g)",
+                         (unsigned long long)pc_cnk_diag_current_model, i, pcDiagStart + (unsigned)i,
+                         src[0], src[1], src[2], src[3], src[4], src[5], src[6], src[7],
+                         dst->fVx, dst->fVy, dst->fVz, dst->fFog, dst->fSx, dst->fSy, dst->fIz, dst->fNz,
+                         dst->fIr, dst->fIg, dst->fIb);
+            }
         }
     }
 
