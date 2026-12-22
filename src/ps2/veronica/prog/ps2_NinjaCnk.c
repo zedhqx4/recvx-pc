@@ -695,8 +695,13 @@ void njCnkSetCurrentDrawMode(unsigned int ulMode)
 }
 
 // 99.55% matching
+/* PC: numero del modelo que se esta dibujando (sube en cada njCnkDrawModelLocal/Mod). cnk_back_push_scope=1 lo usa para saber si una tira de espaldas
+ * pertenece a un modelo que ya dibujo caras delanteras (cara interior de una pieza de doble capa) o es una lamina suelta (puerta vista por detras). */
+static unsigned int pcCnkModelSerial;
+
 int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel) 
 {
+    pcCnkModelSerial++;
     NJS_POINT3 Center;      
     float fRW, fRH;              
     float fSX, fSY;              
@@ -844,6 +849,7 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
 // 99.41% matching
 int njCnkDrawModelLocalMod(NJS_CNK_MODEL* pModel)
 {
+    pcCnkModelSerial++;
     NJS_POINT3 Center;      
     float fRW, fRH;              
     float fSX, fSY;              
@@ -1982,7 +1988,8 @@ static int pcCnkPlanN, pcCnkPlanMode[2], pcCnkPlanPush[2];
 static PcCnkStripFn pcCnkHwCull(PcCnkStripFn f, unsigned head, unsigned rev, const VU1_STRIP_BUF* s, int n)
 {
     extern int pcIniGetInt(const char* key, int def);
-    static int level = -1, push = 0;
+    static int level = -1, push = 0, scope = 0;
+    static unsigned int front_serial;           /* ultimo modelo en el que se dibujo una tira con triangulos delanteros */
     static int conv[2];                         /* 0 = sin decidir, +1 / -1 = convencion firme, 2 = no concluyente */
     static unsigned int total[2];               /* triangulos decisivos acumulados */
     static long score[2];                       /* +1 por triangulo cuyo giro coincide con "area>0 = delantero", -1 si no */
@@ -1995,9 +2002,11 @@ static PcCnkStripFn pcCnkHwCull(PcCnkStripFn f, unsigned head, unsigned rev, con
         level = pcIniGetInt("cnk_backcull", 0);
         push = pcIniGetInt("cnk_back_push", 0);
         if (push < 0) push = 0;
+        scope = pcIniGetInt("cnk_back_push_scope", 0);
         if (level >= 4) pcLog("cnk_backcull=%d: culling por orientacion (GL) %s; la convencion de giro se aprende de las normales", level,
                               level == 4 ? "en tiras opacas sin bandera 0x10" : "en todas las tiras opacas");
-        if (push > 0 && level < 4) pcLog("cnk_back_push=%d: los triangulos de espaldas (por giro, convencion aprendida de las normales) se alejan %.2f pasos de Z16; sin culling", push, push / 100.0f);
+        if (push > 0 && level < 4) pcLog("cnk_back_push=%d: los triangulos de espaldas (por giro, convencion aprendida de las normales) se alejan %.2f pasos de Z16; sin culling%s", push, push / 100.0f,
+                                         scope ? "; solo en modelos que ya dibujaron una tira con caras delanteras (cnk_back_push_scope=1)" : "");
     }
     if ((level < 4 && push <= 0) || n < 3) return f;
     if (f != vu1DrawTriangleStripOpaqueSingle && f != vu1DrawTriangleStripOpaqueDouble) return f;
@@ -2038,7 +2047,9 @@ static PcCnkStripFn pcCnkHwCull(PcCnkStripFn f, unsigned head, unsigned rev, con
             if (t & 1) area = -area;
             if ((area > 0.0f) == (conv[r] > 0)) nf++; else nb++;
         }
+        if (nf > 0) front_serial = pcCnkModelSerial;
         if (nb == 0) return f;
+        if (scope && front_serial != pcCnkModelSerial) return f;     /* lamina suelta: sin delanteras en este modelo, no hay empate que perder */
         pcCnkCullCount = n;
         if (nf == 0) { pcCnkPlanN = 1; pcCnkPlanMode[0] = 0; pcCnkPlanPush[0] = push; }
         else {
