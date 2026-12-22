@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <io.h>
 
@@ -71,6 +72,8 @@ static int pc_sdl_show_cursor(int toggle)
 
 static SDL_GLContext gl_context;
 static FILE* log_file;
+static FILE* kick_log_file;
+static char kick_log_path[1024];
 
 /* ------------------------------------------------------------------------------------------- */
 /* file output on a thread of its own: recvx.log and the input recording are written there, so a
@@ -84,7 +87,7 @@ typedef struct
     size_t len, cap;
 } OutQueue;
 
-static OutQueue out_q[2];   /* 0 = log, 1 = input recording */
+static OutQueue out_q[3];   /* 0 = log, 1 = input recording, 2 = kick diagnostic */
 static SDL_Mutex* out_lock;
 static SDL_Condition* out_wake;
 static int out_busy;
@@ -99,14 +102,14 @@ static int out_thread(void* param)
 
         SDL_LockMutex(out_lock);
 
-        while ((out_q[0].len == 0) && (out_q[1].len == 0))
+        while ((out_q[0].len == 0) && (out_q[1].len == 0) && (out_q[2].len == 0))
         {
             SDL_WaitCondition(out_wake, out_lock);
         }
 
         out_busy = 1;
 
-        for (i = 0; i < 2; i++)
+        for (i = 0; i < 3; i++)
         {
             OutQueue* q = &out_q[i];
 
@@ -174,6 +177,85 @@ static void out_write(int which, FILE* f, const char* text, size_t len)
     SDL_UnlockMutex(out_lock);
 }
 
+
+/* A separate numbered log is created on every launch; never truncate a previous diagnostic session. */
+void pcKickLogInit(void)
+{
+    char dir[1024], path[1200], header[512], stamp[80] = "unknown";
+    unsigned int index;
+    time_t now;
+    struct tm* local;
+    int n;
+
+    if (kick_log_file != NULL)
+        return;
+
+    pcPlatformExeDir(dir, (int)sizeof(dir));
+    {
+        size_t len = strlen(dir);
+        if (len > 0 && dir[len - 1] != '/' && dir[len - 1] != '\\\\')
+            strcat(dir, "/");
+    }
+
+    for (index = 1; index < 1000000u; index++) {
+        FILE* existing;
+        snprintf(path, sizeof(path), "%skick_%03u.log", dir, index);
+        existing = fopen(path, "rb");
+        if (existing != NULL) {
+            fclose(existing);
+            continue;
+        }
+        kick_log_file = fopen(path, "wb");
+        if (kick_log_file != NULL) {
+            strncpy(kick_log_path, path, sizeof(kick_log_path) - 1);
+            kick_log_path[sizeof(kick_log_path) - 1] = 0;
+            break;
+        }
+    }
+
+    if (kick_log_file == NULL)
+        return;
+
+    now = time(NULL);
+    local = localtime(&now);
+    if (local != NULL)
+        strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", local);
+
+    n = snprintf(header, sizeof(header),
+        "RECVX KICK / TOPOLOGY DIAGNOSTIC\\n"
+        "session_file=%s\\n"
+        "started_local=%s\\n"
+        "initial_state: O=1(original kick enabled) P=1(PC generated clip enabled) U=0(show original rejects) I=0(show PC-clip rejects)\\n"
+        "hotkeys: O toggle original kick | P toggle PC generated clip | U toggle original rejected-triangle wireframe | I toggle PC-clip rejected-triangle wireframe\\n"
+        "note: source kick and PC-generated clip are recorded independently; a triangle may carry both flags.\\n"
+        "frame records are emitted at Ps2DrawOTag; per-draw records are emitted only when a triangle carries a candidate flag.\\n\\n",
+        kick_log_path, stamp);
+    if (n > 0) {
+        if ((size_t)n >= sizeof(header)) n = (int)sizeof(header) - 1;
+        out_write(2, kick_log_file, header, (size_t)n);
+    }
+}
+
+void pcKickLog(const char* fmt, ...)
+{
+    char line[4096];
+    va_list ap;
+    int n;
+
+    if (kick_log_file == NULL)
+        return;
+
+    va_start(ap, fmt);
+    n = vsnprintf(line, sizeof(line) - 2, fmt, ap);
+    va_end(ap);
+    if (n < 0)
+        return;
+    if (n > (int)sizeof(line) - 2)
+        n = (int)sizeof(line) - 2;
+    line[n++] = '\\n';
+    out_write(2, kick_log_file, line, (size_t)n);
+}
+
 /* waits (at most 3 seconds) until everything queued is in the files: before exiting, and on crashes */
 void pcLogFlush(void)
 {
@@ -189,7 +271,7 @@ void pcLogFlush(void)
         int done;
 
         SDL_LockMutex(out_lock);
-        done = (out_q[0].len == 0) && (out_q[1].len == 0) && !out_busy;
+        done = (out_q[0].len == 0) && (out_q[1].len == 0) && (out_q[2].len == 0) && !out_busy;
         SDL_UnlockMutex(out_lock);
 
         if (done)
@@ -774,6 +856,7 @@ static void save_window(void)
 
 void pcVideoInit(void)
 {
+    pcKickLogInit();
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL;
     int x = SDL_WINDOWPOS_CENTERED, y = SDL_WINDOWPOS_CENTERED;
 
@@ -1086,12 +1169,46 @@ int pcVideoPumpEvents(void)
         }
 
         /* El ajuste de imagen tiene la primera opcion: con ambos modos activos, el 2 del teclado numerico es brillo (el 2 de la fila superior sigue siendo rango RGB). */
-        if (pc_image_adjustment_handle_event(&ev) || pc_rgb_range_handle_event(&ev))
+        if (pc_image_adjustment_handle_event(&ev) || pc_rgb_range_handle_event(&ev) || pc_kick_diag_handle_event(&ev))
         {
             continue;
         }
 
-        /* the mouse is not used by the game: it hides after 2 seconds without moving */
+        
+/* Experimental primitive-topology diagnostic. These keys are deliberately consumed so they never reach game input. */
+static int pc_kick_diag_handle_event(const SDL_Event* ev)
+{
+    int option = -1;
+    char notice[160];
+    int original, pc_clip, show_original, show_pc_clip;
+
+    if (ev->type != SDL_EVENT_KEY_DOWN && ev->type != SDL_EVENT_KEY_UP)
+        return 0;
+
+    switch (ev->key.scancode) {
+    case SDL_SCANCODE_O: option = 0; break;
+    case SDL_SCANCODE_P: option = 1; break;
+    case SDL_SCANCODE_U: option = 2; break;
+    case SDL_SCANCODE_I: option = 3; break;
+    default: return 0;
+    }
+
+    if (ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat) {
+        const int value = pcPs2KickDiagToggle(option);
+        pcPs2KickDiagGet(&original, &pc_clip, &show_original, &show_pc_clip);
+        pcKickLog("HOTKEY frame=%llu key=%c value=%d state O=%d P=%d U=%d I=%d",
+                  (unsigned long long)pcRendererFrameNumber(),
+                  option == 0 ? 'O' : option == 1 ? 'P' : option == 2 ? 'U' : 'I',
+                  value, original, pc_clip, show_original, show_pc_clip);
+        snprintf(notice, sizeof(notice), "KICK O:%s P:%s U:%s I:%s",
+                 original ? "ON" : "OFF", pc_clip ? "ON" : "OFF",
+                 show_original ? "ON" : "OFF", show_pc_clip ? "ON" : "OFF");
+        title_notice_show(notice);
+    }
+    return 1;
+}
+
+/* the mouse is not used by the game: it hides after 2 seconds without moving */
         if (ev.type == SDL_EVENT_MOUSE_MOTION)
         {
             last_mouse_move = SDL_GetTicks();
