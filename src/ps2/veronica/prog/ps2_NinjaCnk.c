@@ -1856,12 +1856,20 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
     unsigned short usNext;  
     unsigned short usPoly;  
     float fNormal;          
+    unsigned int pcPolyIndex;
+    unsigned short pcIndex0, pcIndex1, pcIndex2;
+    unsigned short pcExtra0, pcExtra1, pcExtra2;
     void *dp; // not from the debugging symbols
 
     uspCnk = (unsigned short*)&pCnk[1];
     
     usNext = (*uspCnk >> 14) & 0x3;
     usPoly = *uspCnk & 0x3FFF;
+    pcPolyIndex = 0;
+    if (pcCnkLogActive())
+        pcCnkLog("POLYLIST_BEGIN model=%llu stage=CO_P3 primitive_count=%u usNext=%u raw_header=0x%04X clip_face=%d",
+                 (unsigned long long)pc_cnk_diag_current_model, (unsigned)usPoly, (unsigned)usNext,
+                 (unsigned)*uspCnk, lCnkModClipFace);
 
     uspCnk++;
 
@@ -1871,7 +1879,8 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
         {
             pP = (CNK_PRIM_BUF*)NaCnkStrBufTop;
 
-            pV0 = &pNaCnkVerBufTop[*uspCnk++];
+            pcIndex0 = *uspCnk++;
+            pV0 = &pNaCnkVerBufTop[pcIndex0];
             
             pP->fQ = pV0->fIz;
             
@@ -1906,7 +1915,8 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
                 Ps2_shadow_vec[3] = pP->fY;
             }
 
-            pV1 = &pNaCnkVerBufTop[*uspCnk++];
+            pcIndex1 = *uspCnk++;
+            pV1 = &pNaCnkVerBufTop[pcIndex1];
 
             pP++;
             
@@ -1943,7 +1953,8 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
                 Ps2_shadow_vec[3] = pP->fY;
             }
 
-            pV2 = &pNaCnkVerBufTop[*uspCnk++];
+            pcIndex2 = *uspCnk++;
+            pV2 = &pNaCnkVerBufTop[pcIndex2];
             
             pP++;
             
@@ -2002,6 +2013,23 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
                 pP->ulKick = 0;
             }
 
+            if (pcCnkLogActive()) {
+                pcCnkDiagLogTriangle("CO_P3", 0, pcPolyIndex, pcIndex0, pcIndex1, pcIndex2, pV0, pV1, pV2);
+                pcExtra0 = (usNext > 0) ? uspCnk[0] : 0;
+                pcExtra1 = (usNext > 1) ? uspCnk[1] : 0;
+                pcExtra2 = (usNext > 2) ? uspCnk[2] : 0;
+                pcCnkLog("CNK_FACE_LIST model=%llu stage=CO_P3 polygon=%u indices=(%u,%u,%u) raw_area_expression=%.9g clip_face=%d kick=%u "
+                         "screen=(%.9g,%.9g)(%.9g,%.9g)(%.9g,%.9g) prim_q=(%.9g,%.9g,%.9g) "
+                         "prim_rgba=(%.9g,%.9g,%.9g,%.9g) prim_xyzf=(%.9g,%.9g,%.9g,%.9g) skip_count=%u skip_words=(0x%04X,0x%04X,0x%04X)",
+                         (unsigned long long)pc_cnk_diag_current_model, pcPolyIndex, pcIndex0, pcIndex1, pcIndex2,
+                         fNormal, lCnkModClipFace, pP->ulKick,
+                         pV0->fSx, pV0->fSy, pV1->fSx, pV1->fSy, pV2->fSx, pV2->fSy,
+                         pV0->fIz, pV1->fIz, pV2->fIz,
+                         pP[-2].fR, pP[-2].fG, pP[-2].fB, pP[-2].fA,
+                         pP[-2].fX, pP[-2].fY, pP[-2].fZ, pP[-2].fF,
+                         (unsigned)usNext, pcExtra0, pcExtra1, pcExtra2);
+            }
+            pcPolyIndex++;
             uspCnk += usNext;
 
             Ps2AddPrim3DMod(PC_PRIM_SET_TOPOLOGY(PC_PRIM_TRIANGLE) | PC_PRIM_ABE | PC_PRIM_CTXT, dp = NaCnkStrBufTop, 3);
@@ -2011,6 +2039,10 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
     }
 
     Ps2_shadow_fog = pV2->fFog;
+    if (pcCnkLogActive())
+        pcCnkLog("POLYLIST_END model=%llu stage=CO_P3 polygons=%u next_offset=%td",
+                 (unsigned long long)pc_cnk_diag_current_model, pcPolyIndex,
+                 (const unsigned char*)uspCnk - (const unsigned char*)pCnk);
 
     return (CHUNK_HEAD*)uspCnk;
 }
