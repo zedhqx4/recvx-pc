@@ -728,7 +728,7 @@ void pcRendererBeginFrame(void)
     if (debug_magenta < 0) { const char* e = getenv("RECVX_CLEAR_DEBUG"); debug_magenta = (e && *e && *e != '0'); }
     if (pcLogDebug() && frame_number % 120 == 0) {
         /* A frame with 0 draws means the problem is before the renderer; >0 means it is in the renderer. */
-        pcLog("native renderer: last frame draws=%u (GL batches=%u) (2D/screen-space=%u) vertices=%u queued_blend=%u",
+        pcLog("native renderer: last frame draws=%u (GL batches=%u) (2D/screen-space=%u) vertices=%u queued_OT=%u",
               stat_immediate, stat_batches, stat_screen_space, stat_vertices, stat_queued);
     }
     if (pcLogDebug() && frame_number % 120 == 0 && alpha_histogram_used) {
@@ -1373,8 +1373,9 @@ static void queue_transparent(const PcNativeVertex* vertices, int count, const P
     capture_frame_state(&item->frame);
     item->topology = topology;
     item->sequence = transparent_sequence++;
-    /* Clave del OT original (Ps2AddOT): bucket = (int)sz >> 4 (0..4095), sz = Z de la GS del ULTIMO vertice, mayor = mas cerca.
-     * Se pinta de bucket menor (lejos) a mayor (cerca); dentro de un bucket, por orden de envio. */
+    /* Clave del OT: los envios PS2 con ot_z_valid proporcionan su Z GS (media, fija, por triangulo o prioridad 2D).
+     * Solo los items heredados sin clave explicita usan el ultimo vertice como respaldo. bucket = (int)Z >> 4:
+     * 0 = mas lejos, 4095 = mas cerca; dentro de cada bucket se conserva el orden de envio. */
     {
         float sz = 0.0f;
         if (state->ot_z_valid) sz = state->ot_z;
@@ -1486,7 +1487,8 @@ void pcRendererDrawScreenTriangles(const PcNativeVertex* v, int n, const PcNativ
     draw(v, n, &ss, GL_TRIANGLES);
 }
 
-/* Vacia la cola de primitivos con ABE en el orden del OT (bucket de Z de mayor a menor distancia, despues orden de envio).
+/* Vacia la cola del OT en orden de Z (bucket de mayor a menor distancia, despues orden de envio).
+ * En cpu_ot_test tambien contiene geometria 3D opaca, no solo primitivos con ABE.
  *
  * una pasada  (Ps2DrawOTag):  Ps2ZbuffOff = TEST_1 con ZTE=1 GEQUAL, escritura de Z enmascarada.
  * dos pasadas (Ps2DrawOTagI): la GS recorria el OT dos veces, con otro TEST_1 cada vez:
