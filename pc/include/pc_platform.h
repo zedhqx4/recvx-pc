@@ -7,6 +7,11 @@ void pcLog(const char* fmt, ...);
 /* Dedicated, non-overwriting geometry diagnostic log: kick_###.log, one file per launch. */
 void pcKickLogInit(void);
 void pcKickLog(const char* fmt, ...);
+/* Standalone one-frame CNK/model trace: F6 starts; renderer present closes it. */
+void pcCnkLogStart(void);
+int pcCnkLogActive(void);
+void pcCnkLog(const char* fmt, ...);
+void pcCnkLogEnd(void);
 /* Runtime controls for the PS2 primitive kick/PC clipping diagnostic: O, P, U, I. */
 int pcPs2KickDiagToggle(int option);
 void pcPs2KickDiagGet(int* original, int* pc_clip, int* show_original, int* show_pc_clip);
