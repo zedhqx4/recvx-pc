@@ -2322,10 +2322,10 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
         usCnt = usMax = usClip ? ~pcRawLen + 1 : pcRawLen;
         pcStreamIndex = 0;
         if (pcCnkLogActive())
-            pcCnkLog("STRIP_BEGIN model=%" PRIu64 " stage=CS strip=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u decoded_vertex_count=%u usNext=%u chunk_headbits=0x%02X draw_mode=%d colorcalc=%u ulType=0x%lx single_route=%d trans_single_route=%d",
+            pcCnkLog("STRIP_BEGIN model=%" PRIu64 " stage=CS strip=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u decoded_vertex_count=%u usNext=%u chunk_headbits=0x%02X draw_mode=%d colorcalc=%u ulType=0x%" PRIx64 " single_route=%d trans_single_route=%d",
                      (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcRawLen, (int)(int16_t)pcRawLen, (unsigned)(pcRawLen >> 15),
                      (unsigned)usMax, (unsigned)usNext, (unsigned)pCnk->ucHeadBits,
-                     (int)((ulMode & 0x18) | ulCnkCurrentDrawMode), (unsigned)usColorCalc2, ulType,
+                     (int)((ulMode & 0x18) | ulCnkCurrentDrawMode), (unsigned)usColorCalc2, (uint64_t)ulType,
                      pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle);
         
         uspCnk++;
@@ -2535,9 +2535,9 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
             usNum = (usClip != 0) ? ~pcRawLen + 1 : pcRawLen;
             pcPassNo = 0;
             if (pcCnkLogActive())
-                pcCnkLog("STRIP_BEGIN model=%" PRIu64 " stage=CS_UVH strip=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u decoded_vertex_count=%u flags=0x%02X ulType=0x%lx colorcalc=%u",
+                pcCnkLog("STRIP_BEGIN model=%" PRIu64 " stage=CS_UVH strip=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u decoded_vertex_count=%u flags=0x%02X ulType=0x%" PRIx64 " colorcalc=%u",
                          (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcRawLen,
-                         (int)(int16_t)pcRawLen, (unsigned)(pcRawLen >> 15), (unsigned)usNum, (unsigned)ucFlag, ulType, (unsigned)usColorCalc);
+                         (int)(int16_t)pcRawLen, (unsigned)(pcRawLen >> 15), (unsigned)usNum, (unsigned)ucFlag, (uint64_t)ulType, (unsigned)usColorCalc);
             
             uspCnk++;
             
@@ -2707,9 +2707,9 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
             usNum = (usClip != 0) ? ~pcRawLen + 1 : pcRawLen;
             pcPassNo = 0;
             if (pcCnkLogActive())
-                pcCnkLog("STRIP_BEGIN model=%" PRIu64 " stage=CS_UVN strip=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u decoded_vertex_count=%u flags=0x%02X ulType=0x%lx colorcalc=%u",
+                pcCnkLog("STRIP_BEGIN model=%" PRIu64 " stage=CS_UVN strip=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u decoded_vertex_count=%u flags=0x%02X ulType=0x%" PRIx64 " colorcalc=%u",
                          (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcRawLen,
-                         (int)(int16_t)pcRawLen, (unsigned)(pcRawLen >> 15), (unsigned)usNum, (unsigned)ucFlag, ulType, (unsigned)usColorCalc);
+                         (int)(int16_t)pcRawLen, (unsigned)(pcRawLen >> 15), (unsigned)usNum, (unsigned)ucFlag, (uint64_t)ulType, (unsigned)usColorCalc);
             
             uspCnk++;
             
