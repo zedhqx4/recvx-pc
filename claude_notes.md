@@ -1026,3 +1026,42 @@ En `vu1DrawTriangleStripOpaqueDouble()`:
 - `pc/src/pc_platform.c`: el mapa de teclas O/P/U/I está documentado en el encabezado de `kick_###.log` y en `pc_kick_diag_handle_event()`.
 
 **Estado:** diagnóstico estático confirmado por el código; la interpretación de la captura visual concreta sigue pendiente. No se modificó código ejecutable ni se realizó build.
+
+## 2026-12-22 - Prueba B: aislar GL back-face culling sin tocar winding ni clipping
+
+### Rama y base
+- Rama: `experiment/cnk-winding-backface-toggle`.
+- Base exacta: `7c6454555cc58e5a0de5753d105e5137533c1e70` (`experiment/cnk-winding-flag-test)).
+- Esta rama añade un control runtime para comparar el back-face culling experimental. No modifica la rama `experiment/cnk-winding-flag-test` ni otras ramas de trabajo.
+
+### Qué hace B
+- **B=ON** (estado inicial): conserva el comportamiento anterior, `state.cull_backfaces=1` para los submits que llevan `PC_PRIM_PC_CNK_WINDING_CULL`.
+- **B=OFF**: pone `state.cull_backfaces=0` exclusivamente para esos submits CNK marcados.
+- El bit 15 y `PC_PRIM_PC_CNK_WINDING_REVERSE` siguen funcionando igual en ambos estados. No se desactiva ni altera la reescritura de winding.
+- O, P, U e I no cambian. Tampoco se cambia `ulKick`, el outcode/historial PC, los planos de scissor, `DrawScissorPolygonOpaque2()`, matrices, `glFrontFace()` ni el orden de geometría.
+- El gate B afecta al estado GL de los draws que llevan el marcador experimental; no cambia el estado global de otras primitivas del juego.
+- La metadata del marcador se conserva al convertir el polígono generado por scissor en triangle fan, por lo que B también permite comprobar el efecto del culling sobre esa geometría de reemplazo.
+
+### Controles y diagnóstico
+- O: kick original de VU1.
+- P: heurística adicional de clipping del port PC.
+- U/I: contornos de los triángulos marcados por O/P.
+- **B: OpenGL back-face culling en los draws CNK del experimento.**
+- La tecla B se consume en el handler de diagnóstico y no se envía al juego.
+- El aviso en pantalla muestra `CNK BACKFACE CULL: ON/OFF`; `kick_###.log` registra B en `HOTKEY` y en los resúmenes `FRAME`.
+- `PC_SUBMIT_BEGIN` informa tanto `cull_backfaces` (estado efectivo) como `cnk_winding_cull_enabled` (toggle B). `PC_WINDING_REWRITE_END` también registra el estado efectivo, no un valor fijo.
+
+### Prueba runtime solicitada
+1. Cargar la misma escena y mantener **O=ON, P=OFF, U=OFF, I=OFF**.
+2. Observar el área afectada con **B=ON**.
+3. Sin cambiar de escena ni de cámara, pulsar **B** para pasar a **B=OFF**.
+4. Comprobar si reaparece la cara que faltaba. Volver a pulsar B para comparar ON/OFF en el mismo encuadre.
+5. Reportar si la cara aparece solo con B=OFF, si no cambia, o si cambia otra geometría.
+
+### Interpretación
+- Si la cara reaparece al apagar B, el back-face culling experimental está descartando esa cara; el resultado no demostraría por sí solo que la orientación del bit 15 esté mal, pero sí que el culling GL es el mecanismo inmediato de desaparición.
+- Si la cara no reaparece, esta prueba descarta B como causa inmediata de ese síntoma en esa escena. Entonces retomamos la hipótesis del usuario sobre clipping/kick, separando O del filtro P y sin tocar todavía los límites.
+- Esta prueba no demuestra ni corrige el comportamiento del clipping original. Es solo un aislamiento A/B del estado GL de culling.
+
+**Estado:** cambios de código y documentación enviados a la rama de prueba. No se compiló, no se ejecutó el juego y no hay resultado runtime todavía.
+
