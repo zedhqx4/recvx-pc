@@ -13,9 +13,10 @@ void pcCnkLogBeginFrame(void);
 int pcCnkLogActive(void);
 void pcCnkLog(const char* fmt, ...);
 void pcCnkLogEnd(void);
-/* Runtime controls for the PS2 primitive kick/PC clipping diagnostic: O, P, U, I. */
+/* Runtime controls: O/P/U/I for kick diagnostics; B toggles CNK back-face culling only. */
 int pcPs2KickDiagToggle(int option);
-void pcPs2KickDiagGet(int* original, int* pc_clip, int* show_original, int* show_pc_clip);
+void pcPs2KickDiagGet(int* original, int* pc_clip, int* show_original, int* show_pc_clip,
+                      int* cnk_winding_cull);
 void pcPs2KickDiagFlush(void); /* one summary after each presented frame */
 void pcLogFlush(void);
 int pcPerfOn(void);      /* INI perf_log=1 */
