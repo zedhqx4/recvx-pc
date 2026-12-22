@@ -12,6 +12,7 @@
 #include "../../../../pc/include/pc_game_profile.h"
 #include <emmintrin.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include "../../../../pc/include/pc_vu.h"
 #include "../../../../pc/include/pc_calcpoint.h"
 #include "../../../../pc/include/pc_clip.h"
@@ -33,6 +34,121 @@ static void pcCnkCount(unsigned int verts, int culled)
     }
 }
 #define PC_CNK_COUNT(verts, culled) do { if (pcGameProfileEnabled()) pcCnkCount((verts), (culled)); } while (0)
+
+/* --------------------------------------------------------------------------------------
+ * Standalone CNK model trace. This code is strictly observational: it never changes
+ * chunk bytes, indices, normals, kick flags, strip topology, or render state.
+ * F6 opens one capture; pcRendererPresent closes it after native queues are submitted.
+ */
+static uint64_t pc_cnk_diag_model_sequence;
+static uint64_t pc_cnk_diag_current_model;
+
+static const char* pcCnkDiagChunkName(unsigned int type)
+{
+    switch (type) {
+    case 0x00: return "CN";
+    case 0x08: return "CT_TID";
+    case 0x20: return "CV_SH";
+    case 0x21: return "CV_VN_SH";
+    case 0x22: return "CV";
+    case 0x23: return "CV_D8";
+    case 0x28: return "CV_IN";
+    case 0x29: return "CV_VN";
+    case 0x2A: return "CV_VN_D8";
+    case 0x33: return "CV_VN_PS2";
+    case 0x38: return "CO_P3";
+    case 0x39: return "CO_P4";
+    case 0x3A: return "CO_ST";
+    case 0x40: return "CS";
+    case 0x41: return "CS_UVN";
+    case 0x42: return "CS_UVH";
+    case 0xFF: return "END";
+    default: return "OTHER";
+    }
+}
+
+static void pcCnkDiagDumpChunk(const char* list, unsigned int chunk_index,
+                               const CHUNK_HEAD* start, const CHUNK_HEAD* end)
+{
+    const unsigned char* bytes = (const unsigned char*)start;
+    size_t size, offset;
+    if (!pcCnkLogActive() || start == NULL || end == NULL || (uintptr_t)end < (uintptr_t)start)
+        return;
+    size = (size_t)((uintptr_t)end - (uintptr_t)start);
+    pcCnkLog("CHUNK list=%s model=%llu chunk=%u type=0x%02X name=%s headbits=0x%02X size16=%u begin=%p end=%p consumed=%zu",
+             list, (unsigned long long)pc_cnk_diag_current_model, chunk_index,
+             start->ucType, pcCnkDiagChunkName(start->ucType), start->ucHeadBits,
+             (unsigned)start->usSize, (const void*)start, (const void*)end, size);
+    for (offset = 0; offset < size; offset += 16) {
+        char hex[16 * 3 + 1];
+        size_t k, count = size - offset;
+        if (count > 16) count = 16;
+        for (k = 0; k < count; k++)
+            snprintf(hex + k * 3, sizeof(hex) - k * 3, "%02X ", bytes[offset + k]);
+        if (count == 0) hex[0] = 0;
+        else hex[count * 3 - 1] = 0;
+        pcCnkLog("CHUNK_RAW list=%s model=%llu chunk=%u offset=0x%zx bytes=%s",
+                 list, (unsigned long long)pc_cnk_diag_current_model, chunk_index, offset, hex);
+    }
+}
+
+static void pcCnkDiagModelBegin(NJS_CNK_MODEL* model)
+{
+    int row;
+    if (!pcCnkLogActive() || model == NULL)
+        return;
+    pc_cnk_diag_current_model = ++pc_cnk_diag_model_sequence;
+    pcCnkLog("MODEL_BEGIN id=%llu ptr=%p center=(%.9g,%.9g,%.9g) radius=%.9g vlist=%p plist=%p draw_mode=%u model_clip=%u const_attr=%u const_material=%u clip_face=%d",
+             (unsigned long long)pc_cnk_diag_current_model, (void*)model,
+             model->center.x, model->center.y, model->center.z, model->r,
+             model->vlist, model->plist, ulCnkCurrentDrawMode,
+             ulNaCnkFlagModelClip, ulNaCnkFlagConstAttr, ulNaCnkFlagConstMaterial, lCnkModClipFace);
+    for (row = 0; row < 4; row++) {
+        const float* m = pNaMatMatrixStuckPtr[0];
+        pcCnkLog("MODEL_MATRIX id=%llu row=%d values=(%.9g,%.9g,%.9g,%.9g)",
+                 (unsigned long long)pc_cnk_diag_current_model, row,
+                 m[row], m[4 + row], m[8 + row], m[12 + row]);
+    }
+}
+
+static void pcCnkDiagModelEnd(const char* result)
+{
+    if (pcCnkLogActive())
+        pcCnkLog("MODEL_END id=%llu result=%s", (unsigned long long)pc_cnk_diag_current_model, result);
+}
+
+static void pcCnkDiagLogVuVertex(const char* stage, unsigned int strip, unsigned int pass,
+                                 unsigned int stream_index, unsigned int source_index,
+                                 unsigned int raw_u, unsigned int raw_v, const VU1_STRIP_BUF* v)
+{
+    if (!pcCnkLogActive() || v == NULL) return;
+    pcCnkLog("CNK_VERTEX stage=%s model=%llu strip=%u pass=%u stream=%u source_index=%u raw_uv=(0x%04X,0x%04X) "
+             "uv=(%.9g,%.9g) rgba_i=(%.9g,%.9g,%.9g,%.9g) pos=(%.9g,%.9g,%.9g) fog=%.9g "
+             "screen=(%.9g,%.9g) iz=%.9g nz=%.9g",
+             stage, (unsigned long long)pc_cnk_diag_current_model, strip, pass, stream_index, source_index,
+             raw_u & 0xFFFFu, raw_v & 0xFFFFu, v->fU, v->fV,
+             v->fIr, v->fIg, v->fIb, v->fA, v->fVx, v->fVy, v->fVz, v->fFog,
+             v->fSx, v->fSy, v->fIz, v->fNz);
+}
+
+static void pcCnkDiagLogTriangle(const char* stage, unsigned int strip, unsigned int tri,
+                                 unsigned int ia, unsigned int ib, unsigned int ic,
+                                 const VU1_STRIP_BUF* a, const VU1_STRIP_BUF* b, const VU1_STRIP_BUF* c)
+{
+    float e1x, e1y, e1z, e2x, e2y, e2z, nx, ny, nz, area2;
+    if (!pcCnkLogActive() || a == NULL || b == NULL || c == NULL) return;
+    e1x = b->fVx - a->fVx; e1y = b->fVy - a->fVy; e1z = b->fVz - a->fVz;
+    e2x = c->fVx - a->fVx; e2y = c->fVy - a->fVy; e2z = c->fVz - a->fVz;
+    nx = e1y * e2z - e1z * e2y;
+    ny = e1z * e2x - e1x * e2z;
+    nz = e1x * e2y - e1y * e2x;
+    area2 = (b->fSx - a->fSx) * (c->fSy - a->fSy) - (b->fSy - a->fSy) * (c->fSx - a->fSx);
+    pcCnkLog("CNK_TRIANGLE stage=%s model=%llu strip=%u tri=%u order=(%u,%u,%u) "
+             "face_normal=(%.9g,%.9g,%.9g) projected_signed_area2=%.9g "
+             "A=(%.9g,%.9g,%.9g) B=(%.9g,%.9g,%.9g) C=(%.9g,%.9g,%.9g)",
+             stage, (unsigned long long)pc_cnk_diag_current_model, strip, tri, ia, ib, ic,
+             nx, ny, nz, area2, a->fVx, a->fVy, a->fVz, b->fVx, b->fVy, b->fVz, c->fVx, c->fVy, c->fVz);
+}
 
 static VU1_STRIP_BUF* pNaCnkVerBufTop;
 static int iNaCnkVerBufMax;
