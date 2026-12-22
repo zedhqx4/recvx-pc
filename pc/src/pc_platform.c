@@ -308,7 +308,7 @@ int pcCnkLogStart(void)
     pcPlatformExeDir(dir, (int)sizeof(dir));
     {
         size_t len = strlen(dir);
-        if (len > 0 && dir[len - 1] != '/' && dir[len - 1] != '\\\\') {
+        if (len > 0 && dir[len - 1] != '/' && dir[len - 1] != '\\') {
             if (len + 2 >= sizeof(dir)) return 0;
             strcat(dir, "/");
         }
@@ -334,18 +334,18 @@ int pcCnkLogStart(void)
     request_frame = (unsigned long long)pcRendererFrameNumber();
     capture_frame = request_frame + 1u;
     n = snprintf(header, sizeof(header),
-        "RECVX CNK MODEL TRACE\\n"
-        "schema=2\\n"
-        "file=%s\\n"
-        "started_local=%s\\n"
-        "source_branch=experiment/cnk-winding-trace\\n"
-        "source_base=67d227ad4944e7841c8f44af0e440af05f20da7c\\n"
-        "capture=one complete rendered frame; activates at next pcRendererBeginFrame after F6\\n"
-        "scope=runtime model data; raw VLIST/PLIST chunk bytes plus parsed/conversion/render stages where instrumented\\n"
-        "no_geometry_changes=1\\n"
-        "records_are_unlimited=1\\n"
-        "columns use hexadecimal bytes for exact source representation\\n"
-        "CAPTURE_ARMED after_frame=%llu expected_capture_frame=%llu trigger=F6\\n\\n",
+        "RECVX CNK MODEL TRACE\n"
+        "schema=2\n"
+        "file=%s\n"
+        "started_local=%s\n"
+        "source_branch=experiment/cnk-winding-trace\n"
+        "source_base=67d227ad4944e7841c8f44af0e440af05f20da7c\n"
+        "capture=one complete rendered frame; activates at next pcRendererBeginFrame after F6\n"
+        "scope=runtime model data; raw VLIST/PLIST chunk bytes plus parsed/conversion/render stages where instrumented\n"
+        "no_geometry_changes=1\n"
+        "records_are_unlimited=1\n"
+        "columns use hexadecimal bytes for exact source representation\n"
+        "CAPTURE_ARMED after_frame=%llu expected_capture_frame=%llu trigger=F6\n\n",
         cnk_log_path, stamp, request_frame, capture_frame);
     if (n < 0) {
         fclose(cnk_log_file);
@@ -385,7 +385,7 @@ void pcCnkLog(const char* fmt, ...)
     va_end(ap);
     if (n < 0) return;
     if (n > (int)sizeof(line) - 2) n = (int)sizeof(line) - 2;
-    line[n++] = '\\n';
+    line[n++] = '\n';
     out_write(3, cnk_log_file, line, (size_t)n);
 }
 
