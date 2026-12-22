@@ -45,6 +45,8 @@ static unsigned long long pc_kick_stats_frame;
 static int pc_kick_stats_valid;
 static unsigned int pc_kick_detail_lines;
 static int pc_kick_detail_limit_logged;
+static int pc_kick_frame_original_enabled, pc_kick_frame_pc_clip_enabled;
+static int pc_kick_frame_show_original, pc_kick_frame_show_pc_clip;
 
 int pcPs2KickDiagToggle(int option)
 {
@@ -77,7 +79,8 @@ void pcPs2KickDiagFlush(void)
               "VU1 draws=%llu verts=%llu tris=%llu src=%llu pc=%llu both=%llu O_rej=%llu P_rej=%llu reject=%llu kept=%llu wireU=%llu wireI=%llu | "
               "EE draws=%llu verts=%llu tris=%llu src=%llu pc=%llu both=%llu O_rej=%llu P_rej=%llu reject=%llu kept=%llu wireU=%llu wireI=%llu",
               pc_kick_stats_frame, ++pc_kick_flush_sequence,
-              pc_kick_original_enabled, pc_kick_pc_clip_enabled, pc_kick_show_original, pc_kick_show_pc_clip,
+              pc_kick_frame_original_enabled, pc_kick_frame_pc_clip_enabled,
+              pc_kick_frame_show_original, pc_kick_frame_show_pc_clip,
               pc_kick_stats[0].submissions, pc_kick_stats[0].vertices, pc_kick_stats[0].triangles,
               pc_kick_stats[0].source_flags, pc_kick_stats[0].pc_clip_flags, pc_kick_stats[0].both_flags,
               pc_kick_stats[0].source_rejected, pc_kick_stats[0].pc_clip_rejected,
@@ -1100,6 +1103,10 @@ static void pcKickDiagRecord(const PcNativeVertex* v, unsigned int count, unsign
     if (!pc_kick_stats_valid) {
         pc_kick_stats_valid = 1;
         pc_kick_stats_frame = frame;
+        pc_kick_frame_original_enabled = pc_kick_original_enabled;
+        pc_kick_frame_pc_clip_enabled = pc_kick_pc_clip_enabled;
+        pc_kick_frame_show_original = pc_kick_show_original;
+        pc_kick_frame_show_pc_clip = pc_kick_show_pc_clip;
     }
 
     s->submissions++;
