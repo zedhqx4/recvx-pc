@@ -364,12 +364,14 @@ typedef struct {
     GLuint fbo, program;
     int vw, vh;
     int depth_test, depth_mask, blend, cull, scissor;
+    int zq;
     int premult;
     GLenum eq, src, dst;
     float fix;
     int sc[4];
 } GlShadow;
 static GlShadow gls;
+static GLint loc_zquant = -1;   /* uniforme uZQuant: por dibujo, un depth_push < 0 pide profundidad exacta para ese dibujo (cnk_back_exact) */
 static void gl_shadow_invalidate(void) { gls.valid = 0; }
 static unsigned stat_batches;
 static void batch_flush(void);   /* agrupacion de draws inmediatos, mas abajo */
@@ -557,6 +559,7 @@ int pcRendererInit(int width, int height)
         glUniform1i(glGetUniformLocation(program, "uGsIntFog"), gs_int_fog);
         glUniform1i(glGetUniformLocation(program, "uZFloat"), z_float);
         glUniform1i(glGetUniformLocation(program, "uZQuant"), z_quant);
+        loc_zquant = glGetUniformLocation(program, "uZQuant");
         glUniform1i(glGetUniformLocation(program, "uDepthExact"), depth_exact);
         glUniform1f(glGetUniformLocation(program, "uZQuantScale"), (float)((1u << z_quant_bits) - 1u));
     }
@@ -1126,6 +1129,11 @@ static void apply_state(const PcNativeDrawState* st)
     }
 
     if (!sv || gls.program != program) { glUseProgram(program); gls.program = program; }
+    {
+        /* cnk_back_exact: depth_push < 0 = este dibujo escribe la profundidad SIN cuantizar a Z16 (los demas, segun z_quant) */
+        const int zq = z_quant && st->depth_push >= 0;
+        if (loc_zquant >= 0 && (!sv || gls.zq != zq)) { glUniform1i(loc_zquant, zq); gls.zq = zq; }
+    }
     gls.valid = 1;
     {
         /* Los uniformes pertenecen al programa: solo se suben los que cambian respecto al draw anterior

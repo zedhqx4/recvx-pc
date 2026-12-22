@@ -1,3 +1,4 @@
+#include <string.h>
 #include "../../../ps2/veronica/prog/ps2_NinjaCnk.h"
 #include "../../../ps2/veronica/prog/objitm.h"
 #include "../../../ps2/veronica/prog/ps2_dummy.h"
@@ -1988,7 +1989,8 @@ static int pcCnkPlanN, pcCnkPlanMode[2], pcCnkPlanPush[2];
 static PcCnkStripFn pcCnkHwCull(PcCnkStripFn f, unsigned head, unsigned rev, const VU1_STRIP_BUF* s, int n)
 {
     extern int pcIniGetInt(const char* key, int def);
-    static int level = -1, push = 0, scope = 0;
+    static int level = -1, push = 0, scope = 0, exact = 0;
+    static unsigned int vtx_hash[8192], vtx_stamp[8192];   /* vertices (posicion en vista) de las caras delanteras del modelo actual */
     static unsigned int front_serial;           /* ultimo modelo en el que se dibujo una tira con triangulos delanteros */
     static int conv[2];                         /* 0 = sin decidir, +1 / -1 = convencion firme, 2 = no concluyente */
     static unsigned int total[2];               /* triangulos decisivos acumulados */
@@ -2003,12 +2005,13 @@ static PcCnkStripFn pcCnkHwCull(PcCnkStripFn f, unsigned head, unsigned rev, con
         push = pcIniGetInt("cnk_back_push", 0);
         if (push < 0) push = 0;
         scope = pcIniGetInt("cnk_back_push_scope", 0);
+        exact = pcIniGetInt("cnk_back_exact", 0) != 0;
         if (level >= 4) pcLog("cnk_backcull=%d: culling por orientacion (GL) %s; la convencion de giro se aprende de las normales", level,
                               level == 4 ? "en tiras opacas sin bandera 0x10" : "en todas las tiras opacas");
-        if (push > 0 && level < 4) pcLog("cnk_back_push=%d: los triangulos de espaldas (por giro, convencion aprendida de las normales) se alejan %.2f pasos de Z16; sin culling%s", push, push / 100.0f,
-                                         scope ? "; solo en modelos que ya dibujaron una tira con caras delanteras (cnk_back_push_scope=1)" : "");
+        if (push > 0 && level < 4 && !exact) pcLog("cnk_back_push=%d: los triangulos de espaldas (por giro, convencion aprendida de las normales) se alejan %.2f pasos de Z16; sin culling (scope=%d)", push, push / 100.0f, scope);
+        if (exact && level < 4) pcLog("cnk_back_exact=1: los triangulos de espaldas (por giro, convencion aprendida de las normales) escriben la profundidad SIN cuantizar a Z16; sin culling (scope=%d)", scope);
     }
-    if ((level < 4 && push <= 0) || n < 3) return f;
+    if ((level < 4 && push <= 0 && !exact) || n < 3) return f;
     if (f != vu1DrawTriangleStripOpaqueSingle && f != vu1DrawTriangleStripOpaqueDouble) return f;
 
     /* aprendizaje (con todas las tiras opacas, tambien las de doble cara: la relacion normal <-> giro es la misma) */
@@ -2039,23 +2042,48 @@ static PcCnkStripFn pcCnkHwCull(PcCnkStripFn f, unsigned head, unsigned rev, con
     if (level < 4) {
         /* cnk_back_push: sin culling. Se cuentan los triangulos por giro (paridad corregida) y, si hay de espaldas, se dibujan aparte con la
          * profundidad desplazada; la pasada de los delanteros va sin desplazar. Una tira sin ninguno de espaldas se dibuja como siempre. */
-        int nb = 0, nf = 0;
+        int nb = 0, nf = 0, paired = 0, pv = exact ? -1 : push;
+        static unsigned char cls[4096];                 /* 1 = delantero, 2 = de espaldas, 0 = degenerado, por triangulo */
+        const int track = n - 2 <= 4096;
         for (t = 0; t + 2 < n; t++) {
             float x0 = s[t].fSx, y0 = s[t].fSy, x1 = s[t + 1].fSx, y1 = s[t + 1].fSy, x2 = s[t + 2].fSx, y2 = s[t + 2].fSy;
             float area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
-            if (area == 0.0f || !(area > -1e7f && area < 1e7f)) continue;
-            if (t & 1) area = -area;
-            if ((area > 0.0f) == (conv[r] > 0)) nf++; else nb++;
+            int c = 0;
+            if (area != 0.0f && area > -1e7f && area < 1e7f) {
+                if (t & 1) area = -area;
+                c = ((area > 0.0f) == (conv[r] > 0)) ? 1 : 2;
+                if (c == 1) nf++; else nb++;
+            }
+            if (track) cls[t] = (unsigned char)c;
         }
         if (nf > 0) front_serial = pcCnkModelSerial;
+        if (scope == 2 && track) {
+            /* vertices compartidos: los vertices (posicion en vista, bits exactos) de las caras delanteras de este modelo van a una tabla; una cara de
+             * espaldas esta "emparejada" si alguno de los suyos ya esta en ella (borde comun con una cara delantera: la cara interior de una pieza de
+             * doble capa). Una lamina suelta no comparte vertices con las delanteras de su modelo. */
+            int k;
+            for (t = 0; t + 2 < n; t++) if (cls[t] == 1) for (k = 0; k < 3; k++) {
+                unsigned int a, b, c2, h;
+                memcpy(&a, &s[t + k].fVx, 4); memcpy(&b, &s[t + k].fVy, 4); memcpy(&c2, &s[t + k].fVz, 4);
+                h = (a * 2654435761u) ^ (b * 2246822519u) ^ (c2 * 3266489917u); h ^= h >> 15; if (h == 0) h = 1;
+                vtx_hash[h & 8191] = h; vtx_stamp[h & 8191] = pcCnkModelSerial;
+            }
+            for (t = 0; t + 2 < n && !paired; t++) if (cls[t] == 2) for (k = 0; k < 3; k++) {
+                unsigned int a, b, c2, h;
+                memcpy(&a, &s[t + k].fVx, 4); memcpy(&b, &s[t + k].fVy, 4); memcpy(&c2, &s[t + k].fVz, 4);
+                h = (a * 2654435761u) ^ (b * 2246822519u) ^ (c2 * 3266489917u); h ^= h >> 15; if (h == 0) h = 1;
+                if (vtx_stamp[h & 8191] == pcCnkModelSerial && vtx_hash[h & 8191] == h) { paired = 1; break; }
+            }
+        }
         if (nb == 0) return f;
-        if (scope && front_serial != pcCnkModelSerial) return f;     /* lamina suelta: sin delanteras en este modelo, no hay empate que perder */
+        if (scope == 1 && front_serial != pcCnkModelSerial) return f;     /* lamina suelta: sin delanteras en este modelo, no hay empate que perder */
+        if (scope == 2 && !paired) return f;                              /* sin vertices comunes con una cara delantera del modelo */
         pcCnkCullCount = n;
-        if (nf == 0) { pcCnkPlanN = 1; pcCnkPlanMode[0] = 0; pcCnkPlanPush[0] = push; }
+        if (nf == 0) { pcCnkPlanN = 1; pcCnkPlanMode[0] = 0; pcCnkPlanPush[0] = pv; }
         else {
             pcCnkPlanN = 2;
             pcCnkPlanMode[0] = conv[r] > 0 ? 2 : 1; pcCnkPlanPush[0] = 0;       /* delanteros: se descartan los de espaldas */
-            pcCnkPlanMode[1] = conv[r] > 0 ? 1 : 2; pcCnkPlanPush[1] = push;    /* de espaldas: se descartan los delanteros */
+            pcCnkPlanMode[1] = conv[r] > 0 ? 1 : 2; pcCnkPlanPush[1] = pv;      /* de espaldas: se descartan los delanteros */
         }
         if (++culled_strips <= 3 || (culled_strips % 200000) == 0) pcLog("cnk_back_push: tira n=%d delanteros=%d de_espaldas=%d (head=0x%02x, bit de signo=%d, total %u)", n, nf, nb, head, r, culled_strips);
         return vu1DrawTriangleStripOpaqueDouble;
