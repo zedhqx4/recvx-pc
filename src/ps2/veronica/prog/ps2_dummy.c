@@ -1105,6 +1105,10 @@ static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned
     unsigned int i, clip_hist = 0, texture = pcRendererCurrentTexture();
     float tex_width = 1.0f, tex_height = 1.0f, zsum = 0.0f;
     const int blend = (prim & PC_PRIM_ABE) != 0;
+    /* Ps2AddPrim3D uses this GPU path. When the CPU OT test is active, opaque
+     * draws need the same GS-Z key as blended draws before pcSubmitVertices queues them. */
+    const int cpu_ot = pcRendererCpuOtTestEnabled() && !mode->shadow_mask && mode->ot != PC_OT_IMMEDIATE;
+    const int need_z = blend || cpu_ot;
     const int profile = pcGameProfileEnabled();
     double t_start = profile ? pcGameProfileNowMs() : 0.0, t_conv = 0.0;
 
@@ -1152,16 +1156,19 @@ static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned
         memcpy(&vertices[i].x, &s[8], 3 * sizeof(float));
         vertices[i].fog = s[11];
 
-        if (blend) {                                   /* la Z entera solo la usa el OT de las primitivas con mezcla */
+        if (need_z) {
             float sz = -Ps2_zbuff_a + s[2] * -Ps2_zbuff_b;
-            sz = sz < 0.0f ? 0.0f : sz > 65534.0f ? 65534.0f : sz;
+            /* Match the screen_space=4 GS depth conversion. Keep the average
+             * in the same precision already used by the blended OT path. */
+            if (!(sz >= 0.0f)) sz = 0.0f;
+            else if (sz > 65534.0f) sz = 65534.0f;
             zsum += sz;
             gs_z[i] = (float)(int32_t)(sz * 16.0f) / 16.0f;
         } else gs_z[i] = 0.0f;
     }
     if (profile) t_conv = pcGameProfileNowMs();
 
-    pcSubmitVertices(prim, vertices, kick, gs_z, count, mode, blend ? zsum / (float)count : 0.0f, tex_width, tex_height, texture, 4);
+    pcSubmitVertices(prim, vertices, kick, gs_z, count, mode, need_z ? zsum / (float)count : 0.0f, tex_width, tex_height, texture, 4);
     if (profile) pcStrips3DRecord(1, 1, t_conv - t_start, pcGameProfileNowMs() - t_conv, count);
 }
 
