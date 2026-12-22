@@ -1189,9 +1189,10 @@ static float pcFtoi0Sat(float x)
 
 /* Cola final: vertices ya en pantalla (+ kick y Z de la GS por vertice) -> renderer nativo.
  * La usan el empaquetador del EE (pcSubmitPrepared3D) y pcSubmitStrip3D. */
-static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices, const unsigned char* kick, const float* gs_z,
+static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices, const unsigned char* kick,
+                             const unsigned char* source_kick, const unsigned char* clip_kick, const float* gs_z,
                              unsigned int count, const PcPrim3DMode* mode, float average_z, float tex_width, float tex_height,
-                             unsigned int texture, int screen_space)
+                             unsigned int texture, int screen_space, int diag_route)
 {
     PcNativeVertex* assembled;
     PcNativeDrawState state;
@@ -1199,7 +1200,7 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     int textured = (prim & PC_PRIM_TME) != 0;
     int blend = (prim & PC_PRIM_ABE) != 0;
 
-    assembled = (PcNativeVertex*)pcScratch(0, (size_t)count * 3u * sizeof(*assembled));
+    assembled = (PcNativeVertex*)pcScratch(0, (size_t)count * 6u * sizeof(*assembled));
     if (assembled == NULL)
         return;
 
@@ -1225,6 +1226,7 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     /* espacio 1: el fragmento divide S/Q a mano; espacio 2 (homogeneo): la GPU ya interpola UV con correccion de perspectiva */
     state.texture_perspective = (screen_space == 1 || screen_space == 4) && (prim & PC_PRIM_FST) == 0;
     state.cull_backfaces = 0;
+    pcKickDiagRecord(vertices, count, topology, source_kick, clip_kick, kick, diag_route);
     if (blend && !state.immediate) {
         state.ot_z_valid = 1;
         state.ot_z = (mode->ot == PC_OT_FIXED) ? mode->ot_z : average_z;
@@ -1268,6 +1270,7 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     }
 
 done:
+    pcKickDiagDrawWire(vertices, count, topology, source_kick, clip_kick, &state);
     return;
 }
 
