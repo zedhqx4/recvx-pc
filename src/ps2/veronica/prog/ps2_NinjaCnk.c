@@ -1837,16 +1837,19 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
 extern void pcLog(const char* fmt, ...);
 extern int pcRendererBurstDiag(void);
 
-/* PC diag (F8): tiras de 4 vertices (los cuadros de rejillas, barras, etc.). Dice que funcion dibuja la tira (Single = con culling por
+/* PC diag (F8): todas las tiras (las de 4 vertices con sus normales: cuadros de rejillas, barras, etc.). Dice que funcion dibuja la tira (Single = con culling por
  * normal en el VU1, Double = las dos caras), el modo de dibujo global y la bandera 0x10 de la cabecera, mas las coordenadas GS del
  * primer vertice para cruzarlas con "native draw #N: ... v0=(x,y)". No cambia nada de lo que se dibuja. */
 extern float fVu1OffsetX, fVu1OffsetY;
-/* PC opt-in (INI cnk_backcull=1): las tiras opacas SIN la bandera 0x10 (doble cara) del modelo se dibujan con la variante Single aunque el modo
+/* PC opt-in (INI cnk_backcull=N, defecto 0): N=1: las tiras opacas SIN la bandera 0x10 (doble cara) del modelo se dibujan con la variante Single aunque el modo
  * de dibujo global pida Double (njCnkEasy*DrawModel/Object, modos 0 y 1, que usan casi todos los cuartos). Single es la misma funcion del
  * juego: descarta un triangulo cuando fNz > 0 en sus tres vertices (bit ADC), igual que haria con los modos 2 y 3. La PS2 y la Dreamcast
  * dibujan esas caras traseras (el modo de culling del juego es "ninguno"), asi que esto es una desviacion deliberada: quita la cara trasera
  * de piezas como la rejilla del submarino (cuadro #176, nz = +0.67 en sus 4 vertices, que con z_quant=1 empata con la delantera y deja
- * una linea clara). Las tiras con la bandera 0x10 y las translucidas no se tocan. */
+ * una linea clara). Las translucidas no se tocan, y con N=1 tampoco las que traen la bandera 0x10.
+ * N=2 (prueba): ademas las opacas CON la bandera 0x10. Esas el modelo las declara de doble cara, asi que una lamina fina vista solo por detras
+ * (cortina, rejilla de un solo plano) dejaria de verse; es solo para comprobar si los puntos claros del borde de piezas como la pantalla de
+ * una lampara vienen de sus caras traseras (la cara interior brillante asomando por la silueta o por una grieta entre triangulos). */
 typedef void (*PcCnkStripFn)(unsigned long, VU1_STRIP_BUF*, unsigned short, unsigned short);
 static PcCnkStripFn pcCnkBackCull(PcCnkStripFn f, unsigned head)
 {
@@ -1854,10 +1857,13 @@ static PcCnkStripFn pcCnkBackCull(PcCnkStripFn f, unsigned head)
     static int enabled = -1;
     static unsigned int swapped;
     if (enabled < 0) {
-        enabled = pcIniGetInt("cnk_backcull", 0) != 0;
-        if (enabled) pcLog("cnk_backcull=1: tiras opacas sin bandera de doble cara usan Single (descartan caras traseras por normal)");
+        enabled = pcIniGetInt("cnk_backcull", 0);
+        if (enabled < 0) enabled = 0;
+        if (enabled > 2) enabled = 2;
+        if (enabled == 1) pcLog("cnk_backcull=1: tiras opacas sin bandera de doble cara usan Single (descartan caras traseras por normal)");
+        if (enabled == 2) pcLog("cnk_backcull=2: TODAS las tiras opacas usan Single (tambien las de doble cara 0x10; descartan caras traseras por normal)");
     }
-    if (enabled && f == vu1DrawTriangleStripOpaqueDouble && !(head & 0x10)) {
+    if (enabled && f == vu1DrawTriangleStripOpaqueDouble && (enabled >= 2 || !(head & 0x10))) {
         if (++swapped <= 3 || (swapped % 100000) == 0) pcLog("cnk_backcull: tira opaca Double -> Single (head=0x%02x, total %u)", head, swapped);
         return vu1DrawTriangleStripOpaqueSingle;
     }
@@ -1866,12 +1872,30 @@ static PcCnkStripFn pcCnkBackCull(PcCnkStripFn f, unsigned head)
 
 static void pcCnkStrDiag(const char* fn, unsigned head, int single_op, int single_tr, int trans_double, const VU1_STRIP_BUF* s, int n)
 {
-    static int logged;
-    if (n != 4 || !pcRendererBurstDiag() || logged >= 4000) return;
-    logged++;
-    pcLog("cnk4 %s: modo=%d head=0x%02x db=%d single_op=%d single_tr=%d trans_double=%d s0=(%.1f,%.1f) nz=(%.3f,%.3f,%.3f,%.3f)",
-          fn, (int)ulCnkCurrentDrawMode, head, (head & 0x10) != 0, single_op, single_tr, trans_double,
-          fVu1OffsetX + s[0].fSx, fVu1OffsetY + s[0].fSy, s[0].fNz, s[1].fNz, s[2].fNz, s[3].fNz);
+    static int logged4, loggedn;
+    if (n < 3 || !pcRendererBurstDiag()) return;
+    if (n == 4) {
+        if (logged4 >= 4000) return;
+        logged4++;
+        pcLog("cnk4 %s: modo=%d head=0x%02x db=%d single_op=%d single_tr=%d trans_double=%d s0=(%.1f,%.1f) nz=(%.3f,%.3f,%.3f,%.3f) sN=(%.1f,%.1f)",
+              fn, (int)ulCnkCurrentDrawMode, head, (head & 0x10) != 0, single_op, single_tr, trans_double,
+              fVu1OffsetX + s[0].fSx, fVu1OffsetY + s[0].fSy, s[0].fNz, s[1].fNz, s[2].fNz, s[3].fNz,
+              fVu1OffsetX + s[3].fSx, fVu1OffsetY + s[3].fSy);
+    } else {
+        /* Resto de tiras: sin las normales una a una, solo cuantos triangulos son "traseros" (fNz > 0 en sus tres vertices, el criterio de
+         * Single) y cuantos "delanteros" (fNz <= 0 en los tres); el resto son mixtos. s0/sN sirven para cruzar con "native draw #N". */
+        int t, back = 0, front = 0;
+        if (loggedn >= 16000) return;
+        loggedn++;
+        for (t = 0; t + 2 < n; t++) {
+            int nb = (s[t].fNz > 0.0f) + (s[t + 1].fNz > 0.0f) + (s[t + 2].fNz > 0.0f);
+            if (nb == 3) back++;
+            else if (nb == 0) front++;
+        }
+        pcLog("cnks %s: n=%d tris=%d traseros=%d delanteros=%d modo=%d head=0x%02x db=%d single_op=%d single_tr=%d trans_double=%d s0=(%.1f,%.1f) sN=(%.1f,%.1f)",
+              fn, n, n - 2, back, front, (int)ulCnkCurrentDrawMode, head, (head & 0x10) != 0, single_op, single_tr, trans_double,
+              fVu1OffsetX + s[0].fSx, fVu1OffsetY + s[0].fSy, fVu1OffsetX + s[n - 1].fSx, fVu1OffsetY + s[n - 1].fSy);
+    }
 }
 
 CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
