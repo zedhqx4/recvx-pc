@@ -973,8 +973,8 @@ static unsigned int pcAssemblePrepared(const PcNativeVertex* v, const unsigned c
  * frame). El juego envia desde un solo hilo y estos envios no se anidan entre si (cada ranura la usa un solo nivel). */
 static void* pcScratch(int slot, size_t bytes)
 {
-    static void* buf[6];
-    static size_t cap[6];
+    static void* buf[7];
+    static size_t cap[7];
     if (bytes > cap[slot])
     {
         size_t want = bytes * 2u + 256u;
@@ -985,6 +985,199 @@ static void* pcScratch(int slot, size_t bytes)
         cap[slot] = want;
     }
     return buf[slot];
+}
+
+
+static void pcKickDiagAppendEdge(PcNativeVertex* out, int* count,
+                                 const PcNativeVertex* a, const PcNativeVertex* b,
+                                 int raw_color, int channel)
+{
+    PcNativeVertex va = *a, vb = *b;
+    if (raw_color) {
+        va.r = vb.r = channel == 0 ? 255.0f : 0.0f;
+        va.g = vb.g = channel == 0 ? 48.0f : 255.0f;
+        va.b = vb.b = channel == 0 ? 0.0f : 255.0f;
+        va.a = vb.a = 255.0f;
+    } else {
+        va.r = vb.r = channel == 0 ? 1.0f : 0.0f;
+        va.g = vb.g = channel == 0 ? 0.18f : 1.0f;
+        va.b = vb.b = channel == 0 ? 0.0f : 1.0f;
+        va.a = vb.a = 1.0f;
+    }
+    out[(*count)++] = va;
+    out[(*count)++] = vb;
+}
+
+static void pcKickDiagAppendTriangle(PcNativeVertex* out, int* count,
+                                     const PcNativeVertex* a, const PcNativeVertex* b,
+                                     const PcNativeVertex* c, int raw_color, int channel)
+{
+    pcKickDiagAppendEdge(out, count, a, b, raw_color, channel);
+    pcKickDiagAppendEdge(out, count, b, c, raw_color, channel);
+    pcKickDiagAppendEdge(out, count, c, a, raw_color, channel);
+}
+
+/* Record the two flag sources independently. A strip triangle is attributed to the vertex that closes it. */
+static void pcKickDiagRecordOne(int route, unsigned int topology, unsigned int tri_index,
+                                unsigned int ia, unsigned int ib, unsigned int ic, unsigned int end,
+                                const PcNativeVertex* v, const unsigned char* source_kick,
+                                const unsigned char* clip_kick, const unsigned char* effective_kick,
+                                unsigned long long sequence,
+                                unsigned long long* source_count, unsigned long long* clip_count,
+                                unsigned long long* both_count, unsigned long long* rejected_count)
+{
+    PcKickDiagStats* s = &pc_kick_stats[route];
+    const int src = source_kick[end] != 0;
+    const int clip = clip_kick[end] != 0;
+    const int rejected = effective_kick[end] != 0;
+
+    s->triangles++;
+    if (src) { s->source_flags++; (*source_count)++; }
+    if (clip) { s->pc_clip_flags++; (*clip_count)++; }
+    if (src && clip) { s->both_flags++; (*both_count)++; }
+    if (src && pc_kick_original_enabled) s->source_rejected++;
+    if (clip && pc_kick_pc_clip_enabled) s->pc_clip_rejected++;
+    if (rejected) { s->total_rejected++; (*rejected_count)++; }
+    else s->kept++;
+
+    if (src || clip) {
+        pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=%u tri=%u end=%u v=%u,%u,%u source=%d pc_clip=%d rejected=%d "
+                  "xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
+                  (unsigned long long)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
+                  topology, tri_index, end, ia, ib, ic, src, clip, rejected,
+                  v[ia].x, v[ia].y, v[ib].x, v[ib].y, v[ic].x, v[ic].y);
+    }
+}
+
+static void pcKickDiagRecord(const PcNativeVertex* v, unsigned int count, unsigned int topology,
+                             const unsigned char* source_kick, const unsigned char* clip_kick,
+                             const unsigned char* effective_kick, int route)
+{
+    unsigned int i, tri = 0;
+    unsigned long long src_n = 0, clip_n = 0, both_n = 0, rejected_n = 0;
+    const unsigned long long sequence = ++pc_kick_draw_sequence;
+    PcKickDiagStats* s = &pc_kick_stats[route];
+    const unsigned long long frame = (unsigned long long)pcRendererFrameNumber();
+
+    if (pc_kick_stats_valid && frame != pc_kick_stats_frame)
+        pcPs2KickDiagFlush();
+    if (!pc_kick_stats_valid) {
+        pc_kick_stats_valid = 1;
+        pc_kick_stats_frame = frame;
+    }
+
+    s->submissions++;
+    s->vertices += count;
+
+    if (topology == 4u) {
+        for (i = 2; i < count; i++, tri++)
+            pcKickDiagRecordOne(route, topology, tri, i - 2, i - 1, i, i, v,
+                                source_kick, clip_kick, effective_kick, sequence,
+                                &src_n, &clip_n, &both_n, &rejected_n);
+    } else if (topology == 5u) {
+        for (i = 2; i < count; i++, tri++)
+            pcKickDiagRecordOne(route, topology, tri, 0, i - 1, i, i, v,
+                                source_kick, clip_kick, effective_kick, sequence,
+                                &src_n, &clip_n, &both_n, &rejected_n);
+    } else if (topology == 3u) {
+        for (i = 2; i < count; i += 3, tri++)
+            pcKickDiagRecordOne(route, topology, tri, i - 2, i - 1, i, i, v,
+                                source_kick, clip_kick, effective_kick, sequence,
+                                &src_n, &clip_n, &both_n, &rejected_n);
+    } else if (topology == 6u) {
+        /* Each sprite pair expands to two triangles; both are accepted/rejected by the second vertex. */
+        for (i = 1; i < count; i += 2, tri += 2) {
+            pcKickDiagRecordOne(route, topology, tri, i - 1, i, i, i, v,
+                                source_kick, clip_kick, effective_kick, sequence,
+                                &src_n, &clip_n, &both_n, &rejected_n);
+            pcKickDiagRecordOne(route, topology, tri + 1, i - 1, i, i - 1, i, v,
+                                source_kick, clip_kick, effective_kick, sequence,
+                                &src_n, &clip_n, &both_n, &rejected_n);
+        }
+    }
+
+    if (src_n || clip_n) {
+        pcKickLog("DRAW frame=%llu id=%llu route=%s topo=%u vertices=%u triangles=%u source=%llu pc_clip=%llu both=%llu rejected=%llu",
+                  frame, sequence, route == 0 ? "VU1" : "EE", topology, count, tri,
+                  src_n, clip_n, both_n, rejected_n);
+    }
+}
+
+static void pcKickDiagDrawWireChannel(const PcNativeVertex* v, unsigned int count, unsigned int topology,
+                                      const unsigned char* source_kick, const unsigned char* clip_kick,
+                                      const PcNativeDrawState* source_state, int channel)
+{
+    PcNativeVertex* wire;
+    PcNativeDrawState state;
+    unsigned int i;
+    int n = 0;
+    const int enabled = channel == 0 ? (pc_kick_original_enabled && pc_kick_show_original)
+                                     : (pc_kick_pc_clip_enabled && pc_kick_show_pc_clip);
+    const unsigned char* flags = channel == 0 ? source_kick : clip_kick;
+    const int raw_color = source_state->screen_space == 3 || source_state->screen_space == 4;
+
+    if (!enabled || count < 2)
+        return;
+    wire = (PcNativeVertex*)pcScratch(0, (size_t)count * 6u * sizeof(*wire));
+    if (wire == NULL)
+        return;
+
+#define KICK_WIRE_TRI(a,b,c,end) \
+    do { if (flags[(end)]) pcKickDiagAppendTriangle(wire, &n, &v[(a)], &v[(b)], &v[(c)], raw_color, channel); } while (0)
+
+    if (topology == 4u) {
+        for (i = 2; i < count; i++) KICK_WIRE_TRI(i - 2, i - 1, i, i);
+    } else if (topology == 5u) {
+        for (i = 2; i < count; i++) KICK_WIRE_TRI(0, i - 1, i, i);
+    } else if (topology == 3u) {
+        for (i = 2; i < count; i += 3) KICK_WIRE_TRI(i - 2, i - 1, i, i);
+    } else if (topology == 6u) {
+        for (i = 1; i < count; i += 2) {
+            PcNativeVertex c0 = v[i], c1 = v[i], c2 = v[i], c3 = v[i];
+            if (flags[i]) {
+                c0.x = v[i - 1].x; c0.y = v[i - 1].y; c0.u = v[i - 1].u; c0.v = v[i - 1].v; c0.q = v[i - 1].q;
+                c1.x = v[i].x;     c1.y = v[i - 1].y; c1.u = v[i].u;     c1.v = v[i - 1].v;
+                c2.x = v[i].x;     c2.y = v[i].y;     c2.u = v[i].u;     c2.v = v[i].v;
+                c3.x = v[i - 1].x; c3.y = v[i].y;     c3.u = v[i - 1].u; c3.v = v[i].v; c3.q = v[i - 1].q;
+                pcKickDiagAppendTriangle(wire, &n, &c0, &c1, &c2, raw_color, channel);
+                pcKickDiagAppendTriangle(wire, &n, &c0, &c2, &c3, raw_color, channel);
+            }
+        }
+    }
+
+#undef KICK_WIRE_TRI
+
+    if (n <= 0)
+        return;
+
+    state = *source_state;
+    state.texture = 0;
+    state.textured = 0;
+    state.texture_width = state.texture_height = 1.0f;
+    state.blend = 0;
+    state.premultiplied_alpha = 0;
+    state.alpha_test = 0;
+    state.alpha_ref = 0.0f;
+    state.depth_test = 0;
+    state.depth_write = 0;
+    state.cull_backfaces = 0;
+    state.fog = 0;
+    state.immediate = 1;
+    state.ot_queue = 0;
+    state.ot_z_valid = 0;
+    state.linear_filter = 0;
+    pcRendererDrawLines(wire, n, &state);
+
+    if (channel == 0) pc_kick_stats[source_state->screen_space ? (source_state->screen_space == 3 ? 0 : 1) : 1].wire_original++;
+    else pc_kick_stats[source_state->screen_space == 3 ? 0 : 1].wire_pc_clip++;
+}
+
+static void pcKickDiagDrawWire(const PcNativeVertex* v, unsigned int count, unsigned int topology,
+                               const unsigned char* source_kick, const unsigned char* clip_kick,
+                               const PcNativeDrawState* state)
+{
+    pcKickDiagDrawWireChannel(v, count, topology, source_kick, clip_kick, state, 0);
+    pcKickDiagDrawWireChannel(v, count, topology, source_kick, clip_kick, state, 1);
 }
 
 /* FTOI0 de la VU1 (truncar hacia cero) tras fijar al rango del campo de 8 bits: asi llegan a la GS el color RGBA y la F de
