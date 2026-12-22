@@ -43,6 +43,8 @@ static unsigned long long pc_kick_draw_sequence;
 static unsigned long long pc_kick_flush_sequence;
 static unsigned long long pc_kick_stats_frame;
 static int pc_kick_stats_valid;
+static unsigned int pc_kick_detail_lines;
+static int pc_kick_detail_limit_logged;
 
 int pcPs2KickDiagToggle(int option)
 {
@@ -89,6 +91,8 @@ void pcPs2KickDiagFlush(void)
 
     memset(pc_kick_stats, 0, sizeof(pc_kick_stats));
     pc_kick_stats_valid = 0;
+    pc_kick_detail_lines = 0;
+    pc_kick_detail_limit_logged = 0;
 }
 
 static unsigned int pcKickClipOutcode(float x, float y, float z)
@@ -1048,22 +1052,34 @@ static void pcKickDiagRecordOne(int route, unsigned int topology, unsigned int t
     else s->kept++;
 
     if (src || clip) {
+        if (pc_kick_detail_lines < 512u) {
+            pc_kick_detail_lines++;
+        } else {
+            if (!pc_kick_detail_limit_logged) {
+                pcKickLog("DETAIL_LIMIT frame=%llu max=512 candidate triangles; per-frame counters remain complete",
+                          (unsigned long long)pcRendererFrameNumber());
+                pc_kick_detail_limit_logged = 1;
+            }
+            return;
+        }
         if (topology == 6u) {
             const float x0 = v[ia].x, y0 = v[ia].y, x1 = v[ib].x, y1 = v[ib].y;
             if (tri_index & 1u)
-                pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=sprite tri=%u pair=%u,%u source=%d pc_clip=%d rejected=%d xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
+                pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=sprite tri=%u pair=%u,%u source=%d pc_clip=%d rejected=%d O=%d P=%d xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
                           (unsigned long long)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
-                          tri_index, ia, ib, src, clip, rejected, x0, y0, x1, y1, x0, y1);
+                          tri_index, ia, ib, src, clip, rejected, pc_kick_original_enabled, pc_kick_pc_clip_enabled,
+                          x0, y0, x1, y1, x0, y1);
             else
-                pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=sprite tri=%u pair=%u,%u source=%d pc_clip=%d rejected=%d xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
+                pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=sprite tri=%u pair=%u,%u source=%d pc_clip=%d rejected=%d O=%d P=%d xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
                           (unsigned long long)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
-                          tri_index, ia, ib, src, clip, rejected, x0, y0, x1, y0, x1, y1);
+                          tri_index, ia, ib, src, clip, rejected, pc_kick_original_enabled, pc_kick_pc_clip_enabled,
+                          x0, y0, x1, y0, x1, y1);
         } else {
-            pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=%u tri=%u end=%u v=%u,%u,%u source=%d pc_clip=%d rejected=%d "
+            pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=%u tri=%u end=%u v=%u,%u,%u source=%d pc_clip=%d rejected=%d O=%d P=%d "
                       "xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
                       (unsigned long long)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
                       topology, tri_index, end, ia, ib, ic, src, clip, rejected,
-                      v[ia].x, v[ia].y, v[ib].x, v[ib].y, v[ic].x, v[ic].y);
+                      pc_kick_original_enabled, pc_kick_pc_clip_enabled, v[ia].x, v[ia].y, v[ib].x, v[ib].y, v[ic].x, v[ic].y);
         }
     }
 }
