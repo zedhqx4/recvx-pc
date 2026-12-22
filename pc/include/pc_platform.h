@@ -7,8 +7,9 @@ void pcLog(const char* fmt, ...);
 /* Dedicated, non-overwriting geometry diagnostic log: kick_###.log, one file per launch. */
 void pcKickLogInit(void);
 void pcKickLog(const char* fmt, ...);
-/* Standalone one-frame CNK/model trace: F6 starts; renderer present closes it. */
-void pcCnkLogStart(void);
+/* Standalone one-frame CNK/model trace: F6 arms; next BeginFrame activates; Present closes. */
+int pcCnkLogStart(void);
+void pcCnkLogBeginFrame(void);
 int pcCnkLogActive(void);
 void pcCnkLog(const char* fmt, ...);
 void pcCnkLogEnd(void);
