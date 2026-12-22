@@ -92,6 +92,7 @@ typedef ptrdiff_t GLintptr;
     X(void, glScissor, (GLint x, GLint y, GLsizei w, GLsizei h)) \
     X(void, glEnable, (GLenum cap)) \
     X(void, glDisable, (GLenum cap)) \
+    X(GLboolean, glIsEnabled, (GLenum cap)) \
     X(void, glCullFace, (GLenum mode)) \
     X(void, glBlendFuncSeparate, (GLenum sc, GLenum dc, GLenum sa, GLenum da)) \
     X(void, glBlendEquationSeparate, (GLenum c, GLenum a)) \
@@ -138,6 +139,7 @@ typedef ptrdiff_t GLintptr;
     X(GLenum, glGetError, (void)) \
     X(void, glGetTexImage, (GLenum target, GLint level, GLenum format, GLenum type, void* pixels)) \
     X(void, glGetIntegerv, (GLenum pname, GLint* data)) \
+    X(void, glGetBooleanv, (GLenum pname, GLboolean* data)) \
     X(const GLubyte*, glGetString, (GLenum name)) \
     X(void, glGenQueries, (GLsizei n, GLuint* ids)) \
     X(void, glDeleteQueries, (GLsizei n, const GLuint* ids)) \
@@ -168,6 +170,7 @@ PC_GL_FUNCS(PC_GL_DECLARE)
 #define glScissor pc_glScissor
 #define glEnable pc_glEnable
 #define glDisable pc_glDisable
+#define glIsEnabled pc_glIsEnabled
 #define glCullFace pc_glCullFace
 #define glBlendFuncSeparate pc_glBlendFuncSeparate
 #define glBlendEquationSeparate pc_glBlendEquationSeparate
@@ -214,6 +217,7 @@ PC_GL_FUNCS(PC_GL_DECLARE)
 #define glGetError pc_glGetError
 #define glGetTexImage pc_glGetTexImage
 #define glGetIntegerv pc_glGetIntegerv
+#define glGetBooleanv pc_glGetBooleanv
 #define glGetString pc_glGetString
 #define glGenQueries pc_glGenQueries
 #define glDeleteQueries pc_glDeleteQueries
