@@ -120,6 +120,8 @@ static GsBlend gs_blend2 = { GL_FUNC_ADD, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, 
 static int scissor_enabled;
 static int scissor_rect[4];
 static unsigned long long frame_number;
+static uint64_t pc_cnk_gl_draw_sequence;
+static uint64_t pc_cnk_batch_segment_sequence;
 
 uint64_t pcRendererFrameNumber(void) { return (uint64_t)frame_number; }
 static void flush_pending_deletes(void);
@@ -1123,6 +1125,51 @@ static PcNativeDrawState batch_state;
 static void emit_draw_impl(const NativeGpuVertex* upload, int count, const PcNativeDrawState* state, GLenum topology)
 {
     apply_state(state);
+    if (pcCnkLogActive()) {
+        GLint front_face = GL_CCW, cull_mode = GL_BACK, depth_func = GL_LEQUAL;
+        GLint viewport[4] = { 0, 0, 0, 0 }, scissor[4] = { 0, 0, 0, 0 };
+        const uint64_t trace_id = ++pc_cnk_gl_draw_sequence;
+        unsigned int i;
+        glGetIntegerv(GL_FRONT_FACE, &front_face);
+        glGetIntegerv(GL_CULL_FACE_MODE, &cull_mode);
+        glGetIntegerv(GL_DEPTH_FUNC, &depth_func);
+        glGetIntegerv(GL_VIEWPORT, viewport);
+        glGetIntegerv(GL_SCISSOR_BOX, scissor);
+        pcCnkLog("GL_DRAW_BEGIN id=%llu frame=%llu topology=0x%X count=%d stream_offset=%u target=%d "
+                 "screen_space=%d texture=%u cull_enabled=%d cull_face=0x%X front_face=0x%X depth_test=%d depth_func=0x%X "
+                 "depth_write=%d blend=%d scissor_enabled=%d viewport=(%d,%d,%d,%d) scissor=(%d,%d,%d,%d)",
+                 (unsigned long long)trace_id, (unsigned long long)frame_number, (unsigned)topology, count,
+                 stream_cursor, active_target, state ? state->screen_space : -1, state ? state->texture : 0,
+                 glIsEnabled(GL_CULL_FACE) ? 1 : 0, (unsigned)cull_mode, (unsigned)front_face,
+                 glIsEnabled(GL_DEPTH_TEST) ? 1 : 0, (unsigned)depth_func,
+                 glIsEnabled(GL_DEPTH_TEST) ? (state ? state->depth_write : 0) : 0,
+                 glIsEnabled(GL_BLEND) ? 1 : 0, glIsEnabled(GL_SCISSOR_TEST) ? 1 : 0,
+                 viewport[0], viewport[1], viewport[2], viewport[3],
+                 scissor[0], scissor[1], scissor[2], scissor[3]);
+        for (i = 0; i < (unsigned int)count; i++)
+            pcCnkLog("GL_INPUT_VERTEX id=%llu i=%u pos=(%.9g,%.9g,%.9g) rgba=(%.9g,%.9g,%.9g,%.9g) uv=(%.9g,%.9g) q=%.9g fog=%.9g",
+                     (unsigned long long)trace_id, i,
+                     upload[i].x, upload[i].y, upload[i].z,
+                     upload[i].r, upload[i].g, upload[i].b, upload[i].a,
+                     upload[i].u, upload[i].v, upload[i].q, upload[i].fog);
+        if (topology == GL_TRIANGLE_STRIP) {
+            for (i = 2; i < (unsigned int)count; i++) {
+                unsigned int ia = (i & 1u) ? i - 1u : i - 2u;
+                unsigned int ib = (i & 1u) ? i - 2u : i - 1u;
+                float area2 = (upload[ib].x - upload[ia].x) * (upload[i].y - upload[ia].y) -
+                              (upload[ib].y - upload[ia].y) * (upload[i].x - upload[ia].x);
+                pcCnkLog("GL_INPUT_TRIANGLE id=%llu tri=%u order=(%u,%u,%u) input_xy_signed_area2=%.9g",
+                         (unsigned long long)trace_id, i - 2u, ia, ib, i, area2);
+            }
+        } else if (topology == GL_TRIANGLES) {
+            for (i = 0; i + 2u < (unsigned int)count; i += 3u) {
+                float area2 = (upload[i + 1].x - upload[i].x) * (upload[i + 2].y - upload[i].y) -
+                              (upload[i + 1].y - upload[i].y) * (upload[i + 2].x - upload[i].x);
+                pcCnkLog("GL_INPUT_TRIANGLE id=%llu tri=%u order=(%u,%u,%u) input_xy_signed_area2=%.9g",
+                         (unsigned long long)trace_id, i / 3u, i, i + 1u, i + 2u, area2);
+            }
+        }
+    }
     glBindVertexArray(vertex_array);
     glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer);
     if (stream_cursor + (unsigned)count > STREAM_VERTICES) {   /* buffer lleno: se suelta el almacen anterior (orphaning) */
@@ -1175,10 +1222,16 @@ static void batch_add(const NativeGpuVertex* v, int count, const PcNativeDrawSta
         batch_vertices = (NativeGpuVertex*)malloc((size_t)BATCH_MAX_VERTICES * sizeof(*batch_vertices));
         if (!batch_vertices) { emit_draw(v, count, state, topology); return; }
     }
+    if (pcCnkLogActive())
+        pcCnkLog("GL_BATCH_SEGMENT id=%llu old_batch_vertices=%d incoming_vertices=%d topology=0x%X target=%d",
+                 (unsigned long long)++pc_cnk_batch_segment_sequence, batch_count, count, (unsigned)topology, active_target);
     if (batch_count > 0 && topology == GL_TRIANGLE_STRIP) {
         parity_fix = ((batch_count + 2) & 1) != 0;
         extra = 2 + parity_fix;
     } else extra = 0;
+    if (pcCnkLogActive())
+        pcCnkLog("GL_BATCH_BRIDGE id=%llu old_batch_vertices=%d extra_vertices=%d parity_fix_duplicate=%d",
+                 (unsigned long long)pc_cnk_batch_segment_sequence, batch_count, extra, parity_fix);
     if (batch_count + extra + count > BATCH_MAX_VERTICES) batch_flush();
     if (batch_count == 0) {
         batch_state = *state; batch_topology = topology; batch_target = active_target;
@@ -1387,6 +1440,10 @@ static void queue_transparent(const PcNativeVertex* vertices, int count, const P
     }
     (void)i;
     item->sort_depth = depth;
+    if (pcCnkLogActive())
+        pcCnkLog("GL_QUEUE_ADD sequence=%llu index=%d topology=0x%X vertices=%d sort_depth=%.9g texture=%u screen_space=%d immediate=%d",
+                 item->sequence, transparent_count, (unsigned)topology, count, depth,
+                 state->texture, state->screen_space, state->immediate);
     if (ot_kind_count > 0 && !state->ot_coarse && depth < 4095.0f) {
         int g;
         for (g = 0; g < ot_kind_count; g++)
