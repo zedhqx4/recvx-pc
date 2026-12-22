@@ -1973,11 +1973,16 @@ static PcCnkStripFn pcCnkTwinCull(PcCnkStripFn f, unsigned head, const VU1_STRIP
  * de la longitud (usClip = giro invertido en Ninja) y sin el. Mientras no haya convencion firme la tira se dibuja con su funcion original. */
 extern int pcCnkCullMode;    /* definidas en ps2_dummy.c */
 extern int pcCnkCullCount;
+extern int pcCnkDepthPush;
+
+/* Plan de dibujo de la tira actual (lo rellena pcCnkHwCull, lo ejecuta pcCnkDrawStrip): hasta dos pasadas, cada una con su modo de culling y su
+ * desplazamiento de profundidad. npass = 0: dibujar como siempre. */
+static int pcCnkPlanN, pcCnkPlanMode[2], pcCnkPlanPush[2];
 
 static PcCnkStripFn pcCnkHwCull(PcCnkStripFn f, unsigned head, unsigned rev, const VU1_STRIP_BUF* s, int n)
 {
     extern int pcIniGetInt(const char* key, int def);
-    static int level = -1;
+    static int level = -1, push = 0;
     static int conv[2];                         /* 0 = sin decidir, +1 / -1 = convencion firme, 2 = no concluyente */
     static unsigned int total[2];               /* triangulos decisivos acumulados */
     static long score[2];                       /* +1 por triangulo cuyo giro coincide con "area>0 = delantero", -1 si no */
@@ -1985,12 +1990,16 @@ static PcCnkStripFn pcCnkHwCull(PcCnkStripFn f, unsigned head, unsigned rev, con
     int t, r = rev ? 1 : 0;
     const unsigned need[2] = { 3000u, 300u };
 
+    pcCnkPlanN = 0;
     if (level < 0) {
         level = pcIniGetInt("cnk_backcull", 0);
+        push = pcIniGetInt("cnk_back_push", 0);
+        if (push < 0) push = 0;
         if (level >= 4) pcLog("cnk_backcull=%d: culling por orientacion (GL) %s; la convencion de giro se aprende de las normales", level,
                               level == 4 ? "en tiras opacas sin bandera 0x10" : "en todas las tiras opacas");
+        if (push > 0 && level < 4) pcLog("cnk_back_push=%d: los triangulos de espaldas (por giro, convencion aprendida de las normales) se alejan %.2f pasos de Z16; sin culling", push, push / 100.0f);
     }
-    if (level < 4 || n < 3) return f;
+    if ((level < 4 && push <= 0) || n < 3) return f;
     if (f != vu1DrawTriangleStripOpaqueSingle && f != vu1DrawTriangleStripOpaqueDouble) return f;
 
     /* aprendizaje (con todas las tiras opacas, tambien las de doble cara: la relacion normal <-> giro es la misma) */
@@ -2010,15 +2019,38 @@ static PcCnkStripFn pcCnkHwCull(PcCnkStripFn f, unsigned head, unsigned rev, con
             conv[r] = agree >= 0.85f ? (score[r] >= 0 ? 1 : -1) : 2;
             pcLog("cnk_backcull: convencion de giro (bit de signo=%d): %s, %u triangulos decisivos, acuerdo %.1f %% (%s)", r,
                   conv[r] == 2 ? "NO concluyente, sin culling" : (conv[r] > 0 ? "area>0 = delantero" : "area<0 = delantero"),
-                  total[r], 100.0f * agree, conv[r] == 2 ? "se dejan las tiras como estan" : "culling activado");
+                  total[r], 100.0f * agree, conv[r] == 2 ? "se dejan las tiras como estan" : "convencion activa");
         }
     }
     if (conv[r] != 1 && conv[r] != -1) return f;                  /* sin convencion firme: funcion original */
-    if (level == 4 && (head & 0x10)) return f;                    /* tira de doble cara declarada por el modelo */
+    if (level == 4 && (head & 0x10)) return f;     /* tira de doble cara declarada por el modelo */
 
     /* Area>0 = delantero => las traseras tienen area<0 en coordenadas del juego. El eje Y de GL esta invertido, asi que esas son las de giro
      * antihorario en GL (las que GL considera "delanteras"): hay que descartar GL_FRONT (modo 2). Con la convencion contraria, GL_BACK (modo 1). */
-    pcCnkCullMode = conv[r] > 0 ? 2 : 1;
+    if (level < 4) {
+        /* cnk_back_push: sin culling. Se cuentan los triangulos por giro (paridad corregida) y, si hay de espaldas, se dibujan aparte con la
+         * profundidad desplazada; la pasada de los delanteros va sin desplazar. Una tira sin ninguno de espaldas se dibuja como siempre. */
+        int nb = 0, nf = 0;
+        for (t = 0; t + 2 < n; t++) {
+            float x0 = s[t].fSx, y0 = s[t].fSy, x1 = s[t + 1].fSx, y1 = s[t + 1].fSy, x2 = s[t + 2].fSx, y2 = s[t + 2].fSy;
+            float area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+            if (area == 0.0f || !(area > -1e7f && area < 1e7f)) continue;
+            if (t & 1) area = -area;
+            if ((area > 0.0f) == (conv[r] > 0)) nf++; else nb++;
+        }
+        if (nb == 0) return f;
+        pcCnkCullCount = n;
+        if (nf == 0) { pcCnkPlanN = 1; pcCnkPlanMode[0] = 0; pcCnkPlanPush[0] = push; }
+        else {
+            pcCnkPlanN = 2;
+            pcCnkPlanMode[0] = conv[r] > 0 ? 2 : 1; pcCnkPlanPush[0] = 0;       /* delanteros: se descartan los de espaldas */
+            pcCnkPlanMode[1] = conv[r] > 0 ? 1 : 2; pcCnkPlanPush[1] = push;    /* de espaldas: se descartan los delanteros */
+        }
+        if (++culled_strips <= 3 || (culled_strips % 200000) == 0) pcLog("cnk_back_push: tira n=%d delanteros=%d de_espaldas=%d (head=0x%02x, bit de signo=%d, total %u)", n, nf, nb, head, r, culled_strips);
+        return vu1DrawTriangleStripOpaqueDouble;
+    }
+    pcCnkPlanN = 1; pcCnkPlanMode[0] = conv[r] > 0 ? 2 : 1; pcCnkPlanPush[0] = 0;
+    pcCnkCullMode = pcCnkPlanMode[0];
     pcCnkCullCount = n;
     if (++culled_strips <= 3 || (culled_strips % 200000) == 0) pcLog("cnk_backcull: tira con culling GL modo %d (head=0x%02x, bit de signo=%d, total %u)", pcCnkCullMode, head, r, culled_strips);
     return vu1DrawTriangleStripOpaqueDouble;
@@ -2029,9 +2061,19 @@ static void pcCnkDrawStrip(PcCnkStripFn f, unsigned head, unsigned rev, VU1_STRI
 {
     f = pcCnkTwinCull(f, head, s, n);
     f = pcCnkHwCull(f, head, rev, s, n);
-    f(ulType, s, n, mode);
+    if (pcCnkPlanN > 0) {
+        int k;
+        for (k = 0; k < pcCnkPlanN; k++) {
+            pcCnkCullMode = pcCnkPlanMode[k];
+            pcCnkDepthPush = pcCnkPlanPush[k];
+            f(ulType, s, n, mode);
+        }
+    } else
+        f(ulType, s, n, mode);
+    pcCnkPlanN = 0;
     pcCnkCullMode = 0;
     pcCnkCullCount = 0;
+    pcCnkDepthPush = 0;
 }
 
 /* Giro de los triangulos de una tira contra sus normales (para saber POR QUE el giro y las normales no coinciden siempre). Area con signo en

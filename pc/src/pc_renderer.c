@@ -1433,6 +1433,19 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
         }
         if (dup) vertices = pulled;
     }
+    if (state && state->depth_push > 0 && state->screen_space == 3 && state->zbuff_b != 0.0f && count > 0 && count <= 8192) {
+        /* cnk_back_push: los triangulos de espaldas de una tira se alejan depth_push/100 pasos de Z16 (restando a Q, igual que dup_quad_bias) para que
+         * pierdan los empates de Z16 contra su cara delantera. La geometria no cambia; solo la profundidad que se compara. */
+        static PcNativeVertex* push_buf;
+        float dq = ((float)state->depth_push / 100.0f) / fabsf(state->zbuff_b);
+        int k;
+        if (!push_buf) push_buf = (PcNativeVertex*)malloc(8192 * sizeof(*push_buf));
+        if (push_buf) {
+            memcpy(push_buf, vertices, (size_t)count * sizeof(*push_buf));
+            for (k = 0; k < count; k++) push_buf[k].q -= dq;
+            vertices = push_buf;
+        }
+    }
     /* PcNativeVertex y NativeGpuVertex tienen el mismo diseno (11 floats): se sube directo, sin copiar vertice a vertice */
     typedef char pc_vertex_layout_check[(sizeof(PcNativeVertex) == sizeof(NativeGpuVertex)) ? 1 : -1];
     upload = (NativeGpuVertex*)vertices;

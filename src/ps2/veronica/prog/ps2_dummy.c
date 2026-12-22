@@ -839,6 +839,7 @@ static int pcOtCoarse(void)
  * GL_BACK, 2 = descartar GL_FRONT, y el numero de vertices de esa tira para no afectar a otros dibujos (poligonos de scissor, etc.). */
 int pcCnkCullMode;
 int pcCnkCullCount;
+int pcCnkDepthPush;     /* centesimas de paso de Z16 que se alejan los triangulos de la pasada actual (INI cnk_back_push); 0 = nada */
 
 static unsigned int pcAssemblePrepared(const PcNativeVertex* v, const unsigned char* kick, unsigned int count,
                                        unsigned int topology, PcNativeVertex* out)
@@ -951,8 +952,10 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     /* espacio 1: el fragmento divide S/Q a mano; espacio 2 (homogeneo): la GPU ya interpola UV con correccion de perspectiva */
     state.texture_perspective = (screen_space == 1 || screen_space == 4) && (prim & PC_PRIM_FST) == 0;
     state.cull_backfaces = 0;
-    if (topology == 4 && !blend && pcCnkCullMode != 0 && (int)count == pcCnkCullCount)
+    if (topology == 4 && !blend && (pcCnkCullMode != 0 || pcCnkDepthPush != 0) && (int)count == pcCnkCullCount) {
         state.cull_backfaces = pcCnkCullMode;
+        state.depth_push = pcCnkDepthPush;
+    }
     if (blend && !state.immediate) {
         state.ot_z_valid = 1;
         state.ot_z = (mode->ot == PC_OT_FIXED) ? mode->ot_z : average_z;
