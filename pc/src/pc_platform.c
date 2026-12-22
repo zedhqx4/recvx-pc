@@ -1153,9 +1153,10 @@ static int pc_kick_diag_handle_event(const SDL_Event* ev)
 
     if (ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat) {
         const int value = pcPs2KickDiagToggle(option);
+        const unsigned long long event_frame = (unsigned long long)pcRendererFrameNumber();
         pcPs2KickDiagGet(&original, &pc_clip, &show_original, &show_pc_clip);
-        pcKickLog("HOTKEY frame=%llu key=%c value=%d state O=%d P=%d U=%d I=%d",
-                  (unsigned long long)pcRendererFrameNumber(),
+        pcKickLog("HOTKEY after_frame=%llu applies_from_frame=%llu key=%c value=%d state O=%d P=%d U=%d I=%d",
+                  event_frame, event_frame + 1u,
                   option == 0 ? 'O' : option == 1 ? 'P' : option == 2 ? 'U' : 'I',
                   value, original, pc_clip, show_original, show_pc_clip);
         snprintf(notice, sizeof(notice), "KICK O:%s P:%s U:%s I:%s",
