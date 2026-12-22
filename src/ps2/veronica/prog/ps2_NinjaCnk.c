@@ -123,11 +123,11 @@ static void pcCnkDiagLogVuVertex(const char* stage, unsigned int strip, unsigned
 {
     if (!pcCnkLogActive() || v == NULL) return;
     pcCnkLog("CNK_VERTEX stage=%s model=%llu strip=%u pass=%u stream=%u source_index=%u raw_uv=(0x%04X,0x%04X) "
-             "uv=(%.9g,%.9g) rgba_i=(%.9g,%.9g,%.9g,%.9g) pos=(%.9g,%.9g,%.9g) fog=%.9g "
+             "uv=(%.9g,%.9g) pad=(%.9g,%.9g) rgba_i=(%.9g,%.9g,%.9g,%.9g) pos=(%.9g,%.9g,%.9g) fog=%.9g "
              "screen=(%.9g,%.9g) iz=%.9g nz=%.9g",
              stage, (unsigned long long)pc_cnk_diag_current_model, strip, pass, stream_index, source_index,
              raw_u & 0xFFFFu, raw_v & 0xFFFFu, v->fU, v->fV,
-             v->fIr, v->fIg, v->fIb, v->fA, v->fVx, v->fVy, v->fVz, v->fFog,
+             v->fU, v->fV, v->fPad0, v->fPad1, v->fIr, v->fIg, v->fIb, v->fA, v->fVx, v->fVy, v->fVz, v->fFog,
              v->fSx, v->fSy, v->fIz, v->fNz);
 }
 
@@ -1635,7 +1635,7 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
             const float nz = (fR02 * src[3]) + (fR12 * src[4]) + (fR22 * src[5]);
             pcCnkLog("VLIST_VERTEX model=%llu format=CV_VN chunk_vertex=%u vbuf_index=%u local_pos=(%.9g,%.9g,%.9g) local_normal=(%.9g,%.9g,%.9g) "
                      "transformed_pos=(%.9g,%.9g,%.9g) transformed_normal_replay=(%.9g,%.9g,%.9g) native_fNz=%.9g "
-                     "screen=(%.9g,%.9g) iz=%.9g fog=%.9g lighting=(%.9g,%.9g,%.9g) uv=(%.9g,%.9g)",
+                     "screen=(%.9g,%.9g) iz=%.9g fog=%.9g lighting=(%.9g,%.9g,%.9g) pre_plist_u_v=(%.9g,%.9g) [not-written-by-CV_VN]",
                      (unsigned long long)pc_cnk_diag_current_model, diag_i, pcDiagStart + diag_i,
                      src[0], src[1], src[2], src[3], src[4], src[5],
                      dst->fVx, dst->fVy, dst->fVz, nx, ny, nz, dst->fNz,
@@ -2170,9 +2170,9 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
             *(u_long128*)&pS->fSx = *(u_long128*)&pV->fSx; 
             *(u_long128*)&pS->fIr = *(u_long128*)&pV->fIr; 
             if (pcCnkLogActive()) {
-                pcExtra0 = (usNext > 0) ? uspCnk[1] : 0;
-                pcExtra1 = (usNext > 1) ? uspCnk[2] : 0;
-                pcExtra2 = (usNext > 2) ? uspCnk[3] : 0;
+                pcExtra0 = (usNext > 0) ? uspCnk[0] : 0;
+                pcExtra1 = (usNext > 1) ? uspCnk[1] : 0;
+                pcExtra2 = (usNext > 2) ? uspCnk[2] : 0;
                 pcCnkLog("STRIP_INDEX model=%llu stage=CS strip=%u stream=%u source_index=%u skip_count=%u skip_words=(0x%04X,0x%04X,0x%04X)",
                          (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcStreamIndex,
                          pcSourceIndex, (unsigned)usNext, pcExtra0, pcExtra1, pcExtra2);
