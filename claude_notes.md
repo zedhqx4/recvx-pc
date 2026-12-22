@@ -966,3 +966,29 @@ Esto todavía NO demuestra que sea la única causa de todos los artefactos ni qu
 Enlaces al código:
 - https://github.com/zedhqx4/recvx-pc/blob/experiment/cnk-winding-trace/src/ps2/veronica/prog/ps2_NinjaCnk.c#L2458-L2627
 - https://github.com/zedhqx4/recvx-pc/blob/experiment/cnk-winding-trace/src/ps2/veronica/prog/ps2_Vu1Strip.c#L408-L520
+
+
+## 2026-12-22 - Nota preliminar sobre el primer resultado del winding test (captura visual pendiente)
+
+### Estado exacto
+- Rama de prueba: `experiment/cnk-winding-flag-test`.
+- Commit de código revisado: `d19bbc6f02f5586fec40b18e5774c08d7af3e119`.
+- El usuario informa que ocurrió un detalle visual después de probar esta rama y sospecha que podría estar relacionado con "vertex culling", pero todavía no ha compartido la captura de pantalla. **No hay descripción visual suficiente para identificar el síntoma ni confirmar su causa.**
+- Archivo general recibido: `recvx(20261222-223923).log`. Se buscaron las etiquetas `STRIP_BACKEND`, `VU1_WINDING_BACKEND`, `PC_WINDING_REWRITE`, `PC_SUBMIT_BEGIN`, `cull_backfaces`, `vertex cull`, `kick` y `CNK`; no aparecen en ese log general. Esto NO significa que no se haya ejecutado el test: la traza geométrica detallada pertenece al log F6 (`cnk_00x.log`), no a `recvx.log`. No sacar conclusiones de geometría a partir del log general.
+
+### Observaciones confirmadas por lectura del código de la rama
+1. En `njCnkCsUvh()`, el marcador experimental se activa cuando `pVu1Func == vu1DrawTriangleStripOpaqueDouble`. No está restringido al MODEL 107. Por tanto, el experimento afecta a cualquier chunk `CS_UVH` que llegue a esa misma función. Tenerlo presente al interpretar una captura: un cambio visual en otro objeto también podría venir de esta prueba.
+2. En `vu1DrawTriangleStripOpaqueDouble()`, el marcador añade `PC_PRIM_PC_CNK_WINDING_CULL`; si el bit 15 del word de longitud está activo, también añade `PC_PRIM_PC_CNK_WINDING_REVERSE`.
+3. En `pcSubmitVertices()`, el marcador activa `state.cull_backfaces = 1`. Para las tiras marcadas con bit 15, el backend expande la tira y permuta dos índices por triángulo para invertir su winding. Así que el experimento mezcla dos operaciones distintas: **corrección de winding por bit 15** y **back-face culling de OpenGL**. Si algo desaparece, todavía no podemos atribuirlo automáticamente a la inversión.
+4. Hay una diferencia histórica relevante entre las dos funciones VU1:
+   - `vu1DrawTriangleStripOpaqueSingle()` sí tiene la condición `(0 < pS0->fNz) && (0 < pS1->fNz) && (0 < pS2->fNz)`, que marca `pP->ulKick = 32768` para ese triángulo.
+   - `vu1DrawTriangleStripOpaqueDouble()` no contiene esa condición; sus `ulKick` se activan en la lógica de clipping/scissor.
+   - Por eso, no llamar "vertex culling" al nuevo `GL_CULL_FACE` como si fuera equivalente al comportamiento original. La prueba actual no reproduce directamente el criterio `fNz` de OpaqueSingle.
+5. La configuración observada en el log F6 previo del submit era `GL_BACK` / `GL_CCW`. La orientación que decide OpenGL depende de los triángulos después de todas las transformaciones hasta NDC; no inferir el lado frontal únicamente desde la normal del modelo o desde el orden en el buffer antes del shader.
+
+### Hipótesis abiertas (NO confirmadas)
+- La desaparición de partes podría deberse al back-face culling nuevo, a una convención de winding/front-face tras la transformación de pantalla, a la aplicación demasiado amplia del marcador, o a otra etapa del pipeline.
+- La sospecha del usuario de "vertex culling" queda pendiente de contrastarse con la captura. No modificar aún el algoritmo de `fNz`, no añadir descartes por vértice y no cambiar `glFrontFace`/estado global por intuición.
+
+### Próximo paso
+Esperar y analizar la captura de pantalla del usuario junto con la escena/objeto visible. Después, correlacionar el síntoma con el log F6 correspondiente (`cnk_00x.log`) y separar primero el efecto de `cull_backfaces` del efecto de `winding_reverse`. No pedir otra compilación ni proponer un cambio adicional antes de entender la imagen. El usuario hará llegar la captura en el siguiente mensaje.
