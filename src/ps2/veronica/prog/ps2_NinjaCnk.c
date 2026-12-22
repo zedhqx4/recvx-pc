@@ -105,6 +105,41 @@ static const char* pcCnkDiagChunkName(unsigned int type)
     }
 }
 
+static const char* pcCnkDiagHandlerName(unsigned int type)
+{
+    switch (type) {
+    case 0x00: return "njCnkCn";
+    case 0x01: return "njCnkCbBa";
+    case 0x02: return "njCnkCbDa";
+    case 0x03: return "njCnkCbExp";
+    case 0x08: return "njCnkCtTid";
+    case 0x11: return "njCnkCmD";
+    case 0x12: return "njCnkCmA";
+    case 0x13: return "njCnkCmDa";
+    case 0x14: return "njCnkCmS";
+    case 0x15: return "njCnkCmDs";
+    case 0x16: return "njCnkCmAs";
+    case 0x17: return "njCnkCmDas";
+    case 0x29: return "njCnkCvVn";
+    case 0x33: return "njCnkCvVnPs2";
+    case 0x38: return "njCnkCoP3";
+    case 0x39: return "njCnkCoP4";
+    case 0x3A: return "njCnkCoSt";
+    case 0x40: return "njCnkCs";
+    case 0x41: return "njCnkCsUvn";
+    case 0x42: return "njCnkCsUvh";
+    default:
+        if (type <= 0x4B) {
+            if ((type >= 0x20 && type <= 0x28) ||
+                (type >= 0x2A && type <= 0x32) ||
+                (type >= 0x34 && type <= 0x37))
+                return "njCnkDefaultLong";
+            return "njCnkDefaultShort";
+        }
+        return "OUT_OF_TABLE";
+    }
+}
+
 static void pcCnkDiagDumpChunk(const char* list, unsigned int chunk_index,
                                const CHUNK_HEAD* start, const CHUNK_HEAD* end)
 {
@@ -113,9 +148,9 @@ static void pcCnkDiagDumpChunk(const char* list, unsigned int chunk_index,
     if (!pcCnkLogActive() || start == NULL || end == NULL || (uintptr_t)end < (uintptr_t)start)
         return;
     size = (size_t)((uintptr_t)end - (uintptr_t)start);
-    pcCnkLog("CHUNK list=%s model=%llu chunk=%u type=0x%02X name=%s headbits=0x%02X size16=%u begin=%p end=%p consumed=%zu",
+    pcCnkLog("CHUNK list=%s model=%llu chunk=%u type=0x%02X name=%s handler=%s headbits=0x%02X size16=%u begin=%p end=%p consumed=%zu",
              list, (unsigned long long)pc_cnk_diag_current_model, chunk_index,
-             start->ucType, pcCnkDiagChunkName(start->ucType), start->ucHeadBits,
+             start->ucType, pcCnkDiagChunkName(start->ucType), pcCnkDiagHandlerName(start->ucType), start->ucHeadBits,
              (unsigned)start->usSize, (const void*)start, (const void*)end, size);
     for (offset = 0; offset < size; offset += 16) {
         char hex[16 * 3 + 1];
