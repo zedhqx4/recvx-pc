@@ -1,4 +1,7 @@
-#include "../../../ps2/veronica/prog/ps2_NinjaCnk.h"
+
+        pcCnkDiagObject("EASY_MULTI_DRAW_I", pObject);
+        pcCnkDiagObject("EASY_MULTI_DRAW", model);
+        pcCnkDiagObject("EASY_DRAW", model);#include "../../../ps2/veronica/prog/ps2_NinjaCnk.h"
 #include "../../../ps2/veronica/prog/objitm.h"
 #include "../../../ps2/veronica/prog/ps2_dummy.h"
 #include "../../../ps2/veronica/prog/ps2_NaDraw2D.h"
@@ -42,6 +45,35 @@ static void pcCnkCount(unsigned int verts, int culled)
  */
 static uint64_t pc_cnk_diag_model_sequence;
 static uint64_t pc_cnk_diag_current_model;
+static uint64_t pc_cnk_diag_object_sequence;
+
+static void pcCnkDiagObject(const char* traversal, const NJS_CNK_OBJECT* object)
+{
+    const unsigned char* angle_bytes;
+    size_t angle_size, offset;
+    uint64_t object_id;
+    if (!pcCnkLogActive() || object == NULL) return;
+    object_id = ++pc_cnk_diag_object_sequence;
+    angle_bytes = (const unsigned char*)&object->ang;
+    angle_size = sizeof(object->ang);
+    pcCnkLog("OBJECT_BEGIN id=%llu traversal=%s ptr=%p evalflags=0x%08X "
+             "pos=(%.9g,%.9g,%.9g) scale=(%.9g,%.9g,%.9g) model=%p child=%p sibling=%p angle_bytes=%zu",
+             (unsigned long long)object_id, traversal, (const void*)object, (unsigned)object->evalflags,
+             object->pos[0], object->pos[1], object->pos[2],
+             object->scl[0], object->scl[1], object->scl[2],
+             (void*)object->model, (void*)object->child, (void*)object->sibling, angle_size);
+    for (offset = 0; offset < angle_size; offset += 16) {
+        char hex[16 * 3 + 1];
+        size_t k, count = angle_size - offset;
+        if (count > 16) count = 16;
+        for (k = 0; k < count; k++)
+            snprintf(hex + k * 3, sizeof(hex) - k * 3, "%02X ", angle_bytes[offset + k]);
+        if (count != 0) hex[count * 3 - 1] = 0; else hex[0] = 0;
+        pcCnkLog("OBJECT_ANGLE_RAW id=%llu offset=%zu bytes=%s",
+                 (unsigned long long)object_id, offset, hex);
+    }
+}
+
 
 static const char* pcCnkDiagChunkName(unsigned int type)
 {
@@ -682,6 +714,7 @@ void    njCnkEasyDrawObject( NJS_CNK_OBJECT *model )
     unsigned int ulFlags; 
     int lDrawResult;  
 
+
     njCnkSetCurrentDrawMode(0);
     
     for ( ; model != NULL; model = model->sibling) 
@@ -739,6 +772,7 @@ void    njCnkEasyMultiDrawObject( NJS_CNK_OBJECT *model )
 {
     unsigned int ulFlags; 
     int lDrawResult;    
+
 
     njCnkSetCurrentDrawMode(1);
     
@@ -2614,6 +2648,7 @@ void njCnkEasyMultiDrawObjectI(NJS_CNK_OBJECT* pObject)
 {
     unsigned int ulFlags; 
     int lDrawResult;    
+
 
     njCnkSetCurrentDrawMode(1);
     
