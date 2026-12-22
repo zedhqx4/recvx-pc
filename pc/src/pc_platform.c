@@ -77,6 +77,7 @@ static char kick_log_path[1024];
 static FILE* cnk_log_file;
 static char cnk_log_path[1024];
 static int cnk_log_active;
+static int cnk_log_write_error;
 
 /* ------------------------------------------------------------------------------------------- */
 /* file output on a thread of its own: recvx.log and the input recording are written there, so a
@@ -126,11 +127,13 @@ static int out_thread(void* param)
                 q->len = q->cap = 0;
                 SDL_UnlockMutex(out_lock);
 
-                fwrite(buf, 1, len, f);
-                fflush(f);
-                free(buf);
-
-                SDL_LockMutex(out_lock);
+                {
+                    size_t written = fwrite(buf, 1, len, f);
+                    int write_failed = (written != len) || (fflush(f) != 0);
+                    free(buf);
+                    SDL_LockMutex(out_lock);
+                    if (i == 3 && write_failed) cnk_log_write_error = 1;
+                }
             }
         }
 
@@ -176,7 +179,7 @@ static void out_write(int which, FILE* f, const char* text, size_t len)
                 }
                 q->f = f;
                 if (fwrite(text, 1, len, f) != len || fflush(f) != 0)
-                    cnk_log_active = 0;
+                    cnk_log_write_error = 1;
                 SDL_UnlockMutex(out_lock);
                 return;
             }
@@ -325,6 +328,7 @@ void pcCnkLogStart(void)
     now = time(NULL);
     local = localtime(&now);
     if (local != NULL) strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", local);
+    cnk_log_write_error = 0;
     cnk_log_active = 1;
     n = snprintf(header, sizeof(header),
         "RECVX CNK MODEL TRACE\n"
@@ -370,6 +374,25 @@ void pcCnkLogEnd(void)
     if (!cnk_log_active) return;
     pcCnkLog("CAPTURE_END frame=%llu file=%s", (unsigned long long)pcRendererFrameNumber(), cnk_log_path);
     cnk_log_active = 0;
+    /* Do not announce a finished capture until its entire independent queue is on disk. */
+    if (out_lock != NULL) {
+        for (;;) {
+            int done;
+            SDL_LockMutex(out_lock);
+            done = (out_q[3].len == 0) && !out_busy;
+            SDL_UnlockMutex(out_lock);
+            if (done) break;
+            SDL_Delay(1);
+        }
+    }
+    if (cnk_log_file != NULL) {
+        if (cnk_log_write_error)
+            fputs("CAPTURE_INCOMPLETE reason=write_or_flush_error; preceding records may be incomplete\\n", cnk_log_file);
+        if (fflush(cnk_log_file) != 0)
+            cnk_log_write_error = 1;
+        fclose(cnk_log_file);
+        cnk_log_file = NULL;
+    }
 }
 
 
