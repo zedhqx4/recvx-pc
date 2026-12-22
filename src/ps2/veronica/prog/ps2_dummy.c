@@ -940,8 +940,12 @@ static unsigned int pcAssemblePrepared(const PcNativeVertex* v, const unsigned c
     case 2: /* tira de lineas */
         for (i = 1; i < count; i++) if (!kick[i]) { out[n++] = v[i - 1]; out[n++] = v[i]; }
         break;
-    case 4: /* tira de triangulos */
-        for (i = 2; i < count; i++) if (!kick[i]) { out[n++] = v[i - 2]; out[n++] = v[i - 1]; out[n++] = v[i]; }
+    case 4: /* tira de triangulos: alternar winding como lo hace el GS / GL_TRIANGLE_STRIP */
+        for (i = 2; i < count; i++) if (!kick[i]) {
+            if (i & 1u) { out[n++] = v[i - 1]; out[n++] = v[i - 2]; }
+            else        { out[n++] = v[i - 2]; out[n++] = v[i - 1]; }
+            out[n++] = v[i];
+        }
         break;
     case 5: /* abanico */
         for (i = 2; i < count; i++) if (!kick[i]) { out[n++] = v[0]; out[n++] = v[i - 1]; out[n++] = v[i]; }
@@ -1245,7 +1249,12 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
                 state.ot_z = 0.33333334f * (z0 + z1 + z2);
             else
                 state.ot_z = fmaxf(fmaxf(z0, z1), z2);
-            assembled[0] = vertices[i - 2]; assembled[1] = vertices[i - 1]; assembled[2] = vertices[i];
+            if (i & 1u) {
+                assembled[0] = vertices[i - 1]; assembled[1] = vertices[i - 2];
+            } else {
+                assembled[0] = vertices[i - 2]; assembled[1] = vertices[i - 1];
+            }
+            assembled[2] = vertices[i];
             pcRendererDrawTriangles(assembled, 3, &state);
         }
         goto done;
@@ -1423,7 +1432,6 @@ static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned
 
     for (i = 0; i < count; i++, s += 12) {
         uint32_t flags;
-        unsigned int f = 0;
         memcpy(&flags, &s[3], sizeof(flags));
         /* Keep the source ADC/kick separate from the PC-side rolling clip heuristic. */
         source_kick[i] = (flags & 0x8000u) != 0;
@@ -1731,6 +1739,7 @@ void Ps2AddPrim3DMod(unsigned long prim, void* dp, unsigned int num)
  * (otz) que implementaba el antiguo Ps2DrawOTagSub (retirado) no existe. Ademas ya no envuelve el dibujo con Ps2ZbuffOff()/Ps2ZbuffOn(). */
 void Ps2DrawOTag()
 {
+    pcPs2KickDiagFlush();
     pcRendererFlushTransparent();
     Ps2_current_texbreak = 1;
 }
