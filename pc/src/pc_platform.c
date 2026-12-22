@@ -1130,6 +1130,40 @@ static int pc_rgb_range_handle_event(const SDL_Event* ev)
     return 1;
 }
 
+        
+/* Experimental primitive-topology diagnostic. These keys are deliberately consumed so they never reach game input. */
+static int pc_kick_diag_handle_event(const SDL_Event* ev)
+{
+    int option = -1;
+    char notice[160];
+    int original, pc_clip, show_original, show_pc_clip;
+
+    if (ev->type != SDL_EVENT_KEY_DOWN && ev->type != SDL_EVENT_KEY_UP)
+        return 0;
+
+    switch (ev->key.scancode) {
+    case SDL_SCANCODE_O: option = 0; break;
+    case SDL_SCANCODE_P: option = 1; break;
+    case SDL_SCANCODE_U: option = 2; break;
+    case SDL_SCANCODE_I: option = 3; break;
+    default: return 0;
+    }
+
+    if (ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat) {
+        const int value = pcPs2KickDiagToggle(option);
+        pcPs2KickDiagGet(&original, &pc_clip, &show_original, &show_pc_clip);
+        pcKickLog("HOTKEY frame=%llu key=%c value=%d state O=%d P=%d U=%d I=%d",
+                  (unsigned long long)pcRendererFrameNumber(),
+                  option == 0 ? 'O' : option == 1 ? 'P' : option == 2 ? 'U' : 'I',
+                  value, original, pc_clip, show_original, show_pc_clip);
+        snprintf(notice, sizeof(notice), "KICK O:%s P:%s U:%s I:%s",
+                 original ? "ON" : "OFF", pc_clip ? "ON" : "OFF",
+                 show_original ? "ON" : "OFF", show_pc_clip ? "ON" : "OFF");
+        title_notice_show(notice);
+    }
+    return 1;
+}
+
 int pcVideoPumpEvents(void)
 {
     SDL_Event ev;
@@ -1173,40 +1207,6 @@ int pcVideoPumpEvents(void)
         {
             continue;
         }
-
-        
-/* Experimental primitive-topology diagnostic. These keys are deliberately consumed so they never reach game input. */
-static int pc_kick_diag_handle_event(const SDL_Event* ev)
-{
-    int option = -1;
-    char notice[160];
-    int original, pc_clip, show_original, show_pc_clip;
-
-    if (ev->type != SDL_EVENT_KEY_DOWN && ev->type != SDL_EVENT_KEY_UP)
-        return 0;
-
-    switch (ev->key.scancode) {
-    case SDL_SCANCODE_O: option = 0; break;
-    case SDL_SCANCODE_P: option = 1; break;
-    case SDL_SCANCODE_U: option = 2; break;
-    case SDL_SCANCODE_I: option = 3; break;
-    default: return 0;
-    }
-
-    if (ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat) {
-        const int value = pcPs2KickDiagToggle(option);
-        pcPs2KickDiagGet(&original, &pc_clip, &show_original, &show_pc_clip);
-        pcKickLog("HOTKEY frame=%llu key=%c value=%d state O=%d P=%d U=%d I=%d",
-                  (unsigned long long)pcRendererFrameNumber(),
-                  option == 0 ? 'O' : option == 1 ? 'P' : option == 2 ? 'U' : 'I',
-                  value, original, pc_clip, show_original, show_pc_clip);
-        snprintf(notice, sizeof(notice), "KICK O:%s P:%s U:%s I:%s",
-                 original ? "ON" : "OFF", pc_clip ? "ON" : "OFF",
-                 show_original ? "ON" : "OFF", show_pc_clip ? "ON" : "OFF");
-        title_notice_show(notice);
-    }
-    return 1;
-}
 
 /* the mouse is not used by the game: it hides after 2 seconds without moving */
         if (ev.type == SDL_EVENT_MOUSE_MOTION)
