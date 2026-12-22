@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #include "../../../ps2/veronica/prog/ps2_NinjaCnk.h"
 #include "../../../ps2/veronica/prog/objitm.h"
 #include "../../../ps2/veronica/prog/ps2_dummy.h"
@@ -62,9 +63,9 @@ static void pcCnkDiagObject(const char* traversal, const NJS_CNK_OBJECT* object)
     object_id = ++pc_cnk_diag_object_sequence;
     angle_bytes = (const unsigned char*)&object->ang;
     angle_size = sizeof(object->ang);
-    pcCnkLog("OBJECT_BEGIN id=%llu traversal=%s ptr=%p evalflags=0x%08X "
+    pcCnkLog("OBJECT_BEGIN id=%" PRIu64 " traversal=%s ptr=%p evalflags=0x%08X "
              "pos=(%.9g,%.9g,%.9g) scale=(%.9g,%.9g,%.9g) model=%p child=%p sibling=%p angle_bytes=%zu",
-             (unsigned long long)object_id, traversal, (const void*)object, (unsigned)object->evalflags,
+             (uint64_t)object_id, traversal, (const void*)object, (unsigned)object->evalflags,
              object->pos[0], object->pos[1], object->pos[2],
              object->scl[0], object->scl[1], object->scl[2],
              (void*)object->model, (void*)object->child, (void*)object->sibling, angle_size);
@@ -75,8 +76,8 @@ static void pcCnkDiagObject(const char* traversal, const NJS_CNK_OBJECT* object)
         for (k = 0; k < count; k++)
             snprintf(hex + k * 3, sizeof(hex) - k * 3, "%02X ", angle_bytes[offset + k]);
         if (count != 0) hex[count * 3 - 1] = 0; else hex[0] = 0;
-        pcCnkLog("OBJECT_ANGLE_RAW id=%llu offset=%zu bytes=%s",
-                 (unsigned long long)object_id, offset, hex);
+        pcCnkLog("OBJECT_ANGLE_RAW id=%" PRIu64 " offset=%zu bytes=%s",
+                 (uint64_t)object_id, offset, hex);
     }
 }
 
@@ -148,8 +149,8 @@ static void pcCnkDiagDumpChunk(const char* list, unsigned int chunk_index,
     if (!pcCnkLogActive() || start == NULL || end == NULL || (uintptr_t)end < (uintptr_t)start)
         return;
     size = (size_t)((uintptr_t)end - (uintptr_t)start);
-    pcCnkLog("CHUNK list=%s model=%llu chunk=%u type=0x%02X name=%s handler=%s headbits=0x%02X size16=%u begin=%p end=%p consumed=%zu",
-             list, (unsigned long long)pc_cnk_diag_current_model, chunk_index,
+    pcCnkLog("CHUNK list=%s model=%" PRIu64 " chunk=%u type=0x%02X name=%s handler=%s headbits=0x%02X size16=%u begin=%p end=%p consumed=%zu",
+             list, (uint64_t)pc_cnk_diag_current_model, chunk_index,
              start->ucType, pcCnkDiagChunkName(start->ucType), pcCnkDiagHandlerName(start->ucType), start->ucHeadBits,
              (unsigned)start->usSize, (const void*)start, (const void*)end, size);
     for (offset = 0; offset < size; offset += 16) {
@@ -160,8 +161,8 @@ static void pcCnkDiagDumpChunk(const char* list, unsigned int chunk_index,
             snprintf(hex + k * 3, sizeof(hex) - k * 3, "%02X ", bytes[offset + k]);
         if (count == 0) hex[0] = 0;
         else hex[count * 3 - 1] = 0;
-        pcCnkLog("CHUNK_RAW list=%s model=%llu chunk=%u offset=0x%zx bytes=%s",
-                 list, (unsigned long long)pc_cnk_diag_current_model, chunk_index, offset, hex);
+        pcCnkLog("CHUNK_RAW list=%s model=%" PRIu64 " chunk=%u offset=0x%zx bytes=%s",
+                 list, (uint64_t)pc_cnk_diag_current_model, chunk_index, offset, hex);
     }
 }
 
@@ -178,11 +179,11 @@ static void pcCnkDiagModelBegin(NJS_CNK_MODEL* model)
             m[0] * (m[5] * m[10] - m[9] * m[6]) -
             m[4] * (m[1] * m[10] - m[9] * m[2]) +
             m[8] * (m[1] * m[6] - m[5] * m[2]);
-        pcCnkLog("MODEL_BEGIN id=%llu ptr=%p center=(%.9g,%.9g,%.9g) radius=%.9g vlist=%p plist=%p "
-                 "buffer_generation=%llu vertex_buffer=%p vertex_capacity=%d draw_mode=%u model_clip=%u const_attr=%u const_material=%u clip_face=%d",
-                 (unsigned long long)pc_cnk_diag_current_model, (void*)model,
+        pcCnkLog("MODEL_BEGIN id=%" PRIu64 " ptr=%p center=(%.9g,%.9g,%.9g) radius=%.9g vlist=%p plist=%p "
+                 "buffer_generation=%" PRIu64 " vertex_buffer=%p vertex_capacity=%d draw_mode=%u model_clip=%u const_attr=%u const_material=%u clip_face=%d",
+                 (uint64_t)pc_cnk_diag_current_model, (void*)model,
                  model->center.x, model->center.y, model->center.z, model->r,
-                 model->vlist, model->plist, (unsigned long long)pc_cnk_diag_buffer_generation,
+                 model->vlist, model->plist, (uint64_t)pc_cnk_diag_buffer_generation,
                  (void*)pNaCnkVerBufTop, iNaCnkVerBufMax, ulCnkCurrentDrawMode,
                  ulNaCnkFlagModelClip, ulNaCnkFlagConstAttr, ulNaCnkFlagConstMaterial, lCnkModClipFace);
         pcCnkLog("MODEL_TRANSFORM determinant3x3=%.9g screen_dist=%.9g aspect=(%.9g,%.9g) vu1_projection=%.9g vu1_aspect=(%.9g,%.9g) "
@@ -190,11 +191,11 @@ static void pcCnkDiagModelBegin(NJS_CNK_MODEL* model)
                  det3, _nj_screen_.dist, fNaViwAspectW, fNaViwAspectH, fVu1Projection,
                  fVu1AspectW, fVu1AspectH, _fNaViwClipNear, _fNaViwClipFar);
         for (row = 0; row < 4; row++) {
-            pcCnkLog("MODEL_MATRIX id=%llu row=%d values=(%.9g,%.9g,%.9g,%.9g)",
-                     (unsigned long long)pc_cnk_diag_current_model, row,
+            pcCnkLog("MODEL_MATRIX id=%" PRIu64 " row=%d values=(%.9g,%.9g,%.9g,%.9g)",
+                     (uint64_t)pc_cnk_diag_current_model, row,
                      m[row], m[4 + row], m[8 + row], m[12 + row]);
-            pcCnkLog("MODEL_VIEW_MATRIX id=%llu row=%d values=(%.9g,%.9g,%.9g,%.9g)",
-                     (unsigned long long)pc_cnk_diag_current_model, row,
+            pcCnkLog("MODEL_VIEW_MATRIX id=%" PRIu64 " row=%d values=(%.9g,%.9g,%.9g,%.9g)",
+                     (uint64_t)pc_cnk_diag_current_model, row,
                      view[row], view[4 + row], view[8 + row], view[12 + row]);
         }
     }
@@ -203,13 +204,13 @@ static void pcCnkDiagModelBegin(NJS_CNK_MODEL* model)
 static void pcCnkDiagModelEnd(const char* result)
 {
     if (pcCnkLogActive())
-        pcCnkLog("MODEL_END id=%llu result=%s", (unsigned long long)pc_cnk_diag_current_model, result);
+        pcCnkLog("MODEL_END id=%" PRIu64 " result=%s", (uint64_t)pc_cnk_diag_current_model, result);
     pc_cnk_diag_current_model = 0;
 }
 
-unsigned long long pcCnkDiagCurrentModelId(void)
+uint64_t pcCnkDiagCurrentModelId(void)
 {
-    return (unsigned long long)pc_cnk_diag_current_model;
+    return (uint64_t)pc_cnk_diag_current_model;
 }
 
 static void pcCnkDiagLogVuVertex(const char* stage, unsigned int strip, unsigned int pass,
@@ -217,10 +218,10 @@ static void pcCnkDiagLogVuVertex(const char* stage, unsigned int strip, unsigned
                                  unsigned int raw_u, unsigned int raw_v, const VU1_STRIP_BUF* v)
 {
     if (!pcCnkLogActive() || v == NULL) return;
-    pcCnkLog("CNK_VERTEX stage=%s model=%llu strip=%u pass=%u stream=%u source_index=%u raw_uv=(0x%04X,0x%04X) "
+    pcCnkLog("CNK_VERTEX stage=%s model=%" PRIu64 " strip=%u pass=%u stream=%u source_index=%u raw_uv=(0x%04X,0x%04X) "
              "uv=(%.9g,%.9g) pad=(%.9g,%.9g) rgba_i=(%.9g,%.9g,%.9g,%.9g) pos=(%.9g,%.9g,%.9g) fog=%.9g "
              "screen=(%.9g,%.9g) iz=%.9g nz=%.9g",
-             stage, (unsigned long long)pc_cnk_diag_current_model, strip, pass, stream_index, source_index,
+             stage, (uint64_t)pc_cnk_diag_current_model, strip, pass, stream_index, source_index,
              raw_u & 0xFFFFu, raw_v & 0xFFFFu, v->fU, v->fV,
              v->fPad0, v->fPad1, v->fIr, v->fIg, v->fIb, v->fA, v->fVx, v->fVy, v->fVz, v->fFog,
              v->fSx, v->fSy, v->fIz, v->fNz);
@@ -238,10 +239,10 @@ static void pcCnkDiagLogTriangle(const char* stage, unsigned int strip, unsigned
     ny = e1z * e2x - e1x * e2z;
     nz = e1x * e2y - e1y * e2x;
     area2 = (b->fSx - a->fSx) * (c->fSy - a->fSy) - (b->fSy - a->fSy) * (c->fSx - a->fSx);
-    pcCnkLog("CNK_TRIANGLE stage=%s model=%llu strip=%u tri=%u order=(%u,%u,%u) "
+    pcCnkLog("CNK_TRIANGLE stage=%s model=%" PRIu64 " strip=%u tri=%u order=(%u,%u,%u) "
              "face_normal=(%.9g,%.9g,%.9g) projected_signed_area2=%.9g "
              "A=(%.9g,%.9g,%.9g) B=(%.9g,%.9g,%.9g) C=(%.9g,%.9g,%.9g)",
-             stage, (unsigned long long)pc_cnk_diag_current_model, strip, tri, ia, ib, ic,
+             stage, (uint64_t)pc_cnk_diag_current_model, strip, tri, ia, ib, ic,
              nx, ny, nz, area2, a->fVx, a->fVy, a->fVz, b->fVx, b->fVy, b->fVz, c->fVx, c->fVy, c->fVz);
 }
 
@@ -428,11 +429,11 @@ static void pcCnkDiagLogRenderState(const char* phase, unsigned int chunk_index,
     if (!pcCnkLogActive()) return;
     lighting = pNaCnkCrntLighting;
     texture = Ps2_now_tex;
-    pcCnkLog("CNK_RENDER_STATE phase=%s model=%llu chunk=%u type=0x%02X headbits=0x%02X size16=%u "
+    pcCnkLog("CNK_RENDER_STATE phase=%s model=%" PRIu64 " chunk=%u type=0x%02X headbits=0x%02X size16=%u "
              "draw_mode=%u current_attr=0x%02X const_attr=%u const_material=%u "
              "clip_face=%d blend_control=0x%08X blend_src=%d blend_dst=%d alpha_material=%.9g constant_rgba=(%.9g,%.9g,%.9g,%.9g) material_specular_exp=%.9g "
              "texture_ptr=%p texture_global_index=%u texture_load_tp_cancel=%u",
-             phase, (unsigned long long)pc_cnk_diag_current_model, chunk_index,
+             phase, (uint64_t)pc_cnk_diag_current_model, chunk_index,
              chunk ? chunk->ucType : 0xFFu, chunk ? chunk->ucHeadBits : 0u, chunk ? (unsigned)chunk->usSize : 0u,
              ulCnkCurrentDrawMode, (unsigned)ucNaCnkAttr, ulNaCnkFlagConstAttr, ulNaCnkFlagConstMaterial,
              lCnkModClipFace, Ps2_njControl3D_flag, lNaCnkSrcBlendMode, lNaCnkDstBlendMode,
@@ -484,8 +485,8 @@ void	njInit3D( NJS_VERTEX_BUF *vbuf, Int vn )
     iNaCnkVerBufMax = vn; 
     pc_cnk_diag_buffer_generation++;
     if (pcCnkLogActive())
-        pcCnkLog("VLIST_BUFFER generation=%llu ptr=%p capacity_vertices=%d stride=%zu total_bytes=%zu",
-                 (unsigned long long)pc_cnk_diag_buffer_generation, (void*)pNaCnkVerBufTop,
+        pcCnkLog("VLIST_BUFFER generation=%" PRIu64 " ptr=%p capacity_vertices=%d stride=%zu total_bytes=%zu",
+                 (uint64_t)pc_cnk_diag_buffer_generation, (void*)pNaCnkVerBufTop,
                  iNaCnkVerBufMax, sizeof(VU1_STRIP_BUF), (size_t)(vn > 0 ? vn : 0) * sizeof(VU1_STRIP_BUF));
     
     _Init_ScissorSystem(); 
@@ -1129,8 +1130,8 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
     }
     
     if (pcCnkLogActive() && pModel->plist != NULL)
-        pcCnkLog("PLIST_END model=%llu chunks=%u marker_type=0x%02X marker_bits=0x%02X marker_size16=%u",
-                 (unsigned long long)pc_cnk_diag_current_model, pc_chunk_index,
+        pcCnkLog("PLIST_END model=%" PRIu64 " chunks=%u marker_type=0x%02X marker_bits=0x%02X marker_size16=%u",
+                 (uint64_t)pc_cnk_diag_current_model, pc_chunk_index,
                  pCnk->ucType, pCnk->ucHeadBits, (unsigned)pCnk->usSize);
     if (profile_cnk)
     {
@@ -1814,10 +1815,10 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
             const float nx = (fR00 * src[3]) + (fR10 * src[4]) + (fR20 * src[5]);
             const float ny = (fR01 * src[3]) + (fR11 * src[4]) + (fR21 * src[5]);
             const float nz = (fR02 * src[3]) + (fR12 * src[4]) + (fR22 * src[5]);
-            pcCnkLog("VLIST_VERTEX model=%llu format=CV_VN chunk_vertex=%u vbuf_index=%u local_pos=(%.9g,%.9g,%.9g) local_normal=(%.9g,%.9g,%.9g) "
+            pcCnkLog("VLIST_VERTEX model=%" PRIu64 " format=CV_VN chunk_vertex=%u vbuf_index=%u local_pos=(%.9g,%.9g,%.9g) local_normal=(%.9g,%.9g,%.9g) "
                      "transformed_pos=(%.9g,%.9g,%.9g) transformed_normal_replay=(%.9g,%.9g,%.9g) native_fNz=%.9g "
                      "screen=(%.9g,%.9g) iz=%.9g fog=%.9g lighting=(%.9g,%.9g,%.9g) pre_plist_u_v=(%.9g,%.9g) [not-written-by-CV_VN]",
-                     (unsigned long long)pc_cnk_diag_current_model, diag_i, pcDiagStart + diag_i,
+                     (uint64_t)pc_cnk_diag_current_model, diag_i, pcDiagStart + diag_i,
                      src[0], src[1], src[2], src[3], src[4], src[5],
                      dst->fVx, dst->fVy, dst->fVz, nx, ny, nz, dst->fNz,
                      dst->fSx, dst->fSy, dst->fIz, dst->fFog, dst->fIr, dst->fIg, dst->fIb,
@@ -1937,9 +1938,9 @@ CHUNK_HEAD* njCnkCvVnPs2(CHUNK_HEAD* pCnk)
             for (i = 0; i < n; i++) {
                 const float* src = pcDiagInput + i * 8;
                 const VU1_STRIP_BUF* dst = &pcDiagOutput[i];
-                pcCnkLog("VLIST_VERTEX model=%llu format=CV_VN_PS2 chunk_vertex=%d vbuf_index=%u raw_position4=(%.9g,%.9g,%.9g,%.9g) raw_normal4=(%.9g,%.9g,%.9g,%.9g) "
+                pcCnkLog("VLIST_VERTEX model=%" PRIu64 " format=CV_VN_PS2 chunk_vertex=%d vbuf_index=%u raw_position4=(%.9g,%.9g,%.9g,%.9g) raw_normal4=(%.9g,%.9g,%.9g,%.9g) "
                          "vu1_pos=(%.9g,%.9g,%.9g) fog=%.9g screen=(%.9g,%.9g) iz=%.9g native_fNz=%.9g lighting=(%.9g,%.9g,%.9g)",
-                         (unsigned long long)pc_cnk_diag_current_model, i, pcDiagStart + (unsigned)i,
+                         (uint64_t)pc_cnk_diag_current_model, i, pcDiagStart + (unsigned)i,
                          src[0], src[1], src[2], src[3], src[4], src[5], src[6], src[7],
                          dst->fVx, dst->fVy, dst->fVz, dst->fFog, dst->fSx, dst->fSy, dst->fIz, dst->fNz,
                          dst->fIr, dst->fIg, dst->fIb);
@@ -2035,9 +2036,9 @@ CHUNK_HEAD* njCnkCvVMod(CHUNK_HEAD* pCnk)
         for (diag_i = 0; diag_i < pcDiagCount; diag_i++) {
             const float* src = pcDiagInput + diag_i * 3u;
             const VU1_STRIP_BUF* dst = &pcDiagOutput[diag_i];
-            pcCnkLog("VLIST_VERTEX model=%llu format=CV_VMOD chunk_vertex=%u vbuf_index=%u local_pos=(%.9g,%.9g,%.9g) "
+            pcCnkLog("VLIST_VERTEX model=%" PRIu64 " format=CV_VMOD chunk_vertex=%u vbuf_index=%u local_pos=(%.9g,%.9g,%.9g) "
                      "transformed_pos=(%.9g,%.9g,%.9g) screen=(%.9g,%.9g) iz=%.9g fog=%.9g shadow_z=%u normals=NOT_PROVIDED",
-                     (unsigned long long)pc_cnk_diag_current_model, diag_i, pcDiagStart + diag_i,
+                     (uint64_t)pc_cnk_diag_current_model, diag_i, pcDiagStart + diag_i,
                      src[0], src[1], src[2], dst->fVx, dst->fVy, dst->fVz,
                      dst->fSx, dst->fSy, dst->fIz, dst->fFog, (unsigned)Ps2_shadow_z);
         }
@@ -2067,8 +2068,8 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
     usPoly = *uspCnk & 0x3FFF;
     pcPolyIndex = 0;
     if (pcCnkLogActive())
-        pcCnkLog("POLYLIST_BEGIN model=%llu stage=CO_P3 primitive_count=%u usNext=%u raw_header=0x%04X clip_face=%d",
-                 (unsigned long long)pc_cnk_diag_current_model, (unsigned)usPoly, (unsigned)usNext,
+        pcCnkLog("POLYLIST_BEGIN model=%" PRIu64 " stage=CO_P3 primitive_count=%u usNext=%u raw_header=0x%04X clip_face=%d",
+                 (uint64_t)pc_cnk_diag_current_model, (unsigned)usPoly, (unsigned)usNext,
                  (unsigned)*uspCnk, lCnkModClipFace);
 
     uspCnk++;
@@ -2218,11 +2219,11 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
                 pcExtra0 = (usNext > 0) ? uspCnk[0] : 0;
                 pcExtra1 = (usNext > 1) ? uspCnk[1] : 0;
                 pcExtra2 = (usNext > 2) ? uspCnk[2] : 0;
-                pcCnkLog("CNK_FACE_LIST model=%llu stage=CO_P3 polygon=%u indices=(%u,%u,%u) raw_area_expression=%.9g clip_face=%d kick=%u "
+                pcCnkLog("CNK_FACE_LIST model=%" PRIu64 " stage=CO_P3 polygon=%u indices=(%u,%u,%u) raw_area_expression=%.9g clip_face=%d kick=%u "
                          "screen=(%.9g,%.9g)(%.9g,%.9g)(%.9g,%.9g) "
                          "prim2_q=%.9g prim2_rgba=(%.9g,%.9g,%.9g,%.9g) prim2_xyzf=(%.9g,%.9g,%.9g,%.9g) "
                          "skip_count=%u skip_words=(0x%04X,0x%04X,0x%04X)",
-                         (unsigned long long)pc_cnk_diag_current_model, pcPolyIndex, pcIndex0, pcIndex1, pcIndex2,
+                         (uint64_t)pc_cnk_diag_current_model, pcPolyIndex, pcIndex0, pcIndex1, pcIndex2,
                          fNormal, lCnkModClipFace, pP[-1].ulKick,
                          pV0->fSx, pV0->fSy, pV1->fSx, pV1->fSy, pV2->fSx, pV2->fSy,
                          pP[-1].fQ, pP[-1].fR, pP[-1].fG, pP[-1].fB, pP[-1].fA,
@@ -2240,8 +2241,8 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
 
     Ps2_shadow_fog = pV2->fFog;
     if (pcCnkLogActive())
-        pcCnkLog("POLYLIST_END model=%llu stage=CO_P3 polygons=%u next_offset=%td",
-                 (unsigned long long)pc_cnk_diag_current_model, pcPolyIndex,
+        pcCnkLog("POLYLIST_END model=%" PRIu64 " stage=CO_P3 polygons=%u next_offset=%td",
+                 (uint64_t)pc_cnk_diag_current_model, pcPolyIndex,
                  (const unsigned char*)uspCnk - (const unsigned char*)pCnk);
 
     return (CHUNK_HEAD*)uspCnk;
@@ -2321,8 +2322,8 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
         usCnt = usMax = usClip ? ~pcRawLen + 1 : pcRawLen;
         pcStreamIndex = 0;
         if (pcCnkLogActive())
-            pcCnkLog("STRIP_BEGIN model=%llu stage=CS strip=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u decoded_vertex_count=%u usNext=%u chunk_headbits=0x%02X draw_mode=%d colorcalc=%u ulType=0x%lx single_route=%d trans_single_route=%d",
-                     (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcRawLen, (int)(int16_t)pcRawLen, (unsigned)(pcRawLen >> 15),
+            pcCnkLog("STRIP_BEGIN model=%" PRIu64 " stage=CS strip=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u decoded_vertex_count=%u usNext=%u chunk_headbits=0x%02X draw_mode=%d colorcalc=%u ulType=0x%lx single_route=%d trans_single_route=%d",
+                     (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcRawLen, (int)(int16_t)pcRawLen, (unsigned)(pcRawLen >> 15),
                      (unsigned)usMax, (unsigned)usNext, (unsigned)pCnk->ucHeadBits,
                      (int)((ulMode & 0x18) | ulCnkCurrentDrawMode), (unsigned)usColorCalc2, ulType,
                      pVu1Func == vu1DrawTriangleStripOpaqueSingle, pVu1Func == vu1DrawTriangleStripTransSingle);
@@ -2373,8 +2374,8 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
                 pcExtra0 = (usNext > 0) ? uspCnk[0] : 0;
                 pcExtra1 = (usNext > 1) ? uspCnk[1] : 0;
                 pcExtra2 = (usNext > 2) ? uspCnk[2] : 0;
-                pcCnkLog("STRIP_INDEX model=%llu stage=CS strip=%u stream=%u source_index=%u skip_count=%u skip_words=(0x%04X,0x%04X,0x%04X)",
-                         (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcStreamIndex,
+                pcCnkLog("STRIP_INDEX model=%" PRIu64 " stage=CS strip=%u stream=%u source_index=%u skip_count=%u skip_words=(0x%04X,0x%04X,0x%04X)",
+                         (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcStreamIndex,
                          pcSourceIndex, (unsigned)usNext, pcExtra0, pcExtra1, pcExtra2);
                 pcCnkDiagLogVuVertex("CS", pcStripNo, 0, pcStreamIndex, pcSourceIndex, 0, 0, pS);
                 if (pcStreamIndex & 1u)
@@ -2411,8 +2412,8 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
             }
         }
         if (pcCnkLogActive())
-            pcCnkLog("STRIP_END model=%llu stage=CS strip=%u emitted_vertices=%u triangles=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u usNext=%u",
-                     (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcStreamIndex,
+            pcCnkLog("STRIP_END model=%" PRIu64 " stage=CS strip=%u emitted_vertices=%u triangles=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u usNext=%u",
+                     (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcStreamIndex,
                      pcStreamIndex >= 2 ? pcStreamIndex - 2u : 0u, pcRawLen, (int)(int16_t)pcRawLen, (unsigned)(pcRawLen >> 15), (unsigned)usNext);
         pVu1Func(ulType, NaCnkStrBufTop, usMax, usClip | usColorCalc2);
     }
@@ -2534,8 +2535,8 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
             usNum = (usClip != 0) ? ~pcRawLen + 1 : pcRawLen;
             pcPassNo = 0;
             if (pcCnkLogActive())
-                pcCnkLog("STRIP_BEGIN model=%llu stage=CS_UVH strip=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u decoded_vertex_count=%u flags=0x%02X ulType=0x%lx colorcalc=%u",
-                         (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcRawLen,
+                pcCnkLog("STRIP_BEGIN model=%" PRIu64 " stage=CS_UVH strip=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u decoded_vertex_count=%u flags=0x%02X ulType=0x%lx colorcalc=%u",
+                         (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcRawLen,
                          (int)(int16_t)pcRawLen, (unsigned)(pcRawLen >> 15), (unsigned)usNum, (unsigned)ucFlag, ulType, (unsigned)usColorCalc);
             
             uspCnk++;
@@ -2582,8 +2583,8 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
                         pS->fU = 0.0009775171f * pcRawU;
                         pS->fV = 0.0009775171f * pcRawV;
                         if (pcCnkLogActive()) {
-                            pcCnkLog("STRIP_INDEX model=%llu stage=CS_UVH strip=%u pass=%u local=%u logical_stream=%u source_index=%u raw_uv=(0x%04X,0x%04X) decoded_uv=(%.9g,%.9g)",
-                                     (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcPassNo - 1u,
+                            pcCnkLog("STRIP_INDEX model=%" PRIu64 " stage=CS_UVH strip=%u pass=%u local=%u logical_stream=%u source_index=%u raw_uv=(0x%04X,0x%04X) decoded_uv=(%.9g,%.9g)",
+                                     (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcPassNo - 1u,
                                      pcPassVertex, pcPassBase + pcPassVertex, pcSourceIndex, pcRawU, pcRawV, pS->fU, pS->fV);
                             pcCnkDiagLogVuVertex("CS_UVH", pcStripNo, pcPassNo - 1u,
                                                  pcPassBase + pcPassVertex, pcSourceIndex, pcRawU, pcRawV, pS);
@@ -2595,8 +2596,8 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
                     pcVuRoundLeave(pc_csr);
                 }
                 if (pcCnkLogActive())
-                    pcCnkLog("STRIP_PASS model=%llu stage=CS_UVH strip=%u pass=%u pass_base=%u pass_vertices=%u overlap_prefix=%u submitted=%d remaining_after_pass=%u",
-                             (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcPassNo - 1u,
+                    pcCnkLog("STRIP_PASS model=%" PRIu64 " stage=CS_UVH strip=%u pass=%u pass_base=%u pass_vertices=%u overlap_prefix=%u submitted=%d remaining_after_pass=%u",
+                             (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcPassNo - 1u,
                              pcPassBase, pcPassVertex, pcPassNo > 1u ? 2u : 0u, cflag == 0, (unsigned)usNum);
              
                 PC_CNK_COUNT(usMax, cflag != 0);
@@ -2607,7 +2608,7 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
                
                 if (sExit == 0) 
                 {
-                    if (pcCnkLogActive()) pcCnkLog("STRIP_CONTINUE model=%llu stage=CS_UVH strip=%u next_pass=%u rewind_words=6 (two UV vertices repeated)", (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcPassNo);
+                    if (pcCnkLogActive()) pcCnkLog("STRIP_CONTINUE model=%" PRIu64 " stage=CS_UVH strip=%u next_pass=%u rewind_words=6 (two UV vertices repeated)", (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcPassNo);
                     uspCnk -= 6; 
                 } 
                 else 
@@ -2616,8 +2617,8 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
                 }
             }
             if (pcCnkLogActive())
-                pcCnkLog("STRIP_END model=%llu stage=CS_UVH strip=%u passes=%u decoded_vertices=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u",
-                         (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcPassNo,
+                pcCnkLog("STRIP_END model=%" PRIu64 " stage=CS_UVH strip=%u passes=%u decoded_vertices=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u",
+                         (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcPassNo,
                          pcPassBase + pcPassVertex, pcRawLen, (int)(int16_t)pcRawLen, (unsigned)(pcRawLen >> 15));
         }
     }
@@ -2706,8 +2707,8 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
             usNum = (usClip != 0) ? ~pcRawLen + 1 : pcRawLen;
             pcPassNo = 0;
             if (pcCnkLogActive())
-                pcCnkLog("STRIP_BEGIN model=%llu stage=CS_UVN strip=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u decoded_vertex_count=%u flags=0x%02X ulType=0x%lx colorcalc=%u",
-                         (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcRawLen,
+                pcCnkLog("STRIP_BEGIN model=%" PRIu64 " stage=CS_UVN strip=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u decoded_vertex_count=%u flags=0x%02X ulType=0x%lx colorcalc=%u",
+                         (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcRawLen,
                          (int)(int16_t)pcRawLen, (unsigned)(pcRawLen >> 15), (unsigned)usNum, (unsigned)ucFlag, ulType, (unsigned)usColorCalc);
             
             uspCnk++;
@@ -2754,8 +2755,8 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
                         pS->fU = 0.003921569f * pcRawU;
                         pS->fV = 0.003921569f * pcRawV;
                         if (pcCnkLogActive()) {
-                            pcCnkLog("STRIP_INDEX model=%llu stage=CS_UVN strip=%u pass=%u local=%u logical_stream=%u source_index=%u raw_uv=(0x%04X,0x%04X) decoded_uv=(%.9g,%.9g)",
-                                     (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcPassNo - 1u,
+                            pcCnkLog("STRIP_INDEX model=%" PRIu64 " stage=CS_UVN strip=%u pass=%u local=%u logical_stream=%u source_index=%u raw_uv=(0x%04X,0x%04X) decoded_uv=(%.9g,%.9g)",
+                                     (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcPassNo - 1u,
                                      pcPassVertex, pcPassBase + pcPassVertex, pcSourceIndex, pcRawU, pcRawV, pS->fU, pS->fV);
                             pcCnkDiagLogVuVertex("CS_UVN", pcStripNo, pcPassNo - 1u,
                                                  pcPassBase + pcPassVertex, pcSourceIndex, pcRawU, pcRawV, pS);
@@ -2767,8 +2768,8 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
                     pcVuRoundLeave(pc_csr);
                 }
                 if (pcCnkLogActive())
-                    pcCnkLog("STRIP_PASS model=%llu stage=CS_UVN strip=%u pass=%u pass_base=%u pass_vertices=%u overlap_prefix=%u submitted=%d remaining_after_pass=%u",
-                             (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcPassNo - 1u,
+                    pcCnkLog("STRIP_PASS model=%" PRIu64 " stage=CS_UVN strip=%u pass=%u pass_base=%u pass_vertices=%u overlap_prefix=%u submitted=%d remaining_after_pass=%u",
+                             (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcPassNo - 1u,
                              pcPassBase, pcPassVertex, pcPassNo > 1u ? 2u : 0u, cflag == 0, (unsigned)usNum);
              
                 PC_CNK_COUNT(usMax, cflag != 0);
@@ -2779,7 +2780,7 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
                
                 if (sExit == 0) 
                 {
-                    if (pcCnkLogActive()) pcCnkLog("STRIP_CONTINUE model=%llu stage=CS_UVN strip=%u next_pass=%u rewind_words=6 (two UV vertices repeated)", (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcPassNo);
+                    if (pcCnkLogActive()) pcCnkLog("STRIP_CONTINUE model=%" PRIu64 " stage=CS_UVN strip=%u next_pass=%u rewind_words=6 (two UV vertices repeated)", (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcPassNo);
                     uspCnk -= 6; 
                 } 
                 else 
@@ -2788,8 +2789,8 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
                 }
             }
             if (pcCnkLogActive())
-                pcCnkLog("STRIP_END model=%llu stage=CS_UVN strip=%u passes=%u decoded_vertices=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u",
-                         (unsigned long long)pc_cnk_diag_current_model, pcStripNo, pcPassNo,
+                pcCnkLog("STRIP_END model=%" PRIu64 " stage=CS_UVN strip=%u passes=%u decoded_vertices=%u raw_length_word=0x%04X signed_raw_length=%d bit15=%u",
+                         (uint64_t)pc_cnk_diag_current_model, pcStripNo, pcPassNo,
                          pcPassBase + pcPassVertex, pcRawLen, (int)(int16_t)pcRawLen, (unsigned)(pcRawLen >> 15));
         }
     }
