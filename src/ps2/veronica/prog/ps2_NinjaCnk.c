@@ -1916,12 +1916,19 @@ CHUNK_HEAD* njCnkCvVMod(CHUNK_HEAD* pCnk)
     float fR20, fR21, fR22;
     float fTRX, fTRY, fTRZ;
     float temp; // not from the debugging symbols
+    const float* pcDiagInput;
+    VU1_STRIP_BUF* pcDiagOutput;
+    unsigned int pcDiagCount, pcDiagStart;
 
     pBuffer = &pNaCnkVerBufTop[((unsigned short*)&pCnk[1])[0]];
     
     ulIndex = ((unsigned short*)&pCnk[1])[1];
     
     fpCnk = &((float*)&pCnk[1])[1];
+    pcDiagInput = fpCnk;
+    pcDiagOutput = pBuffer;
+    pcDiagCount = ulIndex;
+    pcDiagStart = ((unsigned short*)&pCnk[1])[0];
 
     fR00 = pNaMatMatrixStuckPtr[0][0];
     fR01 = pNaMatMatrixStuckPtr[0][1];
@@ -1974,7 +1981,19 @@ CHUNK_HEAD* njCnkCvVMod(CHUNK_HEAD* pCnk)
         
         pBuffer++;
     } 
-    
+
+    if (pcCnkLogActive()) {
+        unsigned int diag_i;
+        for (diag_i = 0; diag_i < pcDiagCount; diag_i++) {
+            const float* src = pcDiagInput + diag_i * 3u;
+            const VU1_STRIP_BUF* dst = &pcDiagOutput[diag_i];
+            pcCnkLog("VLIST_VERTEX model=%llu format=CV_VMOD chunk_vertex=%u vbuf_index=%u local_pos=(%.9g,%.9g,%.9g) "
+                     "transformed_pos=(%.9g,%.9g,%.9g) screen=(%.9g,%.9g) iz=%.9g fog=%.9g shadow_z=%u normals=NOT_PROVIDED",
+                     (unsigned long long)pc_cnk_diag_current_model, diag_i, pcDiagStart + diag_i,
+                     src[0], src[1], src[2], dst->fVx, dst->fVy, dst->fVz,
+                     dst->fSx, dst->fSy, dst->fIz, dst->fFog, (unsigned)Ps2_shadow_z);
+        }
+    }
     return (CHUNK_HEAD*)fpCnk;
 }
 
