@@ -1364,6 +1364,7 @@ void pcVideoPresent(void)
 
     tp = pcOsTime();
     pcRendererFlushTransparent();
+    pcPs2KickDiagFlush();
     perf.flush_ms = (pcOsTime() - tp) * 1000.0;
     tp = pcOsTime();
         pcRendererPresent();
