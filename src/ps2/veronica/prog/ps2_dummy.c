@@ -1282,8 +1282,10 @@ static void pcSubmitPrepared3D(unsigned long prim, const void* data, unsigned in
     uint32_t* packed;
     PcNativeVertex* vertices;
     unsigned char* kick;
+    unsigned char* source_kick;
+    unsigned char* clip_kick;
     float* gs_z;
-    unsigned int i;
+    unsigned int i, clip_hist = 0;
     float tex_width = 1.0f, tex_height = 1.0f, average_z;
     int textured = (prim & PC_PRIM_TME) != 0;
     unsigned int texture = pcRendererCurrentTexture();
@@ -1303,7 +1305,9 @@ static void pcSubmitPrepared3D(unsigned long prim, const void* data, unsigned in
     vertices = (PcNativeVertex*)pcScratch(2, (size_t)count * sizeof(*vertices));
     kick = (unsigned char*)pcScratch(3, count);
     gs_z = (float*)pcScratch(4, (size_t)count * sizeof(*gs_z));
-    if (packed == NULL || vertices == NULL || kick == NULL || gs_z == NULL)
+    source_kick = (unsigned char*)pcScratch(5, count);
+    clip_kick = (unsigned char*)pcScratch(6, count);
+    if (packed == NULL || vertices == NULL || kick == NULL || gs_z == NULL || source_kick == NULL || clip_kick == NULL)
         goto done;
 
     pcPs2Prim3DCore(data, packed, count, mode->floating_color);
@@ -1339,10 +1343,18 @@ static void pcSubmitPrepared3D(unsigned long prim, const void* data, unsigned in
          * 3er qword y el empaquetador original lo mete en XYZF2.F (bits 4..11). Antes solo se leia con color flotante y el
          * resto quedaba en 1.0 (sin niebla): las particulas con PRIM.FGE no se perdian en la niebla. */
         vertices[i].fog = pcFtoi0Sat(source[11]) / 255.0f;
-        kick[i] = (d[11] & 0x8000u) != 0;
+        {
+            uint32_t original_flags;
+            memcpy(&original_flags, &source[3], sizeof(original_flags));
+            source_kick[i] = (original_flags & 0x8000u) != 0;
+            clip_kick[i] = pcKickClipHistoryAdd(&clip_hist, source[8], source[9], source[10]) != 0;
+            kick[i] = (source_kick[i] && pc_kick_original_enabled) ||
+                      (clip_kick[i] && pc_kick_pc_clip_enabled);
+        }
     }
 
-    pcSubmitVertices(prim, vertices, kick, gs_z, count, mode, average_z, tex_width, tex_height, texture, 1);
+    pcSubmitVertices(prim, vertices, kick, source_kick, clip_kick, gs_z, count, mode, average_z,
+                     tex_width, tex_height, texture, 1, 1);
 
 done:
     return;
@@ -1386,6 +1398,8 @@ static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned
     const float* s = (const float*)data;
     PcNativeVertex* vertices;
     unsigned char* kick;
+    unsigned char* source_kick;
+    unsigned char* clip_kick;
     float* gs_z;
     unsigned int i, clip_hist = 0, texture = pcRendererCurrentTexture();
     float tex_width = 1.0f, tex_height = 1.0f, zsum = 0.0f;
@@ -1401,27 +1415,21 @@ static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned
     vertices = (PcNativeVertex*)pcScratch(2, (size_t)count * sizeof(*vertices));
     kick = (unsigned char*)pcScratch(3, count);
     gs_z = (float*)pcScratch(4, (size_t)count * sizeof(*gs_z));
-    if (vertices == NULL || kick == NULL || gs_z == NULL)
+    source_kick = (unsigned char*)pcScratch(5, count);
+    clip_kick = (unsigned char*)pcScratch(6, count);
+    if (vertices == NULL || kick == NULL || gs_z == NULL || source_kick == NULL || clip_kick == NULL)
         return;
     pcRendererCurrentTextureSize(&tex_width, &tex_height);
 
     for (i = 0; i < count; i++, s += 12) {
         uint32_t flags;
         unsigned int f = 0;
-        const float cx = s[8] - 2048.0f, cy = s[9] - 2048.0f, cz = (s[10] + -2048.0625f) + s[10] * 0.062501907f;
-
         memcpy(&flags, &s[3], sizeof(flags));
-        /* mismo filtro de recorte que pcPs2Prim3DCore: x,y contra la ventana de 4096 alrededor de 2048, z contra el rango */
-        if (cx > 2047.0f) f |= 0x01;
-        if (cx < -2047.0f) f |= 0x02;
-        if (cy > 2047.0f) f |= 0x04;
-        if (cy < -2047.0f) f |= 0x08;
-        if (cz > 2047.0f) f |= 0x10;
-        if (cz < -2047.0f) f |= 0x20;
-        clip_hist = ((clip_hist << 6) | f) & 0xFFFFFFu;
-        if (clip_hist & 0x3FFFFu)
-            flags |= 0x8000u;
-        kick[i] = (flags & 0x8000u) != 0;
+        /* Keep the source ADC/kick separate from the PC-side rolling clip heuristic. */
+        source_kick[i] = (flags & 0x8000u) != 0;
+        clip_kick[i] = pcKickClipHistoryAdd(&clip_hist, s[8], s[9], s[10]) != 0;
+        kick[i] = (source_kick[i] && pc_kick_original_enabled) ||
+                  (clip_kick[i] && pc_kick_pc_clip_enabled);
 
         memcpy(&vertices[i].u, &s[0], 3 * sizeof(float));
         if (mode->floating_color) {
@@ -1446,7 +1454,8 @@ static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned
     }
     if (profile) t_conv = pcGameProfileNowMs();
 
-    pcSubmitVertices(prim, vertices, kick, gs_z, count, mode, blend ? zsum / (float)count : 0.0f, tex_width, tex_height, texture, 4);
+    pcSubmitVertices(prim, vertices, kick, source_kick, clip_kick, gs_z, count, mode,
+                     blend ? zsum / (float)count : 0.0f, tex_width, tex_height, texture, 4, 1);
     if (profile) pcStrips3DRecord(1, 1, t_conv - t_start, pcGameProfileNowMs() - t_conv, count);
 }
 
@@ -1455,6 +1464,8 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
     const float* rec = (const float*)data;
     PcNativeVertex* vertices;
     unsigned char* kick;
+    unsigned char* source_kick;
+    unsigned char* clip_kick;
     float* gs_z;
     unsigned int i, texture = pcRendererCurrentTexture();
     float tex_width = 1.0f, tex_height = 1.0f, zsum = 0.0f;
@@ -1474,7 +1485,9 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
     vertices = (PcNativeVertex*)pcScratch(2, (size_t)count * sizeof(*vertices));
     kick = (unsigned char*)pcScratch(3, count);
     gs_z = (float*)pcScratch(4, (size_t)count * sizeof(*gs_z));
-    if (vertices == NULL || kick == NULL || gs_z == NULL)
+    source_kick = (unsigned char*)pcScratch(5, count);
+    clip_kick = (unsigned char*)pcScratch(6, count);
+    if (vertices == NULL || kick == NULL || gs_z == NULL || source_kick == NULL || clip_kick == NULL)
         goto done;
 
     pcRendererCurrentTextureSize(&tex_width, &tex_height);
@@ -1490,34 +1503,25 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
         float q = rec[2], sz, zc;
 
         memcpy(&flags, &rec[3], sizeof(flags));
-        /* Filtro de recorte del VU0 original (pcPs2Prim3DCore): un vertice fuera de la ventana de 4096 (+-2047 alrededor de
-         * 2048) o del rango Z marca ADC (no dispara triangulo) y el juego dibuja en su lugar los poligonos de scissor. El
-         * historial de 6 bits por vertice abarca los 3 ultimos: cualquier vertice fuera descarta el triangulo entero. Sin
-         * esto el triangulo original se dibuja ademas del recortado (0.9.123: escaleras de la pantalla de carga rotas). */
+        /* Recompute only the PC-side candidate flag; do not merge it with the source ulKick bit. */
         {
-            const float cx = rec[8] - 2048.0f, cy = rec[9] - 2048.0f, cz = (rec[10] + -2048.0625f) + rec[10] * 0.062501907f;
-            unsigned int f = 0;
-            if (cx > 2047.0f) f |= 0x01;
-            if (cx < -2047.0f) f |= 0x02;
-            if (cy > 2047.0f) f |= 0x04;
-            if (cy < -2047.0f) f |= 0x08;
-            if (cz > 2047.0f) f |= 0x10;
-            if (cz < -2047.0f) f |= 0x20;
+            const unsigned int f = pcKickClipOutcode(rec[8], rec[9], rec[10]);
             clip_hist = ((clip_hist << 6) | f) & 0xFFFFFFu;
-            if (clip_hist & 0x3FFFFu)
-                flags |= 0x8000u;
-            if (f) {   /* diagnostico: por que lados se sale el vertice (ver "tiras ADC" en la rafaga) */
-                static unsigned int n_out, n_far, n_near, n_xy, n_total;
+            clip_kick[i] = (clip_hist & 0x3FFFFu) != 0;
+            if (f) {
+                static unsigned int n_out, n_far, n_near, n_xy;
                 extern int pcRendererBurstDiag(void);
                 n_out++;
                 if (f & 0x10) n_far++;
                 if (f & 0x20) n_near++;
                 if (f & 0x0F) n_xy++;
                 if (pcRendererBurstDiag() && (n_out % 64) == 1)
-                    pcLog("tiras ADC: fuera=%u (z lejano=%u z cercano=%u xy=%u) ultimo cz=%.1f z=%.1f", n_out, n_far, n_near, n_xy, cz, rec[10]);
-                (void)n_total;
+                    pcLog("tiras ADC: fuera=%u (z lejano=%u z cercano=%u xy=%u)", n_out, n_far, n_near, n_xy);
             }
         }
+        source_kick[i] = (flags & 0x8000u) != 0;
+        kick[i] = (source_kick[i] && pc_kick_original_enabled) ||
+                  (clip_kick[i] && pc_kick_pc_clip_enabled);
         if (gpu) {
             /* Ruta GPU: el registro (S,T,Q, flags, R,G,B,A, X,Y,Z, F) pasa tal cual al vertex shader. PcNativeVertex lleva
              * u,v,q = S,T,Q; r,g,b,a = RGBA crudo; x,y,z = X,Y,Z; fog = F. Sin conversion por vertice en la CPU. */
@@ -1534,7 +1538,6 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
                 gs_z[i] = zc;
                 zsum += zc;
             } else gs_z[i] = 0.0f;
-            kick[i] = (flags & 0x8000u) != 0;
             continue;
         }
         if (q > -1e-9f && q < 1e-9f)
@@ -1561,12 +1564,12 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
         vertices[i].b = pcFtoi0Sat(rec[6]) / 255.0f;
         vertices[i].a = fminf(pcFtoi0Sat(rec[7]) / 128.0f, 1.0f);
         vertices[i].fog = pcFtoi0Sat(rec[11]) / 255.0f;
-        kick[i] = (flags & 0x8000u) != 0;
     }
     if (profile) t_conv = pcGameProfileNowMs();
 
-    pcSubmitVertices(prim, vertices, kick, gs_z, count, mode, need_z ? zsum / (float)count : 0.0f, tex_width, tex_height, texture,
-                     gpu ? 3 : 2);
+    pcSubmitVertices(prim, vertices, kick, source_kick, clip_kick, gs_z, count, mode,
+                     need_z ? zsum / (float)count : 0.0f, tex_width, tex_height, texture,
+                     gpu ? 3 : 2, 0);
     if (profile) pcStrips3DRecord(0, gpu, t_conv - t_start, pcGameProfileNowMs() - t_conv, count);
 
 done:
