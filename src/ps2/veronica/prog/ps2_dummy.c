@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -76,9 +77,9 @@ void pcPs2KickDiagFlush(void)
     if (!pc_kick_stats_valid)
         return;
 
-    pcKickLog("FRAME frame=%llu flush=%llu O=%d P=%d U=%d I=%d | "
-              "VU1 draws=%llu verts=%llu tris=%llu src=%llu pc=%llu both=%llu O_rej=%llu P_rej=%llu reject=%llu kept=%llu wireU=%llu wireI=%llu | "
-              "EE draws=%llu verts=%llu tris=%llu src=%llu pc=%llu both=%llu O_rej=%llu P_rej=%llu reject=%llu kept=%llu wireU=%llu wireI=%llu",
+    pcKickLog("FRAME frame=%" PRIu64 " flush=%" PRIu64 " O=%d P=%d U=%d I=%d | "
+              "VU1 draws=%" PRIu64 " verts=%" PRIu64 " tris=%" PRIu64 " src=%" PRIu64 " pc=%" PRIu64 " both=%" PRIu64 " O_rej=%" PRIu64 " P_rej=%" PRIu64 " reject=%" PRIu64 " kept=%" PRIu64 " wireU=%" PRIu64 " wireI=%" PRIu64 " | "
+              "EE draws=%" PRIu64 " verts=%" PRIu64 " tris=%" PRIu64 " src=%" PRIu64 " pc=%" PRIu64 " both=%" PRIu64 " O_rej=%" PRIu64 " P_rej=%" PRIu64 " reject=%" PRIu64 " kept=%" PRIu64 " wireU=%" PRIu64 " wireI=%" PRIu64 "",
               pc_kick_stats_frame, ++pc_kick_flush_sequence,
               pc_kick_frame_original_enabled, pc_kick_frame_pc_clip_enabled,
               pc_kick_frame_show_original, pc_kick_frame_show_pc_clip,
@@ -1060,7 +1061,7 @@ static void pcKickDiagRecordOne(int route, unsigned int topology, unsigned int t
             pc_kick_detail_lines++;
         } else {
             if (!pc_kick_detail_limit_logged) {
-                pcKickLog("DETAIL_LIMIT frame=%llu max=512 candidate triangles; per-frame counters remain complete",
+                pcKickLog("DETAIL_LIMIT frame=%" PRIu64 " max=512 candidate triangles; per-frame counters remain complete",
                           (uint64_t)pcRendererFrameNumber());
                 pc_kick_detail_limit_logged = 1;
             }
@@ -1069,17 +1070,17 @@ static void pcKickDiagRecordOne(int route, unsigned int topology, unsigned int t
         if (topology == 6u) {
             const float x0 = v[ia].x, y0 = v[ia].y, x1 = v[ib].x, y1 = v[ib].y;
             if (tri_index & 1u)
-                pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=sprite tri=%u pair=%u,%u source=%d pc_clip=%d rejected=%d O=%d P=%d xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
+                pcKickLog(" TRI frame=%" PRIu64 " draw=%" PRIu64 " route=%s topo=sprite tri=%u pair=%u,%u source=%d pc_clip=%d rejected=%d O=%d P=%d xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
                           (uint64_t)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
                           tri_index, ia, ib, src, clip, rejected, pc_kick_original_enabled, pc_kick_pc_clip_enabled,
                           x0, y0, x1, y1, x0, y1);
             else
-                pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=sprite tri=%u pair=%u,%u source=%d pc_clip=%d rejected=%d O=%d P=%d xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
+                pcKickLog(" TRI frame=%" PRIu64 " draw=%" PRIu64 " route=%s topo=sprite tri=%u pair=%u,%u source=%d pc_clip=%d rejected=%d O=%d P=%d xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
                           (uint64_t)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
                           tri_index, ia, ib, src, clip, rejected, pc_kick_original_enabled, pc_kick_pc_clip_enabled,
                           x0, y0, x1, y0, x1, y1);
         } else {
-            pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=%u tri=%u end=%u v=%u,%u,%u source=%d pc_clip=%d rejected=%d O=%d P=%d "
+            pcKickLog(" TRI frame=%" PRIu64 " draw=%" PRIu64 " route=%s topo=%u tri=%u end=%u v=%u,%u,%u source=%d pc_clip=%d rejected=%d O=%d P=%d "
                       "xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
                       (uint64_t)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
                       topology, tri_index, end, ia, ib, ic, src, clip, rejected,
@@ -1147,7 +1148,7 @@ static void pcKickDiagRecord(const PcNativeVertex* v, unsigned int count, unsign
     }
 
     if (src_n || clip_n) {
-        pcKickLog("DRAW frame=%llu id=%llu route=%s topo=%u vertices=%u triangles=%u source=%llu pc_clip=%llu both=%llu O_rej=%llu P_rej=%llu rejected=%llu",
+        pcKickLog("DRAW frame=%" PRIu64 " id=%" PRIu64 " route=%s topo=%u vertices=%u triangles=%u source=%" PRIu64 " pc_clip=%" PRIu64 " both=%" PRIu64 " O_rej=%" PRIu64 " P_rej=%" PRIu64 " rejected=%" PRIu64 "",
                   frame, sequence, route == 0 ? "VU1" : "EE", topology, count, tri,
                   src_n, clip_n, both_n, source_rejected_n, clip_rejected_n, rejected_n);
     }
@@ -1281,18 +1282,18 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     if (pcCnkLogActive()) {
         const uint64_t trace_id = ++pc_cnk_pc_submit_sequence;
         unsigned int ti;
-        pcCnkLog("PC_SUBMIT_BEGIN id=%llu model=%llu frame=%llu route=%s prim=0x%016llX topology=%u count=%u texture=%u size=(%.9g,%.9g) "
+        pcCnkLog("PC_SUBMIT_BEGIN id=%" PRIu64 " model=%" PRIu64 " frame=%" PRIu64 " route=%s prim=0x%016llX topology=%u count=%u texture=%u size=(%.9g,%.9g) "
                  "screen_space=%d blend=%d textured=%d fog=%d ot_policy=%d ot_z=%.9g depth_test=%d depth_write=%d alpha_test=%d "
                  "texture_function=%d texture_alpha=%d perspective=%d cull_backfaces=%d shadow_mask=%d source_normal_available=NO_VU1_PRIM_LAYOUT",
-                 (unsigned long long)trace_id, pcCnkDiagCurrentModelId(), (unsigned long long)pcRendererFrameNumber(),
-                 diag_route == 0 ? "VU1" : "EE", (unsigned long long)prim, topology, count, texture,
+                 (uint64_t)trace_id, pcCnkDiagCurrentModelId(), (uint64_t)pcRendererFrameNumber(),
+                 diag_route == 0 ? "VU1" : "EE", (uint64_t)prim, topology, count, texture,
                  tex_width, tex_height, screen_space, state.blend, state.textured, state.fog, (int)mode->ot,
                  state.ot_z, state.depth_test, state.depth_write, state.alpha_test,
                  state.texture_function, state.texture_alpha, state.texture_perspective, state.cull_backfaces, mode->shadow_mask);
         for (ti = 0; ti < count; ti++) {
-            pcCnkLog("PC_SUBMIT_VERTEX id=%llu i=%u kick=%u source_kick=%u pc_clip_kick=%u gs_z=%.9g "
+            pcCnkLog("PC_SUBMIT_VERTEX id=%" PRIu64 " i=%u kick=%u source_kick=%u pc_clip_kick=%u gs_z=%.9g "
                      "pos=(%.9g,%.9g,%.9g) rgba=(%.9g,%.9g,%.9g,%.9g) uv=(%.9g,%.9g) q=%.9g fog=%.9g",
-                     (unsigned long long)trace_id, ti, kick ? kick[ti] : 0,
+                     (uint64_t)trace_id, ti, kick ? kick[ti] : 0,
                      source_kick ? source_kick[ti] : 0, clip_kick ? clip_kick[ti] : 0,
                      gs_z ? gs_z[ti] : -1.0f,
                      vertices[ti].x, vertices[ti].y, vertices[ti].z,
@@ -1317,9 +1318,9 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
                 nz = e1x * e2y - e1y * e2x;
                 area2 = (vertices[ib].x - vertices[ia].x) * (vertices[ic].y - vertices[ia].y) -
                         (vertices[ib].y - vertices[ia].y) * (vertices[ic].x - vertices[ia].x);
-                pcCnkLog("PC_SUBMIT_TRIANGLE id=%llu tri=%u order=(%u,%u,%u) accepted=%d closing_kick=%u source_kick=%u pc_clip_kick=%u "
+                pcCnkLog("PC_SUBMIT_TRIANGLE id=%" PRIu64 " tri=%u order=(%u,%u,%u) accepted=%d closing_kick=%u source_kick=%u pc_clip_kick=%u "
                          "face_normal_native=(%.9g,%.9g,%.9g) projected_signed_area2=%.9g",
-                         (unsigned long long)trace_id, ti - 2u, ia, ib, ic,
+                         (uint64_t)trace_id, ti - 2u, ia, ib, ic,
                          kick ? !kick[ti] : 1, kick ? kick[ti] : 0,
                          source_kick ? source_kick[ti] : 0, clip_kick ? clip_kick[ti] : 0,
                          nx, ny, nz, area2);
@@ -1333,14 +1334,14 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
                 float e2x = vertices[ic].x - vertices[ia].x;
                 float e2y = vertices[ic].y - vertices[ia].y;
                 float e2z = vertices[ic].z - vertices[ia].z;
-                pcCnkLog("PC_SUBMIT_TRIANGLE id=%llu tri=%u order=(%u,%u,%u) accepted=%d closing_kick=%u "
+                pcCnkLog("PC_SUBMIT_TRIANGLE id=%" PRIu64 " tri=%u order=(%u,%u,%u) accepted=%d closing_kick=%u "
                          "face_normal_native=(%.9g,%.9g,%.9g)",
-                         (unsigned long long)trace_id, (ti - 2u) / 3u, ia, ib, ic,
+                         (uint64_t)trace_id, (ti - 2u) / 3u, ia, ib, ic,
                          kick ? !kick[ic] : 1, kick ? kick[ic] : 0,
                          e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x);
             }
         }
-        pcCnkLog("PC_SUBMIT_END id=%llu", (unsigned long long)trace_id);
+        pcCnkLog("PC_SUBMIT_END id=%" PRIu64 "", (uint64_t)trace_id);
     }
     if (!mode->shadow_mask)
         pcKickDiagRecord(vertices, count, topology, source_kick, clip_kick, kick, diag_route);
