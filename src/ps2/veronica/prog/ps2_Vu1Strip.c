@@ -3,6 +3,7 @@
 #include "../../../ps2/veronica/prog/ps2_NaView.h"
 #include "../../../ps2/veronica/prog/ps2_dummy.h"
 #include "../../../ps2/veronica/prog/main.h"
+#include <inttypes.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,7 @@
  * (Ps2AddPrim3DEx). Cada 4000 tiras escribe una linea "PROFILE vu1Draw" en recvx.log. */
 #include "pc_game_profile.h"
 #include "pc_platform.h"
+#include "pc_prim.h"
 #include "pc_vu.h"
 #include "pc_clip.h"
 #include "pc_scissor.h"
@@ -414,7 +416,16 @@ void vu1DrawTriangleStripOpaqueDouble(unsigned long ulType, VU1_STRIP_BUF* pS, u
     void (*pFunc)(VU1_STRIP_BUF*, VU1_PRIM_BUF*); 
     unsigned int clipflag;                     
     unsigned int flg;                                    
-    int count;   
+    int count;
+
+    if (usMode & PC_VU1_MODE_CNK_UVH_CULL_TEST) {
+        ulType |= PC_PRIM_PC_CNK_WINDING_CULL;
+        if (usMode & 0x8000u)
+            ulType |= PC_PRIM_PC_CNK_WINDING_REVERSE;
+        if (pcCnkLogActive())
+            pcCnkLog("VU1_WINDING_BACKEND model=%" PRIu64 " reverse=%u vertices=%u",
+                     (uint64_t)pcCnkDiagCurrentModelId(), (unsigned)((usMode >> 15) & 1u), (unsigned)usStripMax);
+    }
 
     InitNodeArraySet2();
     
