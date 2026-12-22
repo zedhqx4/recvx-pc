@@ -1203,30 +1203,34 @@ static void emit_draw_impl(const NativeGpuVertex* upload, int count, const PcNat
     if (pcCnkLogActive()) {
         GLint front_face = GL_CCW, cull_mode = GL_BACK, depth_func = GL_LEQUAL;
         GLint viewport[4] = { 0, 0, 0, 0 }, scissor[4] = { 0, 0, 0, 0 };
+        GLboolean depth_write_mask = GL_FALSE;
         const uint64_t trace_id = ++pc_cnk_gl_draw_sequence;
         unsigned int i;
         glGetIntegerv(GL_FRONT_FACE, &front_face);
         glGetIntegerv(GL_CULL_FACE_MODE, &cull_mode);
         glGetIntegerv(GL_DEPTH_FUNC, &depth_func);
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_write_mask);
         glGetIntegerv(GL_VIEWPORT, viewport);
         glGetIntegerv(GL_SCISSOR_BOX, scissor);
         pcCnkLog("GL_DRAW_BEGIN id=%llu queue_flush=%llu frame=%llu topology=0x%X count=%d stream_offset=%u target=%d "
                  "screen_space=%d texture=%u cull_enabled=%d cull_face=0x%X front_face=0x%X depth_test=%d depth_func=0x%X "
-                 "depth_write=%d blend=%d scissor_enabled=%d viewport=(%d,%d,%d,%d) scissor=(%d,%d,%d,%d) "
-                 "projection=%.9g aspect=(%.9g,%.9g) offset=(%.9g,%.9g) near_far=(%.9g,%.9g) "
-                 "texture_perspective=%d texture_function=%d texture_alpha=%d z_int=%d fog=%d",
+                 "depth_write_state=%d depth_write_mask=%d blend=%d scissor_enabled=%d viewport=(%d,%d,%d,%d) scissor=(%d,%d,%d,%d) "
+                 "projection=%.9g aspect=(%.9g,%.9g) offset=(%.9g,%.9g) near_far=(%.9g,%.9g) target_size=(%d,%d) "
+                 "texture_perspective=%d texture_function=%d texture_alpha=%d z_int=%d zbuf=(%.9g,%.9g) model_precise=%d fog=%d",
                  (unsigned long long)trace_id, (unsigned long long)pc_cnk_queue_flush_sequence,
                  (unsigned long long)frame_number, (unsigned)topology, count,
                  stream_cursor, active_target, state ? state->screen_space : -1, state ? state->texture : 0,
                  glIsEnabled(GL_CULL_FACE) ? 1 : 0, (unsigned)cull_mode, (unsigned)front_face,
                  glIsEnabled(GL_DEPTH_TEST) ? 1 : 0, (unsigned)depth_func,
-                 glIsEnabled(GL_DEPTH_TEST) ? (state ? state->depth_write : 0) : 0,
+                 state ? state->depth_write : 0, depth_write_mask ? 1 : 0,
                  glIsEnabled(GL_BLEND) ? 1 : 0, glIsEnabled(GL_SCISSOR_TEST) ? 1 : 0,
                  viewport[0], viewport[1], viewport[2], viewport[3],
                  scissor[0], scissor[1], scissor[2], scissor[3],
-                 projection_value, aspect_w, aspect_h, offset_x, offset_y, near_clip, far_clip,
+                 projection_value, aspect_w, aspect_h, offset_x, offset_y, near_clip, far_clip, output_width, output_height,
                  state ? state->texture_perspective : 0, state ? state->texture_function : 0,
-                 state ? state->texture_alpha : 0, state ? state->z_int : 0, state ? state->fog : 0);
+                 state ? state->texture_alpha : 0, state ? state->z_int : 0,
+                 state ? state->zbuff_a : 0.0f, state ? state->zbuff_b : 0.0f,
+                 model_precise, state ? state->fog : 0);
         for (i = 0; i < (unsigned int)count; i++)
             pcCnkLog("GL_INPUT_VERTEX id=%llu i=%u pos=(%.9g,%.9g,%.9g) rgba=(%.9g,%.9g,%.9g,%.9g) uv=(%.9g,%.9g) q=%.9g fog=%.9g",
                      (unsigned long long)trace_id, i,
@@ -1253,7 +1257,7 @@ static void emit_draw_impl(const NativeGpuVertex* upload, int count, const PcNat
             for (i = 2; i < (unsigned int)count; i++) {
                 unsigned int ia = (i & 1u) ? i - 1u : i - 2u;
                 unsigned int ib = (i & 1u) ? i - 2u : i - 1u;
-                float ax, ay, az, aw, bx, by, bz, bw, cx, cy, cz, cw;
+                float ax, ay, az, bx, by, bz, cx, cy, cz;
                 pcCnkShaderReplayPosition(&upload[ia], state, NULL, NULL, NULL, NULL, &ax, &ay, &az);
                 pcCnkShaderReplayPosition(&upload[ib], state, NULL, NULL, NULL, NULL, &bx, &by, &bz);
                 pcCnkShaderReplayPosition(&upload[i], state, NULL, NULL, NULL, NULL, &cx, &cy, &cz);
