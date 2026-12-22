@@ -248,8 +248,9 @@ void pcKickLogInit(void)
         "RECVX KICK / TOPOLOGY DIAGNOSTIC\n"
         "session_file=%s\n"
         "started_local=%s\n"
-        "initial_state: O=1(original kick enabled) P=1(PC generated clip enabled) U=0(show original rejects) I=0(show PC-clip rejects)\n"
-        "hotkeys: O toggle original kick | P toggle PC generated clip | U toggle original rejected-triangle wireframe | I toggle PC-clip rejected-triangle wireframe\n"
+        "initial_state: O=1(original kick enabled) P=1(PC generated clip enabled) U=0(show original rejects) I=0(show PC-clip rejects) B=1(CNK GL back-face culling enabled)\n"
+        "hotkeys: O toggle original kick | P toggle PC generated clip | U toggle original rejected-triangle wireframe | I toggle PC-clip rejected-triangle wireframe | B toggle CNK GL back-face culling\n"
+        "B affects only CNK winding-test draws; bit-15 winding rewrite and O/P kick filters remain active.\n"
         "wire colors: U/original=orange-red; I/PC clip=cyan. Wireframes are shown only while their corresponding reject filter is enabled.\n"
         "note: source kick and PC-generated clip are recorded independently; a triangle may carry both flags.\n"
         "frame records include complete counters; detailed candidate-triangle rows are capped at 512 per frame.\n\n",
