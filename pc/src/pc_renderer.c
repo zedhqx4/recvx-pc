@@ -97,6 +97,7 @@ static float clear_color[4] = { 0, 0, 0, 1 };
 static int global_fog_enabled;
 static float global_fog_color[3];
 static int ready;
+static int cpu_ot_test;   /* INI cpu_ot_test=1: arranca con OT completo en CPU; Q lo alterna en caliente */
 static GLuint current_texture;
 static int depth_override_test = -1;
 static int depth_override_write = -1;
@@ -455,6 +456,8 @@ int pcRendererInit(int width, int height)
     color_buffer_bits = (pcIniGetInt("color_buffer_bits", 16) == 16) ? 16 : 8;
     if (color_buffer_bits == 16) pcLog("native renderer: color_buffer_bits=16 (escena en RGBA16F)");
     model_precise = pcIniGetInt("model_precise", 0) != 0;
+    cpu_ot_test = pcIniGetInt("cpu_ot_test", 0) != 0;
+    pcLog("native renderer: cpu_ot_test=%d (Q alterna en caliente)", cpu_ot_test);
     burst_ot_only = pcIniGetInt("burst_ot_only", 0) != 0;
     burst_every = pcIniGetInt("burst_every", 1);
     if (burst_every < 1) burst_every = 1;
@@ -1412,7 +1415,6 @@ static int compare_transparent(const void* a, const void* b)
 
 /* Ver PcNativeDrawState.z_int. Se copia el estado solo mientras la marca esta activa (el mapa), no en el resto de draws. */
 static int z_int_hint;
-static int cpu_ot_test;
 void pcRendererSetIntegerZ(int on)
 {
     static int enabled = -1;
