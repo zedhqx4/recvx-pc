@@ -77,6 +77,7 @@ static char kick_log_path[1024];
 static FILE* cnk_log_file;
 static char cnk_log_path[1024];
 static int cnk_log_active;
+static int cnk_log_pending;
 static int cnk_log_write_error;
 
 /* ------------------------------------------------------------------------------------------- */
@@ -279,17 +280,18 @@ void pcKickLog(const char* fmt, ...)
     out_write(2, kick_log_file, line, (size_t)n);
 }
 
-/* One-frame, standalone CNK/model trace. Each F6 capture gets a new cnk_NNN.log. */
-void pcCnkLogStart(void)
+/* One-frame CNK trace. F6 creates the file now, but capture activates at the next BeginFrame. */
+int pcCnkLogStart(void)
 {
     char dir[1024], path[1200], header[1024], stamp[80] = "unknown";
     unsigned int index;
     time_t now;
     struct tm* local;
     int n;
+    unsigned long long request_frame, capture_frame;
 
-    if (cnk_log_active)
-        return;
+    if (cnk_log_active || cnk_log_pending)
+        return 1;
 
     /* Do not change out_q[3].f until the previous capture has completely drained. */
     if (out_lock != NULL) {
@@ -306,8 +308,8 @@ void pcCnkLogStart(void)
     pcPlatformExeDir(dir, (int)sizeof(dir));
     {
         size_t len = strlen(dir);
-        if (len > 0 && dir[len - 1] != '/' && dir[len - 1] != '\\') {
-            if (len + 2 >= sizeof(dir)) return;
+        if (len > 0 && dir[len - 1] != '/' && dir[len - 1] != '\\\\') {
+            if (len + 2 >= sizeof(dir)) return 0;
             strcat(dir, "/");
         }
     }
@@ -323,32 +325,47 @@ void pcCnkLogStart(void)
         }
         break;
     }
-    if (cnk_log_file == NULL) return;
+    if (cnk_log_file == NULL) return 0;
 
     now = time(NULL);
     local = localtime(&now);
     if (local != NULL) strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", local);
     cnk_log_write_error = 0;
-    cnk_log_active = 1;
+    request_frame = (unsigned long long)pcRendererFrameNumber();
+    capture_frame = request_frame + 1u;
     n = snprintf(header, sizeof(header),
-        "RECVX CNK MODEL TRACE\n"
-        "schema=1\n"
-        "file=%s\n"
-        "started_local=%s\n"
-        "source_branch=experiment/cnk-winding-trace\n"
-        "source_base=67d227ad4944e7841c8f44af0e440af05f20da7c\n"
-        "capture=all CNK models/chunks processed between F6 and the end of this rendered frame\n"
-        "scope=runtime model data; raw VLIST/PLIST chunk bytes plus parsed/conversion/render stages where instrumented\n"
-        "no_geometry_changes=1\n"
-        "records_are_unlimited=1\n"
-        "columns use hexadecimal bytes for exact source representation\n\n",
-        cnk_log_path, stamp);
-    if (n < 0) { cnk_log_active = 0; return; }
+        "RECVX CNK MODEL TRACE\\n"
+        "schema=2\\n"
+        "file=%s\\n"
+        "started_local=%s\\n"
+        "source_branch=experiment/cnk-winding-trace\\n"
+        "source_base=67d227ad4944e7841c8f44af0e440af05f20da7c\\n"
+        "capture=one complete rendered frame; activates at next pcRendererBeginFrame after F6\\n"
+        "scope=runtime model data; raw VLIST/PLIST chunk bytes plus parsed/conversion/render stages where instrumented\\n"
+        "no_geometry_changes=1\\n"
+        "records_are_unlimited=1\\n"
+        "columns use hexadecimal bytes for exact source representation\\n"
+        "CAPTURE_ARMED after_frame=%llu expected_capture_frame=%llu trigger=F6\\n\\n",
+        cnk_log_path, stamp, request_frame, capture_frame);
+    if (n < 0) {
+        fclose(cnk_log_file);
+        cnk_log_file = NULL;
+        return 0;
+    }
     if ((size_t)n >= sizeof(header)) n = (int)sizeof(header) - 1;
     out_write(3, cnk_log_file, header, (size_t)n);
-    pcCnkLog("CAPTURE_ARMED after_frame=%llu expected_capture_frame=%llu trigger=F6",
-             (unsigned long long)pcRendererFrameNumber(),
-             (unsigned long long)pcRendererFrameNumber() + 1u);
+    cnk_log_pending = 1;
+    return 1;
+}
+
+void pcCnkLogBeginFrame(void)
+{
+    if (!cnk_log_pending || cnk_log_active || cnk_log_file == NULL)
+        return;
+    cnk_log_pending = 0;
+    cnk_log_active = 1;
+    pcCnkLog("CAPTURE_BEGIN frame=%llu trigger=F6",
+             (unsigned long long)pcRendererFrameNumber());
 }
 
 int pcCnkLogActive(void)
@@ -368,7 +385,7 @@ void pcCnkLog(const char* fmt, ...)
     va_end(ap);
     if (n < 0) return;
     if (n > (int)sizeof(line) - 2) n = (int)sizeof(line) - 2;
-    line[n++] = '\n';
+    line[n++] = '\\n';
     out_write(3, cnk_log_file, line, (size_t)n);
 }
 
@@ -1356,8 +1373,7 @@ int pcVideoPumpEvents(void)
         if ((ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) && ev.key.scancode == SDL_SCANCODE_F6)
         {
             if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
-                pcCnkLogStart();
-                title_notice_show(pcCnkLogActive() ? "CNK MODEL CAPTURE: FRAME ARMED" : "CNK CAPTURE: FILE ERROR");
+                title_notice_show(pcCnkLogStart() ? "CNK MODEL CAPTURE: NEXT FRAME ARMED" : "CNK CAPTURE: FILE ERROR");
             }
             continue;
         }
