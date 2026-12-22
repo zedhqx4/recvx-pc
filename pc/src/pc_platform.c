@@ -856,7 +856,6 @@ static void save_window(void)
 
 void pcVideoInit(void)
 {
-    pcKickLogInit();
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL;
     int x = SDL_WINDOWPOS_CENTERED, y = SDL_WINDOWPOS_CENTERED;
 
@@ -885,6 +884,7 @@ void pcVideoInit(void)
         pcPlatformFatal("SDL_Init failed: %s", SDL_GetError());
     }
     pcOsStartupLog("pcVideoInit: SDL_Init succeeded");
+    pcKickLogInit();
 
     pcOsStartupLog("pcVideoInit: setting OpenGL attributes");
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
