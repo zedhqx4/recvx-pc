@@ -13,6 +13,10 @@
 #define PC_PRIM_FST  0x0080000000000000ULL   /* UV en punto fijo 12.4 en lugar de ST/Q */
 #define PC_PRIM_CTXT 0x0100000000000000ULL   /* contexto 2 (el renderer no lo lee) */
 #define PC_PRIM_FIX  0x0200000000000000ULL   /* control de fragmentos (el renderer no lo lee) */
+
+/* Metadata interna del port PC (bits 45-46, fuera del campo GS PRIM que empieza en bit 47). */
+#define PC_PRIM_PC_CNK_WINDING_CULL    0x0000400000000000ULL
+#define PC_PRIM_PC_CNK_WINDING_REVERSE 0x0000200000000000ULL
 #define PC_PRIM_SET_TOPOLOGY(topology)  ((topology) * 0x0000800000000000ULL)   /* sin conversion de tipo: los archivos del juego redefinen `long` */
 
 #define PC_PRIM_TOPOLOGY(prim)  ((unsigned int)(((prim) >> 47) & 7u))
