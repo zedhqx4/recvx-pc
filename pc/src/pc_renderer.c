@@ -728,6 +728,8 @@ void pcRendererBeginFrame(void)
     stream_cursor = 0;
     if (!ready) return;
     frame_number++;
+    /* F6 is handled after the just-rendered frame; arm logging before any draw calls in this frame. */
+    pcCnkLogBeginFrame();
     if (debug_magenta < 0) { const char* e = getenv("RECVX_CLEAR_DEBUG"); debug_magenta = (e && *e && *e != '0'); }
     if (pcLogDebug() && frame_number % 120 == 0) {
         /* A frame with 0 draws means the problem is before the renderer; >0 means it is in the renderer. */
