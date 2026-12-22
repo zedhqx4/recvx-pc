@@ -1281,10 +1281,10 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     if (pcCnkLogActive()) {
         const uint64_t trace_id = ++pc_cnk_pc_submit_sequence;
         unsigned int ti;
-        pcCnkLog("PC_SUBMIT_BEGIN id=%llu frame=%llu route=%s prim=0x%016llX topology=%u count=%u texture=%u size=(%.9g,%.9g) "
+        pcCnkLog("PC_SUBMIT_BEGIN id=%llu model=%llu frame=%llu route=%s prim=0x%016llX topology=%u count=%u texture=%u size=(%.9g,%.9g) "
                  "screen_space=%d blend=%d textured=%d fog=%d ot_policy=%d ot_z=%.9g depth_test=%d depth_write=%d alpha_test=%d "
                  "texture_function=%d texture_alpha=%d perspective=%d cull_backfaces=%d shadow_mask=%d source_normal_available=NO_VU1_PRIM_LAYOUT",
-                 (unsigned long long)trace_id, (unsigned long long)pcRendererFrameNumber(),
+                 (unsigned long long)trace_id, pcCnkDiagCurrentModelId(), (unsigned long long)pcRendererFrameNumber(),
                  diag_route == 0 ? "VU1" : "EE", (unsigned long long)prim, topology, count, texture,
                  tex_width, tex_height, screen_space, state.blend, state.textured, state.fog, (int)mode->ot,
                  state.ot_z, state.depth_test, state.depth_write, state.alpha_test,
