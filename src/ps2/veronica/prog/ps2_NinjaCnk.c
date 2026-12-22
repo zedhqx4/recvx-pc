@@ -389,12 +389,13 @@ static void pcCnkDiagLogRenderState(const char* phase, unsigned int chunk_index,
     texture = Ps2_now_tex;
     pcCnkLog("CNK_RENDER_STATE phase=%s model=%llu chunk=%u type=0x%02X headbits=0x%02X size16=%u "
              "draw_mode=%u current_attr=0x%02X const_attr=%u const_material=%u "
-             "clip_face=%d blend_control=0x%08X alpha_material=%.9g material_specular_exp=%.9g "
+             "clip_face=%d blend_control=0x%08X blend_src=%d blend_dst=%d alpha_material=%.9g constant_rgba=(%.9g,%.9g,%.9g,%.9g) material_specular_exp=%.9g "
              "texture_ptr=%p texture_global_index=%u texture_load_tp_cancel=%u",
              phase, (unsigned long long)pc_cnk_diag_current_model, chunk_index,
              chunk ? chunk->ucType : 0xFFu, chunk ? chunk->ucHeadBits : 0u, chunk ? (unsigned)chunk->usSize : 0u,
              ulCnkCurrentDrawMode, (unsigned)ucNaCnkAttr, ulNaCnkFlagConstAttr, ulNaCnkFlagConstMaterial,
-             lCnkModClipFace, Ps2_njControl3D_flag, fNaCnkAlphaMaterial, fNaCnkMaterialSpeE,
+             lCnkModClipFace, Ps2_njControl3D_flag, lNaCnkSrcBlendMode, lNaCnkDstBlendMode,
+             fNaCnkAlphaMaterial, fNaCnkConstantR, fNaCnkConstantG, fNaCnkConstantB, fNaCnkConstantA, fNaCnkMaterialSpeE,
              (void*)texture, texture ? texture->globalIndex : 0u, Ps2_tex_load_tp_cancel);
     pcCnkDiagLogColor("constant", &NaCnkConstantMaterial);
     pcCnkDiagLogColor("diffuse_material", &NaCnkDiffuseMaterial);
