@@ -1003,8 +1003,10 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
         }
         
         pc_chunk_start = pCnk;
+        pcCnkDiagLogRenderState("VLIST_BEFORE", 0, pc_chunk_start);
         pc_chunk_next = pCnkFuncTbl[pCnk->ucType](pCnk);
         pcCnkDiagDumpChunk("VLIST", 0, pc_chunk_start, pc_chunk_next);
+        pcCnkDiagLogRenderState("VLIST_AFTER", 0, pc_chunk_start);
         if (profile_cnk)
         {
             profile_vlist_ms = pcGameProfileNowMs() - profile_t0;
@@ -1042,8 +1044,10 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
                 profile_chunk_t0 = pcGameProfileNowMs();
             }
             pc_chunk_start = pCnk;
+            pcCnkDiagLogRenderState("PLIST_BEFORE", pc_chunk_index, pc_chunk_start);
             pc_chunk_next = pCnkFuncTbl[pCnk->ucType](pCnk);
             pcCnkDiagDumpChunk("PLIST", pc_chunk_index, pc_chunk_start, pc_chunk_next);
+            pcCnkDiagLogRenderState("PLIST_AFTER", pc_chunk_index, pc_chunk_start);
             pCnk = pc_chunk_next;
             pc_chunk_index++;
             if (profile_cnk)
