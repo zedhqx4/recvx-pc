@@ -1,7 +1,7 @@
 #ifndef _PS2_DUMMY_H_
 #define _PS2_DUMMY_H_
 
-#include <inttypes.h>
+#include <stdint.h>
 
 #include "types.h"
 #include "pc_prim.h"
