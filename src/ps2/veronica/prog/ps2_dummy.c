@@ -1048,11 +1048,23 @@ static void pcKickDiagRecordOne(int route, unsigned int topology, unsigned int t
     else s->kept++;
 
     if (src || clip) {
-        pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=%u tri=%u end=%u v=%u,%u,%u source=%d pc_clip=%d rejected=%d "
-                  "xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
-                  (unsigned long long)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
-                  topology, tri_index, end, ia, ib, ic, src, clip, rejected,
-                  v[ia].x, v[ia].y, v[ib].x, v[ib].y, v[ic].x, v[ic].y);
+        if (topology == 6u) {
+            const float x0 = v[ia].x, y0 = v[ia].y, x1 = v[ib].x, y1 = v[ib].y;
+            if (tri_index & 1u)
+                pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=sprite tri=%u pair=%u,%u source=%d pc_clip=%d rejected=%d xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
+                          (unsigned long long)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
+                          tri_index, ia, ib, src, clip, rejected, x0, y0, x1, y1, x0, y1);
+            else
+                pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=sprite tri=%u pair=%u,%u source=%d pc_clip=%d rejected=%d xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
+                          (unsigned long long)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
+                          tri_index, ia, ib, src, clip, rejected, x0, y0, x1, y0, x1, y1);
+        } else {
+            pcKickLog(" TRI frame=%llu draw=%llu route=%s topo=%u tri=%u end=%u v=%u,%u,%u source=%d pc_clip=%d rejected=%d "
+                      "xy=(%.1f,%.1f)(%.1f,%.1f)(%.1f,%.1f)",
+                      (unsigned long long)pcRendererFrameNumber(), sequence, route == 0 ? "VU1" : "EE",
+                      topology, tri_index, end, ia, ib, ic, src, clip, rejected,
+                      v[ia].x, v[ia].y, v[ib].x, v[ib].y, v[ic].x, v[ic].y);
+        }
     }
 }
 
@@ -1119,7 +1131,7 @@ static void pcKickDiagRecord(const PcNativeVertex* v, unsigned int count, unsign
 
 static void pcKickDiagDrawWireChannel(const PcNativeVertex* v, unsigned int count, unsigned int topology,
                                       const unsigned char* source_kick, const unsigned char* clip_kick,
-                                      const PcNativeDrawState* source_state, int channel)
+                                      const PcNativeDrawState* source_state, int route, int channel)
 {
     PcNativeVertex* wire;
     PcNativeDrawState state;
@@ -1182,16 +1194,16 @@ static void pcKickDiagDrawWireChannel(const PcNativeVertex* v, unsigned int coun
     state.linear_filter = 0;
     pcRendererDrawLines(wire, n, &state);
 
-    if (channel == 0) pc_kick_stats[source_state->screen_space ? (source_state->screen_space == 3 ? 0 : 1) : 1].wire_original++;
-    else pc_kick_stats[source_state->screen_space == 3 ? 0 : 1].wire_pc_clip++;
+    if (channel == 0) pc_kick_stats[route].wire_original++;
+    else pc_kick_stats[route].wire_pc_clip++;
 }
 
 static void pcKickDiagDrawWire(const PcNativeVertex* v, unsigned int count, unsigned int topology,
                                const unsigned char* source_kick, const unsigned char* clip_kick,
-                               const PcNativeDrawState* state)
+                               const PcNativeDrawState* state, int route)
 {
-    pcKickDiagDrawWireChannel(v, count, topology, source_kick, clip_kick, state, 0);
-    pcKickDiagDrawWireChannel(v, count, topology, source_kick, clip_kick, state, 1);
+    pcKickDiagDrawWireChannel(v, count, topology, source_kick, clip_kick, state, route, 0);
+    pcKickDiagDrawWireChannel(v, count, topology, source_kick, clip_kick, state, route, 1);
 }
 
 /* FTOI0 de la VU1 (truncar hacia cero) tras fijar al rango del campo de 8 bits: asi llegan a la GS el color RGBA y la F de
@@ -1289,7 +1301,7 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     }
 
 done:
-    pcKickDiagDrawWire(vertices, count, topology, source_kick, clip_kick, &state);
+    pcKickDiagDrawWire(vertices, count, topology, source_kick, clip_kick, &state, diag_route);
     return;
 }
 
