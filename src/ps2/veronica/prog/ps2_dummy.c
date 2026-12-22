@@ -47,6 +47,7 @@ static unsigned int pc_kick_detail_lines;
 static int pc_kick_detail_limit_logged;
 static int pc_kick_frame_original_enabled, pc_kick_frame_pc_clip_enabled;
 static int pc_kick_frame_show_original, pc_kick_frame_show_pc_clip;
+static uint64_t pc_cnk_pc_submit_sequence;
 
 int pcPs2KickDiagToggle(int option)
 {
@@ -1275,6 +1276,72 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     /* espacio 1: el fragmento divide S/Q a mano; espacio 2 (homogeneo): la GPU ya interpola UV con correccion de perspectiva */
     state.texture_perspective = (screen_space == 1 || screen_space == 4) && (prim & PC_PRIM_FST) == 0;
     state.cull_backfaces = 0;
+
+    /* Full native boundary snapshot: after VU1_PRIM conversion, before any GL batching/queueing. */
+    if (pcCnkLogActive() && !mode->shadow_mask) {
+        const uint64_t trace_id = ++pc_cnk_pc_submit_sequence;
+        unsigned int ti;
+        pcCnkLog("PC_SUBMIT_BEGIN id=%llu frame=%llu route=%s prim=0x%016llX topology=%u count=%u texture=%u size=(%.9g,%.9g) "
+                 "screen_space=%d blend=%d textured=%d fog=%d ot_policy=%d ot_z=%.9g depth_test=%d depth_write=%d alpha_test=%d "
+                 "texture_function=%d texture_alpha=%d perspective=%d cull_backfaces=%d source_normal_available=NO_VU1_PRIM_LAYOUT",
+                 (unsigned long long)trace_id, (unsigned long long)pcRendererFrameNumber(),
+                 diag_route == 0 ? "VU1" : "EE", (unsigned long long)prim, topology, count, texture,
+                 tex_width, tex_height, screen_space, state.blend, state.textured, state.fog, (int)mode->ot,
+                 state.ot_z, state.depth_test, state.depth_write, state.alpha_test,
+                 state.texture_function, state.texture_alpha, state.texture_perspective, state.cull_backfaces);
+        for (ti = 0; ti < count; ti++) {
+            pcCnkLog("PC_SUBMIT_VERTEX id=%llu i=%u kick=%u source_kick=%u pc_clip_kick=%u gs_z=%.9g "
+                     "pos=(%.9g,%.9g,%.9g) rgba=(%.9g,%.9g,%.9g,%.9g) uv=(%.9g,%.9g) q=%.9g fog=%.9g",
+                     (unsigned long long)trace_id, ti, kick ? kick[ti] : 0,
+                     source_kick ? source_kick[ti] : 0, clip_kick ? clip_kick[ti] : 0,
+                     gs_z ? gs_z[ti] : -1.0f,
+                     vertices[ti].x, vertices[ti].y, vertices[ti].z,
+                     vertices[ti].r, vertices[ti].g, vertices[ti].b, vertices[ti].a,
+                     vertices[ti].u, vertices[ti].v, vertices[ti].q, vertices[ti].fog);
+        }
+        if (topology == 4u || topology == 5u) {
+            for (ti = 2; ti < count; ti++) {
+                unsigned int ia, ib, ic;
+                float e1x, e1y, e1z, e2x, e2y, e2z, nx, ny, nz, area2;
+                if (topology == 5u) { ia = 0; ib = ti - 1; ic = ti; }
+                else if (ti & 1u) { ia = ti - 1; ib = ti - 2; ic = ti; }
+                else { ia = ti - 2; ib = ti - 1; ic = ti; }
+                e1x = vertices[ib].x - vertices[ia].x;
+                e1y = vertices[ib].y - vertices[ia].y;
+                e1z = vertices[ib].z - vertices[ia].z;
+                e2x = vertices[ic].x - vertices[ia].x;
+                e2y = vertices[ic].y - vertices[ia].y;
+                e2z = vertices[ic].z - vertices[ia].z;
+                nx = e1y * e2z - e1z * e2y;
+                ny = e1z * e2x - e1x * e2z;
+                nz = e1x * e2y - e1y * e2x;
+                area2 = (vertices[ib].x - vertices[ia].x) * (vertices[ic].y - vertices[ia].y) -
+                        (vertices[ib].y - vertices[ia].y) * (vertices[ic].x - vertices[ia].x);
+                pcCnkLog("PC_SUBMIT_TRIANGLE id=%llu tri=%u order=(%u,%u,%u) accepted=%d closing_kick=%u source_kick=%u pc_clip_kick=%u "
+                         "face_normal_native=(%.9g,%.9g,%.9g) projected_signed_area2=%.9g",
+                         (unsigned long long)trace_id, ti - 2u, ia, ib, ic,
+                         kick ? !kick[ti] : 1, kick ? kick[ti] : 0,
+                         source_kick ? source_kick[ti] : 0, clip_kick ? clip_kick[ti] : 0,
+                         nx, ny, nz, area2);
+            }
+        } else if (topology == 3u) {
+            for (ti = 2; ti < count; ti += 3) {
+                unsigned int ia = ti - 2, ib = ti - 1, ic = ti;
+                float e1x = vertices[ib].x - vertices[ia].x;
+                float e1y = vertices[ib].y - vertices[ia].y;
+                float e1z = vertices[ib].z - vertices[ia].z;
+                float e2x = vertices[ic].x - vertices[ia].x;
+                float e2y = vertices[ic].y - vertices[ia].y;
+                float e2z = vertices[ic].z - vertices[ia].z;
+                pcCnkLog("PC_SUBMIT_TRIANGLE id=%llu tri=%u order=(%u,%u,%u) accepted=%d closing_kick=%u "
+                         "face_normal_native=(%.9g,%.9g,%.9g)",
+                         (unsigned long long)trace_id, (ti - 2u) / 3u, ia, ib, ic,
+                         kick ? !kick[ic] : 1, kick ? kick[ic] : 0,
+                         e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x);
+            }
+        }
+        pcCnkLog("PC_SUBMIT_END id=%llu", (unsigned long long)trace_id);
+    }
     if (!mode->shadow_mask)
         pcKickDiagRecord(vertices, count, topology, source_kick, clip_kick, kick, diag_route);
     if (blend && !state.immediate) {
