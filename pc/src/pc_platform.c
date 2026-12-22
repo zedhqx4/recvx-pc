@@ -387,7 +387,7 @@ void pcCnkLogEnd(void)
     }
     if (cnk_log_file != NULL) {
         if (cnk_log_write_error)
-            fputs("CAPTURE_INCOMPLETE reason=write_or_flush_error; preceding records may be incomplete\\n", cnk_log_file);
+            fputs("CAPTURE_INCOMPLETE reason=write_or_flush_error; preceding records may be incomplete\n", cnk_log_file);
         if (fflush(cnk_log_file) != 0)
             cnk_log_write_error = 1;
         fclose(cnk_log_file);
