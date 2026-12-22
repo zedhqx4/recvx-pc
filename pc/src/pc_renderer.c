@@ -122,6 +122,7 @@ static int scissor_rect[4];
 static unsigned long long frame_number;
 static uint64_t pc_cnk_gl_draw_sequence;
 static uint64_t pc_cnk_batch_segment_sequence;
+static uint64_t pc_cnk_queue_flush_sequence;
 
 uint64_t pcRendererFrameNumber(void) { return (uint64_t)frame_number; }
 static void flush_pending_deletes(void);
@@ -1135,17 +1136,23 @@ static void emit_draw_impl(const NativeGpuVertex* upload, int count, const PcNat
         glGetIntegerv(GL_DEPTH_FUNC, &depth_func);
         glGetIntegerv(GL_VIEWPORT, viewport);
         glGetIntegerv(GL_SCISSOR_BOX, scissor);
-        pcCnkLog("GL_DRAW_BEGIN id=%llu frame=%llu topology=0x%X count=%d stream_offset=%u target=%d "
+        pcCnkLog("GL_DRAW_BEGIN id=%llu queue_flush=%llu frame=%llu topology=0x%X count=%d stream_offset=%u target=%d "
                  "screen_space=%d texture=%u cull_enabled=%d cull_face=0x%X front_face=0x%X depth_test=%d depth_func=0x%X "
-                 "depth_write=%d blend=%d scissor_enabled=%d viewport=(%d,%d,%d,%d) scissor=(%d,%d,%d,%d)",
-                 (unsigned long long)trace_id, (unsigned long long)frame_number, (unsigned)topology, count,
+                 "depth_write=%d blend=%d scissor_enabled=%d viewport=(%d,%d,%d,%d) scissor=(%d,%d,%d,%d) "
+                 "projection=%.9g aspect=(%.9g,%.9g) offset=(%.9g,%.9g) near_far=(%.9g,%.9g) "
+                 "texture_perspective=%d texture_function=%d texture_alpha=%d z_int=%d fog=%d",
+                 (unsigned long long)trace_id, (unsigned long long)pc_cnk_queue_flush_sequence,
+                 (unsigned long long)frame_number, (unsigned)topology, count,
                  stream_cursor, active_target, state ? state->screen_space : -1, state ? state->texture : 0,
                  glIsEnabled(GL_CULL_FACE) ? 1 : 0, (unsigned)cull_mode, (unsigned)front_face,
                  glIsEnabled(GL_DEPTH_TEST) ? 1 : 0, (unsigned)depth_func,
                  glIsEnabled(GL_DEPTH_TEST) ? (state ? state->depth_write : 0) : 0,
                  glIsEnabled(GL_BLEND) ? 1 : 0, glIsEnabled(GL_SCISSOR_TEST) ? 1 : 0,
                  viewport[0], viewport[1], viewport[2], viewport[3],
-                 scissor[0], scissor[1], scissor[2], scissor[3]);
+                 scissor[0], scissor[1], scissor[2], scissor[3],
+                 projection_value, aspect_w, aspect_h, offset_x, offset_y, near_clip, far_clip,
+                 state ? state->texture_perspective : 0, state ? state->texture_function : 0,
+                 state ? state->texture_alpha : 0, state ? state->z_int : 0, state ? state->fog : 0);
         for (i = 0; i < (unsigned int)count; i++)
             pcCnkLog("GL_INPUT_VERTEX id=%llu i=%u pos=(%.9g,%.9g,%.9g) rgba=(%.9g,%.9g,%.9g,%.9g) uv=(%.9g,%.9g) q=%.9g fog=%.9g",
                      (unsigned long long)trace_id, i,
@@ -1604,6 +1611,12 @@ static void draw_queued_item(NativeQueuedDraw* item, int pass)
     pass = queue_effective_pass(item, pass);
     if (queue_prev_item && !queue_same_context(queue_prev_item, queue_prev_pass, item, pass))
         batch_flush();   /* el lote anterior se emite con los globales del item anterior: antes de cambiarlos */
+    pc_cnk_queue_flush_sequence++;
+    if (pcCnkLogActive())
+        pcCnkLog("GL_QUEUE_FLUSH order=%llu queued_sequence=%llu pass=%d sort_depth=%.9g kind=%d topology=0x%X vertices=%d texture=%u screen_space=%d depth_test=%d depth_write=%d",
+                 (unsigned long long)pc_cnk_queue_flush_sequence, item->sequence, pass, item->sort_depth,
+                 item->ot_kind, (unsigned)item->topology, item->count, item->state.texture,
+                 item->state.screen_space, item->state.depth_test, item->state.depth_write);
     queue_prev_item = item;
     queue_prev_pass = pass;
     alpha_pass = pass;
