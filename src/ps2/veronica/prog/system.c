@@ -1750,6 +1750,13 @@ void bhSysCallMonitor()
                            packed copy at the top of the pool (cvx-rando checks rooms against this) */
                         pcLog("room %s: %d bytes expanded, %d packed at %d, pool %d", sys->mes, sys->rdtsz,
                               (int)(sys->endp - packed), (int)(packed - sys->memp), (int)(sys->endp - sys->memp));
+
+                        {
+                            /* z_quant_local=1: la sala del inicio (rm_0000, celda con barrotes) conserva la cuantizacion Z16 de la GS;
+                               el resto de las salas usa profundidad exacta. */
+                            extern void pcRendererSetZQuantForce(int context, int on);
+                            pcRendererSetZQuantForce(2, sys->stg_no == 0 && sys->rom_no == 0 && sys->rcase == 0);
+                        }
                     }
                     
                     sys->rdtp = sys->memp;
