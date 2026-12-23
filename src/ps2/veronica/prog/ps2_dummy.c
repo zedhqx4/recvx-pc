@@ -28,13 +28,13 @@ extern unsigned int Ps2_tex_cache_beflag[4];
  * O = honor original source kick (ulKick / ADC)
  * P = honor the questionable PC-side 4096-window clipping heuristic
  * U/I = draw wireframes for triangles actually rejected by O/P respectively
- * B = enable OpenGL back-face culling on CNK winding-test draws only.
+ * B = diagnostic override: enable GL back-face culling on CNK winding-test draws only (default OFF to preserve Double/two-sided).
  * B does not affect the bit-15 winding rewrite or either kick source. */
 static int pc_kick_original_enabled = 1;
 static int pc_kick_pc_clip_enabled = 1;
 static int pc_kick_show_original = 0;
 static int pc_kick_show_pc_clip = 0;
-static int pc_cnk_winding_cull_enabled = 1;
+static int pc_cnk_winding_cull_enabled = 0;
 
 typedef struct {
     uint64_t submissions, vertices, triangles;
