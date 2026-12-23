@@ -1,10 +1,15 @@
 /* PC port: libmc (memory card) on top of a folder.
  *
- * The game's memory card code (ps2_MemoryCard..c and the save/load screens) runs unchanged; it
- * just finds one always-present, formatted card in slot 1 whose root is the "saves" folder
- * next to recvx.exe (or "saves=" in recvx.ini, or RECVX_SAVES). Slot 2 is empty. Card paths
- * map to files below that folder, e.g. "/BASLUS-20184/SAVEDATA-00" ->
- * saves/BASLUS-20184/SAVEDATA-00. The save data itself is the same bytes the PS2 writes.
+ * The game's memory card code (ps2_MemoryCard..c and the save/load screens) runs unchanged. Each
+ * card is a folder below the "saves" folder next to recvx.exe (or "saves=" in recvx.ini, or
+ * RECVX_SAVES): port 0 (MEMORY CARD slot 1) is saves/port0 and port 1 (slot 2) is saves/port1.
+ * Card paths map to files below the card's folder, e.g. "/BASLUS-20184/SAVEDATA-00" ->
+ * saves/port0/BASLUS-20184/SAVEDATA-00. The save data itself is the same bytes the PS2 writes.
+ *
+ * recvx.ini memory_cards=1 (default): only port 0 exists, the card slot screens are skipped (as
+ * always on PC). memory_cards=2: port 1 exists too and the game's own card selection screens come
+ * back, so there are two cards' worth of save slots. Saves from before this layout (game folders
+ * such as BASLUS-20184 directly in saves/) are moved into saves/port0 on the first start.
  *
  * RECVX_MCLOG=1 logs every call.
  *
@@ -33,7 +38,9 @@
 #define ATTR_FILE     0x8497            /* exists | closed | file | read/write/execute */
 #define ATTR_DIR      0x8427            /* exists | subdir | read/write/execute */
 
-static char root[1024];
+static char root[1024];             /* the "saves" folder */
+static char card_root[2][1100];     /* saves/port0 and saves/port1 */
+static int mc_cards = 1;            /* memory_cards: 1 = port 0 only, 2 = ports 0 and 1 */
 static char last_path[1200];        /* for RECVX_MCLOG */
 static int pending, pending_cmd, pending_result;
 
@@ -45,6 +52,60 @@ static struct {
     unsigned int size, pos;
     char path[1200];
 } file;
+
+/* Saves from the one-card layout: PS2 game folders (BASLUS-20184, BESLES-...) directly in saves/.
+ * They move into saves/port0 (a rename, nothing is copied or deleted); an existing folder there is
+ * never overwritten, so an interrupted or repeated run is harmless. */
+static void mc_migrate(void)
+{
+    struct _finddata_t fd;
+    intptr_t h;
+    char pattern[1200], names[64][64];
+    int n = 0, i, moved = 0;
+
+    snprintf(pattern, sizeof(pattern), "%s/*", root);
+
+    if ((h = _findfirst(pattern, &fd)) == -1)
+    {
+        return;
+    }
+
+    do
+    {
+        if ((fd.attrib & _A_SUBDIR) && (fd.name[0] == 'B') && (strchr(fd.name, '-') != NULL) &&
+            (strlen(fd.name) >= 8) && (strlen(fd.name) < sizeof(names[0])) && (n < 64))
+        {
+            strcpy(names[n++], fd.name);
+        }
+    } while (_findnext(h, &fd) == 0);
+
+    _findclose(h);
+
+    for (i = 0; i < n; i++)
+    {
+        char from[1300], to[1300];
+
+        snprintf(from, sizeof(from), "%s/%s", root, names[i]);
+        snprintf(to, sizeof(to), "%s/%s", card_root[0], names[i]);
+
+        if (_access(to, 0) == 0)
+        {
+            continue;
+        }
+
+        if (rename(from, to) == 0)
+        {
+            moved++;
+            pcLog("saves: %s moved to port0 (one-card layout)", names[i]);
+        }
+        else
+        {
+            pcLog("saves: could not move %s to port0", names[i]);
+        }
+    }
+
+    (void)moved;
+}
 
 static void mc_root(void)
 {
@@ -93,25 +154,52 @@ static void mc_root(void)
     }
 
     _mkdir(root);
-    pcLog("saves: %s", root);
+
+    mc_cards = (pcIniGetInt("memory_cards", 1) == 2) ? 2 : 1;
+    snprintf(card_root[0], sizeof(card_root[0]), "%s/port0", root);
+    snprintf(card_root[1], sizeof(card_root[1]), "%s/port1", root);
+    _mkdir(card_root[0]);
+
+    if (mc_cards == 2)
+    {
+        _mkdir(card_root[1]);
+    }
+
+    mc_migrate();
+    pcLog("saves: %s (%d memory card%s: port0%s)", root, mc_cards, (mc_cards == 2) ? "s" : "", (mc_cards == 2) ? ", port1" : "");
+}
+
+/* port 0 always exists; port 1 only with memory_cards=2 */
+static int mc_port_ok(int port)
+{
+    mc_root();
+    return (port == 0) || ((port == 1) && (mc_cards == 2));
+}
+
+int pcMcCards(void)
+{
+    mc_root();
+    return mc_cards;
 }
 
 /* card path -> host path (absolute card paths only; the game always uses those) */
-static void host_path(const char* name, char* out, int size)
+static void host_path(int port, const char* name, char* out, int size)
 {
+    const char* base;
     char* p;
 
     mc_root();
+    base = card_root[port == 1];
 
     while (*name == '/')
     {
         name++;
     }
 
-    snprintf(out, size, "%s/%s", root, name);
+    snprintf(out, size, "%s/%s", base, name);
     snprintf(last_path, sizeof(last_path), "%s", name);
 
-    for (p = out + strlen(root); *p != 0; p++)
+    for (p = out + strlen(base); *p != 0; p++)
     {
         if (*p == '\\')
         {
@@ -119,15 +207,15 @@ static void host_path(const char* name, char* out, int size)
         }
     }
 
-    /* no trailing slash, and never above the root */
+    /* no trailing slash, and never above the card's folder */
     if ((strlen(out) > 1) && (out[strlen(out) - 1] == '/'))
     {
         out[strlen(out) - 1] = 0;
     }
 
-    if (strstr(out + strlen(root), "..") != NULL)
+    if (strstr(out + strlen(base), "..") != NULL)
     {
-        snprintf(out, size, "%s/invalid", root);
+        snprintf(out, size, "%s/invalid", base);
     }
 }
 
@@ -161,7 +249,7 @@ int sceMcGetInfo(int port, int slot, int* type, int* free, int* format)
 {
     (void)slot;
 
-    if (port != 0)
+    if (!mc_port_ok(port))
     {
         if (type != NULL)   *type = 0;
         if (free != NULL)   *free = 0;
@@ -217,7 +305,7 @@ int sceMcOpen(int port, int slot, const char* name, int mode)
 
     (void)slot;
 
-    if (port != 0)
+    if (!mc_port_ok(port))
     {
         return finish(2, -10);
     }
@@ -227,7 +315,7 @@ int sceMcOpen(int port, int slot, const char* name, int mode)
         file_close(1);
     }
 
-    host_path(name, file.path, sizeof(file.path));
+    host_path(port, name, file.path, sizeof(file.path));
 
     if ((_stat(file.path, &st) == 0) && (st.st_mode & _S_IFDIR))
     {
@@ -321,12 +409,12 @@ int sceMcMkdir(int port, int slot, const char* name)
 
     (void)slot;
 
-    if (port != 0)
+    if (!mc_port_ok(port))
     {
         return finish(11, -10);
     }
 
-    host_path(name, path, sizeof(path));
+    host_path(port, name, path, sizeof(path));
 
     return finish(11, (_mkdir(path) == 0) ? 0 : -4);
 }
@@ -343,12 +431,12 @@ int sceMcChdir(int port, int slot, const char* newdir, char* olddir)
         strcpy(olddir, "/");
     }
 
-    if (port != 0)
+    if (!mc_port_ok(port))
     {
         return finish(12, -10);
     }
 
-    host_path(newdir, path, sizeof(path));
+    host_path(port, newdir, path, sizeof(path));
 
     return finish(12, ((_stat(path, &st) == 0) && (st.st_mode & _S_IFDIR)) ? 0 : -4);
 }
@@ -358,7 +446,7 @@ int sceMcFormat(int port, int slot)
     (void)slot;
 
     /* never wipe the saves folder: the card is always formatted */
-    return finish(16, (port == 0) ? 0 : -10);
+    return finish(16, mc_port_ok(port) ? 0 : -10);
 }
 
 static void set_time(sceMcTblGetDir* e, time_t t)
@@ -405,12 +493,12 @@ int sceMcGetDir(int port, int slot, const char* name, unsigned int mode, int max
 
     (void)slot; (void)mode;
 
-    if (port != 0)
+    if (!mc_port_ok(port))
     {
         return finish(13, -10);
     }
 
-    host_path(name, path, sizeof(path));
+    host_path(port, name, path, sizeof(path));
     last = strrchr(path, '/');
     last = (last != NULL) ? last + 1 : path;
 

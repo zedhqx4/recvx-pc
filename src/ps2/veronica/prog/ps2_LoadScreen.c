@@ -6,14 +6,16 @@
 #include "../../../ps2/veronica/prog/sdfunc.h"
 #include "../../../ps2/veronica/prog/main.h"
 
-/* PC: saves go to one place (pc_mc.c), so there is no memory card slot to pick. The slot screen
- * is skipped on the way in; coming back to it (cancel, or after a message) leaves the screen. */
+/* PC: with one card (recvx.ini memory_cards=1, the default) there is no memory card slot to pick. The
+ * slot screen is skipped on the way in; coming back to it (cancel, or after a message) leaves the screen.
+ * With memory_cards=2 (saves/port0 and saves/port1, see pc_mc.c) the game's own slot screen is used. */
+extern int pcMcCards(void);
 static int pcAutoCard;
 
 // 100% matching!
 LOAD_SCREEN* CreateLoadScreen(LOAD_SCREEN* pLoad, void* vpWorkPtrSys) // second parameter is not present on the debugging symbols
 {
-    pcAutoCard = 1;
+    pcAutoCard = (pcMcCards() < 2);
     pLoad->ulState = 0;
     pLoad->ulSubState = 0;
     
@@ -338,22 +340,26 @@ void ExecuteStateLoadScreenErrUnPS2MemCard(LOAD_SCREEN* pLoad)
 // 100% matching! 
 void SetStateLoadScreenSelectCard(LOAD_SCREEN* pLoad)
 {
-    if (pcAutoCard)
+    if (pcMcCards() < 2)
     {
-        pcAutoCard = 0;
+        if (pcAutoCard)
+        {
+            pcAutoCard = 0;
 
-        pLoad->sCursorX = 0;
-        pLoad->sSelectCur = 0;
+            pLoad->sCursorX = 0;
+            pLoad->sSelectCur = 0;
 
-        mcSetFileSelectWindowCursolInit(pLoad->pSelectFileWindow);
-        SetStateLoadScreenDirCheck(pLoad);
+            mcSetFileSelectWindowCursolInit(pLoad->pSelectFileWindow);
+            SetStateLoadScreenDirCheck(pLoad);
+        }
+        else
+        {
+            SetStateLoadScreenTitleExit(pLoad);
+        }
+
+        return;
     }
-    else
-    {
-        SetStateLoadScreenTitleExit(pLoad);
-    }
 
-    return;
     pLoad->ulState = 10;
     
     pLoad->sCursorY = 0;
@@ -1036,7 +1042,7 @@ void ExecuteStateLoadScreenLoadExit(LOAD_SCREEN* pLoad)
 // 98.37% matching
 void SetDispLoadSelectMessage()
 {
-    return;
+    if (pcMcCards() < 2) return;
     bhFontScaleSet(0.71f, 0.71f, 0.75f);
     
     bhDispMessage(96.0f, 82.0f, -1.0f, 1, 452, 0, 0);
@@ -1052,7 +1058,7 @@ void SetDispLoadSelectMessage()
 // 100% matching!
 void CheckDispLoadMemoryCard(LOAD_SCREEN* pLoad)
 {
-    return;
+    if (pcMcCards() < 2) return;
     int lPort0Card, lPort1Card;
     int lPort0CurX, lPort1CurX; 
     int lPort0CurY, lPort1CurY; // not from the debugging symbols
