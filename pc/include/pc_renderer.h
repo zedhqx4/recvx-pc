@@ -42,11 +42,18 @@ typedef struct {
     float zbuff_a, zbuff_b;    /* screen_space 3 y 4: constantes de Z de la GS, sz = -a + q * -b (0 en los demas modos) */
     int uv_clamp;              /* 1: el fragmento solo muestrea dentro de uv_clamp_rect (piezas 2D cortadas de un atlas: sin sangrado de vecinas) */
     float uv_clamp_rect[4];    /* u0, v0, u1, v1 en texels; solo se lee con uv_clamp != 0 */
+    int zq_force;              /* 1: este dibujo cuantiza la profundidad a Z16 aunque la base sea exacta (INI z_quant_local=1; ver pcRendererSetZQuantForce) */
     int z_int;                 /* 1: capa del mapa: Z de la GS entero aunque model_precise=1 (screen_space 3) y sin test ni escritura de Z; solo cuenta el orden de dibujado */
 } PcNativeDrawState;
 
 /* 1 = los draws que se envien hasta el proximo 0 llevan z_int (ver PcNativeDrawState). Lo usa el mapa (bhControlMap). */
 void pcRendererSetIntegerZ(int on);
+
+/* Contextos en los que la profundidad se cuantiza a Z16 (desempate por orden de dibujo, como la GS) cuando el INI trae z_quant_local=1:
+ * la base pasa a ser profundidad exacta (sin puntos blancos en los bordes) y solo se cuantiza donde el juego pone laminas casi coplanares
+ * que dependen del empate (modelo de la puerta de las pantallas de carga, barrotes de la celda de rm_0000).
+ * context: bit 1 = puerta de carga, bit 2 = sala; on = 1 lo activa, 0 lo apaga. Sin efecto si z_quant_local = 0. */
+void pcRendererSetZQuantForce(int context, int on);
 
 int pcRendererInit(int width, int height);
 void pcRendererShutdown(void);

@@ -345,3 +345,20 @@ con Gindex 0 la del mapa la comparte (`count++`) en vez de cargar la suya. Arreg
 (`pcTexGindexOverride`) y `map.c` registra la textura del mapa con 0x3FFFFF0. La cabecera TIM2, los hashes de la clave PCSX2 y las tablas UI UV no cambian.
 Sin prueba en juego.
 
+### 0.9.327: `z_quant_local=1` (cuantizacion Z16 solo donde hace falta)
+
+Problema: `z_quant=1` (desempate por orden de dibujo, como la GS) estabiliza las laminas coplanares (barrotes, puerta de las pantallas de
+carga) pero deja puntos blancos en los bordes de piezas de doble cara (cubierta del submarino, lampara, pilar). `z_quant=0` quita los puntos
+y hace parpadear esas laminas. Las pruebas con culling por giro (`cnk_backcull`), alejar caras traseras y profundidad exacta no resolvieron
+ambos casos a la vez (ver rama `fix/jail-bars`): en las escenas registradas el 100 % de las tiras se dibuja en modo EasyMulti a doble cara,
+sin bandera que distinga una lamina (lona del camion) de un volumen cerrado.
+
+Opt-in `z_quant_local=1`: la base es profundidad exacta (`z_quant` se ignora) y solo se cuantiza a Z16 en los dibujos marcados con
+`PcNativeDrawState.zq_force`:
+- el modelo de la puerta de las pantallas de carga (`bhControlDoor`, `door.c`: contexto 1 alrededor de `njCnkEasyMultiDrawObject`);
+- la sala `rm_0000` (celda con barrotes; `system.c`, contexto 2 al terminar de cargar la sala: stg 0, rom 0, rcase 0).
+
+`pcRendererSetZQuantForce(context, on)` usa el mismo patron que `pcRendererSetIntegerZ` (marca global que `draw()` copia al estado). El uniform
+`uZQuant` pasa de fijo a por dibujo. Con `z_quant_local=0` (defecto) nada cambia. Sin prueba en juego. Para otro sitio con laminas que parpadean
+basta una llamada mas a `pcRendererSetZQuantForce`.
+
