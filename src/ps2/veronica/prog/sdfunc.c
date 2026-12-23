@@ -17,6 +17,7 @@
 #include "../../../ps2/veronica/prog/sdcwrap.h"
 #include "../../../ps2/veronica/prog/vibman.h"
 #include "../../../ps2/veronica/prog/main.h"
+#include "pc_input_actions.h"
 
 //#include <string.h>
 
@@ -3280,7 +3281,7 @@ int WaitPrePlayMovie()
             return 3;
         }
         
-        if ((MovieInfo.MovieCancelFlag != 0) && ((rmi.MVCancelButton & Pad[CurrentPortId].press))) 
+        if ((MovieInfo.MovieCancelFlag != 0) && ((pcInputActionPressed(PC_INPUT_ACTION_SKIP_MOVIES)))) 
         {
             PlayStopMovie();
             
@@ -3325,7 +3326,7 @@ int PlayMovieMain()
         
         if (MovieInfo.MovieCancelFlag != 0)
         {
-            if ((rmi.MVCancelButton & Pad[CurrentPortId].press)) 
+            if ((pcInputActionPressed(PC_INPUT_ACTION_SKIP_MOVIES))) 
             {
                 if (MovieInfo.MovieFadeFlag == 0) 
                 {

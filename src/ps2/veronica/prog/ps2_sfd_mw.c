@@ -5,6 +5,7 @@
 #include "../../../ps2/veronica/prog/ps2_sg_sd.h"
 #include "../../../ps2/veronica/prog/main.h"
 #include "pc_kernel.h"
+#include "pc_input_actions.h"
 
 //#include <string.h>
 
@@ -220,16 +221,12 @@ void ps2mwPlyStartFname(MWPLY ply, Sint8 *fname)
     {
         extern void pcMovieStart(const char* name);
 
+        /* Preserve the original per-movie default in the binding layer, not
+         * as a DS2 mask consumed by the game logic. */
+        pcInputActionSetMovieSkipDefault(
+            (strcmp(nameBuf, "MV_016.PSS") == 0) ?
+                PC_INPUT_MOVIE_SKIP_DEFAULT_START : PC_INPUT_MOVIE_SKIP_DEFAULT_ATTACK);
         pcMovieStart(nameBuf);
-    }
-
-    if (strcmp(nameBuf, "MV_016.PSS") == 0) 
-    {
-        rmi.MVCancelButton = 0x800;
-    } 
-    else 
-    {
-        rmi.MVCancelButton = 0x100;
     }
 }
 

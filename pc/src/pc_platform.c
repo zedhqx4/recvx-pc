@@ -15,6 +15,7 @@
 #include "pc_os.h"
 #include "pc_renderer.h"
 #include "pc_bindings.h"
+#include "pc_input_actions.h"
 #include "pc_audio.h"
 #include "../res/version.h"
 #include "pc_kernel.h"
@@ -1394,6 +1395,16 @@ static const struct { int byte, bit, pressure; } pad_bits[PC_BINDING_PS2_BUTTONS
 /* keyboard and controller bindings: pc_binding_defs defaults, overridden by recvx.ini
  * key_<name>= / pad_<name>= lines (written by recvx-config.exe) */
 static PadMap pad_map[PC_BINDING_COUNT];
+
+/* SkipMovies is a semantic action. Unless explicitly rebound in recvx.ini, its
+ * keyboard/gamepad source follows the original movie-specific Cross/Start default. */
+static SDL_Scancode skip_movie_key = SDL_SCANCODE_UNKNOWN;
+static SDL_GamepadButton skip_movie_button = SDL_GAMEPAD_BUTTON_INVALID;
+static SDL_GamepadAxis skip_movie_axis = SDL_GAMEPAD_AXIS_INVALID;
+static int skip_movie_key_override;
+static int skip_movie_pad_override;
+static int skip_movie_uses_start_default;
+static int skip_movie_binding_loaded;
 #define PAD_FASTFORWARD PC_BINDING_PS2_BUTTONS
 #define PAD_FULLSCREEN  (PC_BINDING_PS2_BUTTONS + 1)
 #define PAD_TITLE       (PC_BINDING_PS2_BUTTONS + 2)
@@ -1456,6 +1467,52 @@ static void load_bindings(void)
                 }
             }
         }
+    }
+}
+
+static void load_skip_movie_binding(void)
+{
+    char key[64] = "";
+    char pad[64] = "";
+
+    if (skip_movie_binding_loaded)
+    {
+        return;
+    }
+
+    skip_movie_binding_loaded = 1;
+    skip_movie_key_override = pcIniGet("key_skipmovies", key, sizeof(key));
+    skip_movie_pad_override = pcIniGet("pad_skipmovies", pad, sizeof(pad));
+
+    if (skip_movie_key_override && key[0] && (_stricmp(key, "none") != 0))
+    {
+        skip_movie_key = SDL_GetScancodeFromName(key);
+        if (skip_movie_key == SDL_SCANCODE_UNKNOWN)
+        {
+            pcLog("input actions: unknown key \"%s\" for SkipMovies", key);
+        }
+    }
+
+    if (skip_movie_pad_override && pad[0] && (_stricmp(pad, "none") != 0))
+    {
+        skip_movie_button = SDL_GetGamepadButtonFromString(pad);
+
+        if (skip_movie_button == SDL_GAMEPAD_BUTTON_INVALID)
+        {
+            skip_movie_axis = SDL_GetGamepadAxisFromString(pad);
+
+            if ((skip_movie_axis != SDL_GAMEPAD_AXIS_LEFT_TRIGGER) &&
+                (skip_movie_axis != SDL_GAMEPAD_AXIS_RIGHT_TRIGGER))
+            {
+                skip_movie_axis = SDL_GAMEPAD_AXIS_INVALID;
+                pcLog("input actions: unknown controller binding \"%s\" for SkipMovies", pad);
+            }
+        }
+    }
+
+    if (skip_movie_key_override || skip_movie_pad_override)
+    {
+        pcLog("input actions: SkipMovies has explicit recvx.ini binding(s)");
     }
 }
 
@@ -1838,6 +1895,7 @@ void pcPadInit(void)
     int joystick_count = 0, i;
 
     load_bindings();
+    load_skip_movie_binding();
     load_gamepad_mapping_database();
 
     if (controller != NULL)
@@ -1878,30 +1936,60 @@ void pcPadInit(void)
     }
 }
 
-/* a binding is held on the keyboard or the controller */
-static int pad_down(const PadMap* m, const bool* keys)
+/* Physical binding helpers shared by the legacy report and semantic actions. */
+static int binding_key_down(SDL_Scancode key, const bool* keys)
 {
-    int down = (m->key != SDL_SCANCODE_UNKNOWN) && keys[m->key];
+    int down = (key != SDL_SCANCODE_UNKNOWN) && keys[key];
 
-    if ((m->key == SDL_SCANCODE_RETURN) && (SDL_GetModState() & SDL_KMOD_ALT))
+    if ((key == SDL_SCANCODE_RETURN) && (SDL_GetModState() & SDL_KMOD_ALT))
     {
         down = 0;   /* Alt+Enter is the fullscreen toggle */
     }
 
+    return down;
+}
+
+static int binding_gamepad_down(SDL_GamepadButton button, SDL_GamepadAxis axis)
+{
+    int down = 0;
+
     if (controller != NULL)
     {
-        if (m->button != SDL_GAMEPAD_BUTTON_INVALID)
+        if (button != SDL_GAMEPAD_BUTTON_INVALID)
         {
-            down |= SDL_GetGamepadButton(controller, m->button);
+            down |= SDL_GetGamepadButton(controller, button);
         }
 
-        if (m->axis != SDL_GAMEPAD_AXIS_INVALID)
+        if (axis != SDL_GAMEPAD_AXIS_INVALID)
         {
-            down |= SDL_GetGamepadAxis(controller, m->axis) > 8000;
+            down |= SDL_GetGamepadAxis(controller, axis) > 8000;
         }
     }
 
     return down;
+}
+
+/* A legacy binding is held on the keyboard or the controller. */
+static int pad_down(const PadMap* m, const bool* keys)
+{
+    return binding_key_down(m->key, keys) | binding_gamepad_down(m->button, m->axis);
+}
+
+/* Called by the movie wrapper. This selects only the compatibility default;
+ * explicit key_skipmovies/pad_skipmovies values always take precedence. */
+void pcInputActionSetMovieSkipDefault(PcInputMovieSkipDefault binding)
+{
+    skip_movie_uses_start_default = (binding == PC_INPUT_MOVIE_SKIP_DEFAULT_START);
+}
+
+static int skip_movie_down(const bool* keys)
+{
+    const PadMap* fallback = &pad_map[skip_movie_uses_start_default ? 10 : 0];
+    SDL_Scancode key = skip_movie_key_override ? skip_movie_key : fallback->key;
+    SDL_GamepadButton button = skip_movie_pad_override ? skip_movie_button : fallback->button;
+    SDL_GamepadAxis axis = skip_movie_pad_override ? skip_movie_axis : fallback->axis;
+
+    return binding_key_down(key, keys) | binding_gamepad_down(button, axis);
 }
 
 static unsigned char axis_to_byte(Sint16 v)
@@ -2238,6 +2326,14 @@ void pcPadUpdate(void)
     }
 
     pcPadRecordReplay(r);
+
+    /* Semantic actions are sampled on the same frame boundary as the legacy
+     * report, but remain independent of its DualShock 2 bit layout. */
+    {
+        unsigned char action_down[PC_INPUT_ACTION_COUNT] = { 0 };
+        action_down[PC_INPUT_ACTION_SKIP_MOVIES] = (unsigned char)skip_movie_down(keys);
+        pcInputActionsUpdate(action_down);
+    }
 }
 
 /* an OK button (Cross or Square, both OK / Attack in the game) held this frame, from the keyboard,
