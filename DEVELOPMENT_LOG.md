@@ -362,3 +362,24 @@ Opt-in `z_quant_local=1`: la base es profundidad exacta (`z_quant` se ignora) y 
 `uZQuant` pasa de fijo a por dibujo. Con `z_quant_local=0` (defecto) nada cambia. Sin prueba en juego. Para otro sitio con laminas que parpadean
 basta una llamada mas a `pcRendererSetZQuantForce`.
 
+
+### 0.9.329: dos tarjetas de memoria (por defecto; `memory_cards=1` para una sola)
+
+Cada tarjeta es una carpeta dentro de `saves/`: el puerto 0 es `saves/port0` (MEMORY CARD de la ranura 1) y el puerto 1 es
+`saves/port1` (ranura 2). No se leen archivos MCR; son carpetas como hasta ahora. El juego usa siempre la ranura 0 de cada puerto
+(`sceMcGetInfo(port, 0, ...)`), asi que el puerto elige la tarjeta.
+
+- `memory_cards=2` (defecto desde 0.9.329): existe tambien el puerto 1 (`sceMcGetInfo` contesta "sin tarjeta" para cualquier otro puerto) y vuelve la pantalla
+  original de eleccion de tarjeta en `ps2_LoadScreen.c` y `ps2_SaveScreen.c` (`SetStateLoadScreenSelectCard`, `SetDispLoadSelectMessage`,
+  `CheckDispLoadMemoryCard` y sus equivalentes de guardado). El codigo original seguia ahi, solo estaba saltado por `pcAutoCard` y por
+  `return;` sin condicion; ahora dependen de `pcMcCards()` (nuevo, en `pc_mc.c`).
+- Migracion al primer arranque: las carpetas de partida antiguas (`saves/BASLUS-20184`, `BESLES-50000`, ... : empiezan por `B`, llevan `-`
+  y miden de 8 a 63 caracteres) pasan a `saves/port0`. No se tocan otras carpetas (por ejemplo `backup`) y no hace nada si el destino
+  ya existe, asi que se puede repetir sin riesgo. Se escribe en el log (`saves: ... moved to port0 (one-card layout)`).
+
+Probado: `pc_mc.c` con un arnes en Linux (migracion, listado por puerto, crear/escribir en el puerto 1 sin tocar el 0, `..` rechazado,
+segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos tarjetas (el codigo de `ps2_LoadScreen.c` y
+`ps2_SaveScreen.c` no se puede compilar fuera de Windows), cuantas partidas admite cada tarjeta, ni los mensajes de `pc_text.c`
+(reescribe los textos de tarjeta/ranura y puede necesitar revision con dos tarjetas).
+- `memory_cards=1`: solo hay puerto 0 y las pantallas de cargar/guardar saltan la eleccion de tarjeta, como en 0.9.327 y antes.
+- Cada tarjeta tiene 15 ranuras (`SAVEDATA-00`..`14`), como en la consola; 30 en total con las dos. Ampliar las ranuras por tarjeta se descarto.
