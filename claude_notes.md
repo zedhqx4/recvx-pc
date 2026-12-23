@@ -1065,3 +1065,11 @@ En `vu1DrawTriangleStripOpaqueDouble()`:
 
 **Estado:** cambios de código y documentación enviados a la rama de prueba. No se compiló, no se ejecutó el juego y no hay resultado runtime todavía.
 
+
+
+## Correccion del estado inicial de B (Double debe conservar two-sided)
+
+- La ruta CNK `OpaqueDouble` se utiliza para conservar ambas caras; no debe recibir back-face culling de OpenGL por defecto.
+- `pc_cnk_winding_cull_enabled` inicia ahora en `0` (B=OFF). Esto conserva el winding bit-15 experimental, pero no permite que el test GL oculte una de las caras de `OpaqueDouble` durante la prueba normal.
+- La tecla B sigue disponible únicamente como override diagnóstico explícito: B=ON vuelve a activar GL back-face culling sobre los submits marcados. No es un estado válido para comprobar el comportamiento two-sided original.
+- La selección Single/Double no se fuerza ni se modifica: continúa determinada por `(ucFlag & 0x18) | ulCnkCurrentDrawMode`. Un chunk que llegue a Single pese a requerir Double sigue pendiente de comprobar con su `ucFlag` y su draw mode reales; no se cambia sin esa evidencia.
