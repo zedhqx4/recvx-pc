@@ -1035,8 +1035,8 @@ En `vu1DrawTriangleStripOpaqueDouble()`:
 - Esta rama añade un control runtime para comparar el back-face culling experimental. No modifica la rama `experiment/cnk-winding-flag-test` ni otras ramas de trabajo.
 
 ### Qué hace B
-- **B=ON** (estado inicial): conserva el comportamiento anterior, `state.cull_backfaces=1` para los submits que llevan `PC_PRIM_PC_CNK_WINDING_CULL`.
-- **B=OFF**: pone `state.cull_backfaces=0` exclusivamente para esos submits CNK marcados.
+- **B=OFF** (estado inicial corregido): conserva el comportamiento two-sided de `OpaqueDouble`, `state.cull_backfaces=0` para los submits marcados.
+- **B=ON**: override diagnóstico que pone `state.cull_backfaces=1` exclusivamente para esos submits CNK marcados; no representa el comportamiento two-sided original.
 - El bit 15 y `PC_PRIM_PC_CNK_WINDING_REVERSE` siguen funcionando igual en ambos estados. No se desactiva ni altera la reescritura de winding.
 - O, P, U e I no cambian. Tampoco se cambia `ulKick`, el outcode/historial PC, los planos de scissor, `DrawScissorPolygonOpaque2()`, matrices, `glFrontFace()` ni el orden de geometría.
 - El gate B afecta al estado GL de los draws que llevan el marcador experimental; no cambia el estado global de otras primitivas del juego.
@@ -1053,9 +1053,9 @@ En `vu1DrawTriangleStripOpaqueDouble()`:
 
 ### Prueba runtime solicitada
 1. Cargar la misma escena y mantener **O=ON, P=OFF, U=OFF, I=OFF**.
-2. Observar el área afectada con **B=ON**.
-3. Sin cambiar de escena ni de cámara, pulsar **B** para pasar a **B=OFF**.
-4. Comprobar si reaparece la cara que faltaba. Volver a pulsar B para comparar ON/OFF en el mismo encuadre.
+2. Observar el área afectada con **B=OFF** (estado correcto por defecto).
+3. Solo como comparación diagnóstica, pulsar **B** para pasar a **B=ON**; esto activa culling artificial y puede ocultar una de las caras.
+4. Comprobar que con B=OFF se conservan ambas caras. Volver a B=OFF antes de evaluar el comportamiento CNK normal.
 5. Reportar si la cara aparece solo con B=OFF, si no cambia, o si cambia otra geometría.
 
 ### Interpretación
