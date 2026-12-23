@@ -3281,7 +3281,7 @@ int WaitPrePlayMovie()
             return 3;
         }
         
-        if ((MovieInfo.MovieCancelFlag != 0) && ((pcInputActionPressed(PC_INPUT_ACTION_SKIP_MOVIES)))) 
+        if ((MovieInfo.MovieCancelFlag != 0) && pcInputActionPressed(PC_INPUT_ACTION_SKIP_MOVIES)) 
         {
             PlayStopMovie();
             
@@ -3326,7 +3326,7 @@ int PlayMovieMain()
         
         if (MovieInfo.MovieCancelFlag != 0)
         {
-            if ((pcInputActionPressed(PC_INPUT_ACTION_SKIP_MOVIES))) 
+            if (pcInputActionPressed(PC_INPUT_ACTION_SKIP_MOVIES)) 
             {
                 if (MovieInfo.MovieFadeFlag == 0) 
                 {
