@@ -363,14 +363,13 @@ Opt-in `z_quant_local=1`: la base es profundidad exacta (`z_quant` se ignora) y 
 basta una llamada mas a `pcRendererSetZQuantForce`.
 
 
-### 0.9.328: dos tarjetas de memoria (opt-in `memory_cards=2`)
+### 0.9.329: dos tarjetas de memoria (por defecto; `memory_cards=1` para una sola)
 
 Cada tarjeta es una carpeta dentro de `saves/`: el puerto 0 es `saves/port0` (MEMORY CARD de la ranura 1) y el puerto 1 es
 `saves/port1` (ranura 2). No se leen archivos MCR; son carpetas como hasta ahora. El juego usa siempre la ranura 0 de cada puerto
 (`sceMcGetInfo(port, 0, ...)`), asi que el puerto elige la tarjeta.
 
-- `memory_cards=1` (defecto): solo hay puerto 0 y las pantallas de cargar/guardar siguen saltandose la eleccion de tarjeta, como antes.
-- `memory_cards=2`: existe tambien el puerto 1 (`sceMcGetInfo` contesta "sin tarjeta" para cualquier otro puerto) y vuelve la pantalla
+- `memory_cards=2` (defecto desde 0.9.329): existe tambien el puerto 1 (`sceMcGetInfo` contesta "sin tarjeta" para cualquier otro puerto) y vuelve la pantalla
   original de eleccion de tarjeta en `ps2_LoadScreen.c` y `ps2_SaveScreen.c` (`SetStateLoadScreenSelectCard`, `SetDispLoadSelectMessage`,
   `CheckDispLoadMemoryCard` y sus equivalentes de guardado). El codigo original seguia ahi, solo estaba saltado por `pcAutoCard` y por
   `return;` sin condicion; ahora dependen de `pcMcCards()` (nuevo, en `pc_mc.c`).
@@ -382,3 +381,5 @@ Probado: `pc_mc.c` con un arnes en Linux (migracion, listado por puerto, crear/e
 segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos tarjetas (el codigo de `ps2_LoadScreen.c` y
 `ps2_SaveScreen.c` no se puede compilar fuera de Windows), cuantas partidas admite cada tarjeta, ni los mensajes de `pc_text.c`
 (reescribe los textos de tarjeta/ranura y puede necesitar revision con dos tarjetas).
+- `memory_cards=1`: solo hay puerto 0 y las pantallas de cargar/guardar saltan la eleccion de tarjeta, como en 0.9.327 y antes.
+- Cada tarjeta tiene 15 ranuras (`SAVEDATA-00`..`14`), como en la consola; 30 en total con las dos. Ampliar las ranuras por tarjeta se descarto.

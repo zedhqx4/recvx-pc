@@ -6,8 +6,7 @@
  * Card paths map to files below the card's folder, e.g. "/BASLUS-20184/SAVEDATA-00" ->
  * saves/port0/BASLUS-20184/SAVEDATA-00. The save data itself is the same bytes the PS2 writes.
  *
- * recvx.ini memory_cards=1 (default): only port 0 exists, the card slot screens are skipped (as
- * always on PC). memory_cards=2: port 1 exists too and the game's own card selection screens come
+ * recvx.ini memory_cards=2 (default): ports 0 and 1 exist and the game's own card selection screens come
  * back, so there are two cards' worth of save slots. Saves from before this layout (game folders
  * such as BASLUS-20184 directly in saves/) are moved into saves/port0 on the first start.
  *
@@ -40,7 +39,7 @@
 
 static char root[1024];             /* the "saves" folder */
 static char card_root[2][1100];     /* saves/port0 and saves/port1 */
-static int mc_cards = 1;            /* memory_cards: 1 = port 0 only, 2 = ports 0 and 1 */
+static int mc_cards = 2;            /* memory_cards: 2 = ports 0 and 1 (default), 1 = port 0 only */
 static char last_path[1200];        /* for RECVX_MCLOG */
 static int pending, pending_cmd, pending_result;
 
@@ -155,7 +154,7 @@ static void mc_root(void)
 
     _mkdir(root);
 
-    mc_cards = (pcIniGetInt("memory_cards", 1) == 2) ? 2 : 1;
+    mc_cards = (pcIniGetInt("memory_cards", 2) == 1) ? 1 : 2;
     snprintf(card_root[0], sizeof(card_root[0]), "%s/port0", root);
     snprintf(card_root[1], sizeof(card_root[1]), "%s/port1", root);
     _mkdir(card_root[0]);
@@ -169,7 +168,7 @@ static void mc_root(void)
     pcLog("saves: %s (%d memory card%s: port0%s)", root, mc_cards, (mc_cards == 2) ? "s" : "", (mc_cards == 2) ? ", port1" : "");
 }
 
-/* port 0 always exists; port 1 only with memory_cards=2 */
+/* port 0 always exists; port 1 unless memory_cards=1 */
 static int mc_port_ok(int port)
 {
     mc_root();

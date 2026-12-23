@@ -6,9 +6,9 @@
 #include "../../../ps2/veronica/prog/sdfunc.h"
 #include "../../../ps2/veronica/prog/main.h"
 
-/* PC: with one card (recvx.ini memory_cards=1, the default) there is no memory card slot to pick. The
+/* PC: with one card (recvx.ini memory_cards=1) there is no memory card slot to pick. The
  * slot screen is skipped on the way in; coming back to it (cancel, or after a message) leaves the screen.
- * With memory_cards=2 (saves/port0 and saves/port1, see pc_mc.c) the game's own slot screen is used. */
+ * With two cards (memory_cards=2, the default; saves/port0 and saves/port1, see pc_mc.c) the game's own slot screen is used. */
 extern int pcMcCards(void);
 static int pcAutoCard;
 
