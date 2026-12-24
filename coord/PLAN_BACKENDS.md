@@ -25,6 +25,7 @@ Plataformas a probar primero: Windows y Linux.
 4. Inicio de frame, limpiezas y sombras (`gfxFrameBegin/Clear/ClearRect/TargetBind`).  <- hecho
 5. Textura de render y copias: `ensure_render_texture`, `copy_to_render_texture_impl`, `rtt_draw_*`, lectura de pantalla
    (`pcRendererReadScreenRect`), `pcRendererCopyScreenRectToTexture`, volcado de depuracion. (~115 llamadas GL, la mas grande.)
+   <- hecho (`gfxRenderTextureCreate/Destroy/Blit`, `gfxSceneRestore`, `gfxCopyBegin/Clear/Blit/Alpha`, `gfxReadPixels/ReadRect`).
 6. Desenfoque (`blur_*`) y presentacion (`post_*`, `present_post`, `pcRendererPresent`: NTSC, dither, rango RGB, brillo/contraste/gamma).
 7. Timers GPU, informacion del driver, `compile_shader` restante y el resto del cierre.
 Despues: backend SDL_GPU (shaders SPIR-V; hay que verificar el soporte real en SDL 3.4.18 antes de comprometerse).

@@ -32,6 +32,7 @@ int main(int argc, char** argv)
     pcRendererConfigureTexture(tex[0], 0, 0, 0);
     pcRendererSetTextureLogicalSize(tex[0], 32, 32);
     for (pass = 0; pass < 3; pass++) {
+        if (pass == 1) pcRendererCaptureBurst(2);   /* F8: el volcado del frame usa glReadPixels */
         pcRendererBeginFrame();
         pcRendererClear(0.1f, 0.2f, 0.3f, 1.0f, 1);
         for (ss = 0; ss <= 4; ss++) {
@@ -69,6 +70,18 @@ int main(int argc, char** argv)
         pcRendererShadowCompose(10, 10, 300, 200, 128); pcRendererShadowEnd();
         pcRendererCopyScreenToRenderTexture(0, 0, 640, 480, 0, 0, 256, 256); pcRendererBindRenderTexture();
         { unsigned t = 0; pcRendererCopyScreenRectToTexture(&t, 8, 8, 64, 64, 64, 64); pcRendererCopyScreenRectToTexture(&t, 8, 8, 64, 64, 64, 64); }
+        {   /* captura por bandas como la del juego (y == 0 limpia y suelta el almacenamiento), tamano distinto, fuera de pantalla */
+            unsigned t = 0; int by;
+            for (by = 0; by < 512; by += 128) pcRendererCopyScreenRectToTexture(&t, 0, by, 512, 128, 512, 512);
+            pcRendererCopyScreenRectToTexture(&t, 0, 0, 256, 256, 256, 256);
+            pcRendererCopyScreenRectToTexture(&t, 0, 0, 256, 256, 256, 256);   /* mismo tamano y y == 0: suelta el almacenamiento */
+            pcRendererSetScissor(1, 5, 6, 100, 90);                          /* con scissor activo, que la copia debe restaurar */
+            pcRendererCopyScreenRectToTexture(&t, 0, 64, 256, 64, 256, 256);
+            pcRendererCopyScreenToRenderTexture(0, 0, 640, 480, 0, 0, 256, 256);
+            pcRendererSetScissor(0, 0, 0, 0, 0);
+            pcRendererCopyScreenRectToTexture(&t, 600, 440, 100, 100, 128, 128);
+        }
+        { static unsigned char buf2[512 * 512 * 4]; pcRendererReadScreenRect(600, 440, 100, 100, buf2); pcRendererReadScreenRect(0, 0, 512, 480, buf2); }
         { static unsigned char buf[64 * 64 * 4]; pcRendererReadScreenRect(10, 10, 64, 64, buf); }
         if (pass == 2) { for (i = 0; i < 11500; i++) { s.blend = 0; s.screen_space = 1; s.depth_test = 0; pcRendererDrawTriangles(v, 24, &s); s.texture = tex[i % 3]; } }   /* llena el flujo de vertices */
         pcRendererFlushTransparent(); pcRendererFlushTransparentI();

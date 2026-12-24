@@ -14,6 +14,7 @@
  *   [done]        scene targets      gfxTargets*
  *   [done]        draw packet        gfxDraw (main 3D/2D program, state, vertex stream)
  *   [done]        frame and clears   gfxFrameBegin, gfxClear, gfxClearRect, gfxTargetBind
+ *   [done]        render texture     gfxRenderTexture*, gfxCopy*, gfxReadPixels, gfxReadRect, gfxSceneRestore
  *   [provisional] everything below the marker. Signatures are a first draft taken from the GL calls that each function makes today
  *                 and will change when the corresponding slice is moved; nothing calls them yet.
  */
@@ -120,6 +121,46 @@ void gfxClearRect(unsigned int target, int width, int height, int x, int y, int 
                   unsigned int bind_after);
 /* Makes `target` the current one for the parts of the renderer that have not been moved to the backend yet. */
 void gfxTargetBind(unsigned int target);
+
+/* ---- Render texture, copies and read-back (slice 5) ------------------------------------------------------------------- */
+
+/* The game uses a reduced copy of the screen as a texture (the "render texture") and, separately, copies screen strips into
+ * persistent textures. Coordinates passed to these functions are the ones the GL code always used: source rectangles already
+ * scaled to the scene size with y counted from the BOTTOM, destination rectangles in texels of the destination texture. */
+
+/* Creates a size x size RGBA8 texture plus the target that draws into it, and clears it to transparent black (the target is left
+ * current). On failure the
+ * partial objects are destroyed, both handles are zeroed, the reason is logged and 0 is returned. Call gfxSceneRestore afterwards. */
+int gfxRenderTextureCreate(unsigned int* texture, unsigned int* target, int size);
+/* Destroys the render texture, its target and the scratch target the strip copies use. Safe on zeroes. */
+void gfxRenderTextureDestroy(unsigned int texture, unsigned int target);
+/* Makes `target` current again, re-applies the caller's scissor if scissor_on (rectangle passed through exactly as the renderer
+ * stores it) and sets the viewport. Used after every operation here, which borrows the target state. */
+void gfxSceneRestore(unsigned int target, int width, int height, int scissor_on, const int scissor[4]);
+/* Scaled blit of the scene into the render texture's target. */
+void gfxRenderTextureBlit(unsigned int src_target, unsigned int dst_target, int sx0, int sy0, int sx1, int sy1,
+                          int dx0, int dy0, int dx1, int dy1);
+
+/* Copy of a screen strip into a persistent texture, in phases so the core can time each one (gpu_mark):
+ *   gfxCopyBegin   gives *texture storage (creates the handle when it is 0; alloc_mode 1 = (re)allocate alloc_w x alloc_h with linear
+ *                  filtering and repeat, 2 = orphan the old storage keeping its parameters, 0 = keep) and selects it as the destination.
+ *                  Returns 1 ok, 0 failed before touching any target (nothing to restore), -1 destination incomplete (call
+ *                  gfxSceneRestore and give up).
+ *   gfxCopyClear   starts a new capture: opaque black over the whole destination.
+ *   gfxCopyBlit    scene colour -> destination rectangle (dx,dy,dw,dh), source rectangle (sx0,sy0)-(sx1,sy1). Uses a small shader that
+ *                  samples the scene like the blit would; falls back to a framebuffer blit when that program cannot be linked.
+ *   gfxCopyAlpha   writes alpha = 1 inside the rectangle (the PS2 delivers RGB32 texels with A = 0x80).                           */
+int gfxCopyBegin(unsigned int* texture, int alloc_mode, int alloc_w, int alloc_h, unsigned int src_target);
+void gfxCopyClear(void);
+void gfxCopyBlit(unsigned int scene_color, unsigned int src_target, int scene_w, int scene_h,
+                 int dx, int dy, int dw, int dh, int sx0, int sy0, int sx1, int sy1);
+void gfxCopyAlpha(int x, int y, int w, int h);
+
+/* Reads the whole target into rgba (width*height*4 bytes, bottom row first, as the API returns it). */
+void gfxReadPixels(unsigned int target, int width, int height, unsigned char* rgba);
+/* Reads a w x h strip of the scene (w, h <= 512) into rgba, top row first, black where the strip falls outside the screen. The
+ * source rectangle (sx0,sy0)-(sx1,sy1) of the visible part (vw x vh) is already in scene pixels, y from the bottom. */
+void gfxReadRect(unsigned int src_target, int vw, int vh, int sx0, int sy0, int sx1, int sy1, int w, int h, unsigned char* rgba);
 
 /* ---- Provisional: not implemented by any backend yet ------------------------------------------------------------------ */
 /* Draw: one call per batch with everything apply_state() computes today (target, viewport, depth, blend, cull, scissor, the

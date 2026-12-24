@@ -15,12 +15,12 @@ git show "$REF:pc/src/pc_renderer.c" > "$W/old_renderer.c"
 for f in fakegl:"$W/fakegl.c" stubs:"$HERE/stubs.c" driver:"$HERE/driver.c" old:"$W/old_renderer.c"; do gcc $CF -c "${f#*:}" -o "$W/${f%%:*}.o"; done
 gcc $CF -c pc/src/pc_renderer.c -o "$W/new.o"
 BACKEND=""; for b in pc/src/pc_gfx_gl.c; do [ -f "$b" ] && { gcc $CF -c "$b" -o "$W/gfx.o"; BACKEND="$W/gfx.o"; }; done
-gcc "$W/driver.o" "$W/old.o" "$W/stubs.o" "$W/fakegl.o" -lm -o "$W/run_old"
+cp "$W/old.o" "$W/old.o.keep"; gcc "$W/driver.o" "$W/old.o" "$W/stubs.o" "$W/fakegl.o" -lm -o "$W/run_old"
 gcc "$W/driver.o" "$W/new.o" $BACKEND "$W/stubs.o" "$W/fakegl.o" -lm -o "$W/run_new"
 bad=0
-for pair in "" "FAKE_FBO_FAIL=1" "FAKE_FBO_FAIL=3" "FAKE_SHADER_FAIL=1" "FAKE_LINK_FAIL=1"; do
-  for ini in "" "color_buffer_bits=8,z_float=1" "z_quant=1,model_precise=1" "z_quant_local=1,tex_verify=1,present_ntsc=1" "gs_int_mod=1,gs_int_fog=1,line_quads=1"; do
-    env $pair TESTINI="$ini" "$W/run_old" "$W/o.txt" 2>/dev/null; env $pair TESTINI="$ini" "$W/run_new" "$W/n.txt" 2>/dev/null
+for pair in "" "FAKE_FBO_FAIL=1" "FAKE_FBO_FAIL=3" "FAKE_SHADER_FAIL=1" "FAKE_LINK_FAIL=1" "FAKE_FBO_FAIL=4" "FAKE_FBO_FAIL=5" "FAKE_FBO_AT=3" "FAKE_FBO_AT=4" "FAKE_LINK_AFTER=1"; do
+  for ini in "" "color_buffer_bits=8,z_float=1" "z_quant=1,model_precise=1" "z_quant_local=1,tex_verify=1,present_ntsc=1" "gs_int_mod=1,gs_int_fog=1,line_quads=1" "render_texture_scale=1,burst_log_frames=1" "render_texture_scale=4,render=512x448"; do
+    (cd "$W" && env $pair TESTINI="$ini" ./run_old "$W/o.txt" 2>/dev/null; env $pair TESTINI="$ini" ./run_new "$W/n.txt" 2>/dev/null)
     grep -v '^# ' "$W/o.txt" > "$W/og"; grep -v '^# ' "$W/n.txt" > "$W/ng"
     grep '^# ' "$W/o.txt" | sort > "$W/ol"; grep '^# ' "$W/n.txt" | sort > "$W/nl"
     g=GL-igual; cmp -s "$W/og" "$W/ng" || { g=GL-DIFIERE; bad=1; }

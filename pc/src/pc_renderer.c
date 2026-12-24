@@ -67,7 +67,6 @@ static int current_texture_function, current_texture_alpha = 1;
 
 static GLuint framebuffer;
 static GLuint render_texture, render_texture_fbo;   /* copia reducida de la pantalla usada como textura */
-static GLuint render_copy_fbo;                     /* FBO reutilizable para copias GPU -> texturas dinamicas */
 static int render_texture_scale = -1;
 static GLuint color_target;
 static GLuint depth_target;
@@ -295,10 +294,7 @@ void pcRendererShutdown(void)
     batch_flush();
     if (!ready) return;
     gfxDrawShutdown();
-    if (render_texture_fbo) glDeleteFramebuffers(1, &render_texture_fbo);
-    if (render_copy_fbo) glDeleteFramebuffers(1, &render_copy_fbo);
-    render_copy_fbo = 0;
-    if (render_texture) glDeleteTextures(1, &render_texture);
+    gfxRenderTextureDestroy(render_texture, render_texture_fbo);
     render_texture = render_texture_fbo = 0;
     {
         GfxTargets t;
@@ -1581,39 +1577,18 @@ static int pcRendererRenderTextureScale(void)
 
 static int ensure_render_texture(void)
 {
-    GLenum status;
     int scale, size;
     if (render_texture) return 1;
     if (!ready) return 0;
     scale = pcRendererRenderTextureScale();
     size = RENDER_TEXTURE_SIZE * scale;
-    glGenTextures(1, &render_texture);
-    glBindTexture(GL_TEXTURE_2D, render_texture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    glGenFramebuffers(1, &render_texture_fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, render_texture_fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, render_texture, 0);
-    status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    if (status != GL_FRAMEBUFFER_COMPLETE) {
-        pcLog("native renderer: render-texture FBO incomplete (0x%04x)", (unsigned int)status);
-        glDeleteFramebuffers(1, &render_texture_fbo);
-        glDeleteTextures(1, &render_texture);
-        render_texture = render_texture_fbo = 0;
-        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-        glViewport(0, 0, render_width, render_height);
+    if (!gfxRenderTextureCreate(&render_texture, &render_texture_fbo, size)) {
+        gfxSceneRestore(framebuffer, render_width, render_height, 0, NULL);
         return 0;
     }
     /* El tamaño registrado es lógico; el almacenamiento GL es size x size. */
     remember_texture(render_texture, RENDER_TEXTURE_SIZE, RENDER_TEXTURE_SIZE, 0);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glViewport(0, 0, render_width, render_height);
+    gfxSceneRestore(framebuffer, render_width, render_height, 0, NULL);
     gl_shadow_invalidate();
     return 1;
 }
@@ -1628,23 +1603,15 @@ static void copy_to_render_texture_impl(int sx0, int sy0, int sx1, int sy1, int 
     scale = pcRendererRenderTextureScale();
     kx = (float)render_width / 640.0f;
     ky = (float)render_height / 480.0f;
-    glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, render_texture_fbo);
-    glBlitFramebuffer((GLint)(sx0 * kx), render_height - (GLint)(sy0 * ky),
-                      (GLint)(sx1 * kx), render_height - (GLint)(sy1 * ky),
-                      dx0 * scale, dy0 * scale, dx1 * scale, dy1 * scale,
-                      GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    gfxRenderTextureBlit(framebuffer, render_texture_fbo,
+                         (int)(sx0 * kx), render_height - (int)(sy0 * ky),
+                         (int)(sx1 * kx), render_height - (int)(sy1 * ky),
+                         dx0 * scale, dy0 * scale, dx1 * scale, dy1 * scale);
     render_texture_copies++;
     if (render_texture_copies <= 8 || render_texture_copies % 120 == 0)
         pcLog("native renderer: render-texture GPU blit #%u src=(%d,%d)-(%d,%d) dst=(%d,%d)-(%d,%d) scale=%dx (binds %u)",
               render_texture_copies, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, scale, render_texture_binds);
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    if (scissor_enabled) {
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(scissor_rect[0], scissor_rect[1], scissor_rect[2], scissor_rect[3]);
-    }
-    glViewport(0, 0, render_width, render_height);
+    gfxSceneRestore(framebuffer, render_width, render_height, scissor_enabled, scissor_rect);
     gl_shadow_invalidate();
 }
 
@@ -1658,74 +1625,12 @@ void pcRendererCopyScreenToRenderTexture(int sx0, int sy0, int sx1, int sy1, int
 
 /* Copia una franja de un TIM2 renderizado a una unica textura GL persistente.
  * width/height son dimensiones lógicas; el almacenamiento físico usa render_texture_scale. */
-/* ---- Copia a textura por draw ----------------------------------------------------------------------------
- * Ruta paralela a glBlitFramebuffer, activable por INI. La copia por blit costaba 3-6 ms de GPU por banda aunque la textura destino
- * fuera de 1024^2 o de 2048^2 y sin esperas de CPU (log 5eb925c7), asi que no era trabajo por pixel. Aqui se dibuja un triangulo
- * que cubre el rectangulo destino y el fragmento muestrea la pantalla con el MISMO mapeo que el blit: centro de cada pixel destino
- * -> coordenada de origen = origen + (px+0.5)*(ancho_origen/ancho_destino), con el eje Y invertido, filtro LINEAR y borde fijado. */
-static GLuint rtt_program, rtt_vao;
-static GLint rtt_u_map, rtt_u_org, rtt_u_size;
-
-static int rtt_draw_prepare(void)
-{
-    static const char* vs_src =
-        "#version 330 core\n"
-        "void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
-    static const char* fs_src =
-        "#version 330 core\nuniform sampler2D uSrc; uniform vec4 uMap; uniform vec2 uOrg; uniform vec2 uSize; out vec4 o;\n"
-        "void main(){ vec2 l=gl_FragCoord.xy-uOrg; vec2 s=vec2(uMap.x+l.x*uMap.z, uMap.y-l.y*uMap.w); o=texture(uSrc,s/uSize); }\n";
-    if (!rtt_program) {
-        GLuint vs = compile_shader(GL_VERTEX_SHADER, vs_src), fs = compile_shader(GL_FRAGMENT_SHADER, fs_src);
-        GLint ok = 0;
-        if (!vs || !fs) return 0;
-        rtt_program = glCreateProgram();
-        glAttachShader(rtt_program, vs);
-        glAttachShader(rtt_program, fs);
-        glLinkProgram(rtt_program);
-        glGetProgramiv(rtt_program, GL_LINK_STATUS, &ok);
-        glDeleteShader(vs);
-        glDeleteShader(fs);
-        if (!ok) { glDeleteProgram(rtt_program); rtt_program = 0; pcLog("native renderer: rtt: link failed, se usa glBlitFramebuffer"); return 0; }
-        glUseProgram(rtt_program);
-        glUniform1i(glGetUniformLocation(rtt_program, "uSrc"), 0);
-        rtt_u_map = glGetUniformLocation(rtt_program, "uMap");
-        rtt_u_org = glGetUniformLocation(rtt_program, "uOrg");
-        rtt_u_size = glGetUniformLocation(rtt_program, "uSize");
-        glGenVertexArrays(1, &rtt_vao);
-    }
-    return rtt_program != 0;
-}
-
-/* Rectangulo destino (dx,dy,dw,dh) de la textura que esta en el FBO de dibujo; origen: esquina (sx0,sy0) con sy0 > sy1 (mismo
- * convenio invertido que el blit), tamano sw x sh en pixeles de la pantalla. Devuelve 0 si no pudo (se usa el blit). */
-static int rtt_draw_copy(int dx, int dy, int dw, int dh, int sx0, int sy0, int sx1, int sy1)
-{
-    if (!rtt_draw_prepare() || dw <= 0 || dh <= 0) return 0;
-    glViewport(dx, dy, dw, dh);
-    glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
-    glDisable(GL_CULL_FACE);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glUseProgram(rtt_program);
-    glUniform4f(rtt_u_map, (float)sx0, (float)sy0, (float)(sx1 - sx0) / (float)dw, (float)(sy0 - sy1) / (float)dh);
-    glUniform2f(rtt_u_org, (float)dx, (float)dy);
-    glUniform2f(rtt_u_size, (float)render_width, (float)render_height);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, color_target);
-    glBindVertexArray(rtt_vao);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    glBindVertexArray(0);
-    gl_shadow_invalidate();
-    return 1;
-}
-
 static int copy_rect_to_texture_impl(unsigned int* texture, int x, int y, int w, int h,
                                       int image_width, int image_height)
 {
     float kx, ky;
-    int vw, vh, scale, known = 0, oldw = 0, oldh = 0, i;
-    GLuint id;
+    int vw, vh, scale, known = 0, oldw = 0, oldh = 0, i, alloc_mode, began;
+    unsigned int id;
     batch_flush();             /* lo agrupado debe estar ya en el framebuffer antes de copiarlo */
     gl_shadow_invalidate();    /* esta copia cambia FBO, viewport, scissor y mascara de color fuera de apply_state */
     if (!ready || texture == NULL || x < 0 || y < 0 || w <= 0 || h <= 0 ||
@@ -1739,14 +1644,8 @@ static int copy_rect_to_texture_impl(unsigned int* texture, int x, int y, int w,
     if (vw < 0) vw = 0;
     if (vh < 0) vh = 0;
 
-    id = (GLuint)*texture;
-    if (id == 0) {
-        glGenTextures(1, &id);
-        if (id == 0) return 0;
-        *texture = (unsigned int)id;
-    }
-
-    for (i = 0; i < native_texture_count; i++) {
+    id = *texture;
+    for (i = 0; i < native_texture_count && id != 0; i++) {
         if (native_textures[i].id == id) {
             known = 1;
             oldw = native_textures[i].width;
@@ -1754,61 +1653,27 @@ static int copy_rect_to_texture_impl(unsigned int* texture, int x, int y, int w,
             break;
         }
     }
-
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, id);
-    if (!known || oldw != image_width || oldh != image_height) {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image_width * scale, image_height * scale,
-                     0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    } else if (y == 0) {
-        /* Inicio de una captura nueva: el contenido anterior ya no sirve (la limpieza de y==0 rellena TODA la textura). Se vuelve a
-         * especificar con datos NULL ("orphaning"), de modo que el driver pueda dar almacenamiento nuevo si el viejo sigue en uso por
-         * los draws del frame anterior, en vez de esperar a que la GPU termine de leerlo. El resultado es identico. */
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image_width * scale, image_height * scale,
-                     0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    /* 1 = (re)crear el almacenamiento (textura nueva o de otro tamano), 2 = soltar el viejo ("orphaning") al empezar una captura, 0 = conservar */
+    alloc_mode = (id == 0 || !known || oldw != image_width || oldh != image_height) ? 1 : (y == 0 ? 2 : 0);
+    began = gfxCopyBegin(texture, alloc_mode, image_width * scale, image_height * scale, framebuffer);
+    if (began == 0) return 0;
+    if (began < 0) {   /* destino incompleto */
+        gfxSceneRestore(framebuffer, render_width, render_height, scissor_enabled, scissor_rect);
+        return 0;
     }
-
-    if (!render_copy_fbo) glGenFramebuffers(1, &render_copy_fbo);
-    if (!render_copy_fbo) return 0;
+    id = *texture;
 
     kx = (float)render_width / 640.0f;
     ky = (float)render_height / 480.0f;
-    glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, render_copy_fbo);
-    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, id, 0);
-    if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-        if (scissor_enabled) {
-            glEnable(GL_SCISSOR_TEST);
-            glScissor(scissor_rect[0], scissor_rect[1], scissor_rect[2], scissor_rect[3]);
-        }
-        glViewport(0, 0, render_width, render_height);
-        return 0;
-    }
-
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     gpu_mark(GPUCAT_RTT_CLEAR);
-    if (y == 0) {
-        /* Cada captura comienza con negro; las filas 480..511 permanecen negras. */
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-    }
+    if (y == 0) gfxCopyClear();
     gpu_mark(GPUCAT_RTT_BLIT);
     if (vw > 0 && vh > 0) {
         double cpu_t0 = gpu_profile_on() ? pcGameProfileNowMs() : 0.0;
-        if (!rtt_draw_copy(x * scale, y * scale, vw * scale, vh * scale,
-                           (GLint)(x * kx), render_height - (GLint)(y * ky),
-                           (GLint)((x + vw) * kx), render_height - (GLint)((y + vh) * ky)))   /* sin programa (fallo de enlace): glBlitFramebuffer */
-        glBlitFramebuffer((GLint)(x * kx), render_height - (GLint)(y * ky),
-                          (GLint)((x + vw) * kx), render_height - (GLint)((y + vh) * ky),
-                          x * scale, y * scale, (x + vw) * scale, (y + vh) * scale,
-                          GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        gfxCopyBlit(color_target, framebuffer, render_width, render_height,
+                    x * scale, y * scale, vw * scale, vh * scale,
+                    (int)(x * kx), render_height - (int)(y * ky),
+                    (int)((x + vw) * kx), render_height - (int)((y + vh) * ky));
         if (gpu_profile_on()) gpu_blit_cpu_ms += pcGameProfileNowMs() - cpu_t0;
     }
 
@@ -1816,22 +1681,9 @@ static int copy_rect_to_texture_impl(unsigned int* texture, int x, int y, int w,
      * copiado: el resto de la textura ya tiene alfa=1 (la limpieza de y==0 pone RGBA=(0,0,0,1) y las bandas anteriores ya
      * repusieron su alfa), asi que el resultado es identico a limpiar toda la textura en cada banda, con menos relleno. */
     gpu_mark(GPUCAT_RTT_ALPHA);
-    if (vw > 0 && vh > 0) {
-        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
-        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(x * scale, y * scale, vw * scale, vh * scale);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glDisable(GL_SCISSOR_TEST);
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    }
+    if (vw > 0 && vh > 0) gfxCopyAlpha(x * scale, y * scale, vw * scale, vh * scale);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    if (scissor_enabled) {
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(scissor_rect[0], scissor_rect[1], scissor_rect[2], scissor_rect[3]);
-    }
-    glViewport(0, 0, render_width, render_height);
+    gfxSceneRestore(framebuffer, render_width, render_height, scissor_enabled, scissor_rect);
     remember_texture(id, image_width, image_height, 0);
     return 1;
 }
@@ -1848,44 +1700,19 @@ int pcRendererCopyScreenRectToTexture(unsigned int* texture, int x, int y, int w
 
 /* Lee el rectangulo (x,y,w,h) de la pantalla de juego (pixeles de 640x480 de la GS, y hacia abajo) a RGBA8, fila 0 arriba.
  * Lo que cae fuera de la pantalla queda negro. */
-static unsigned store_texture, store_fbo;
-
 int pcRendererReadScreenRect(int x, int y, int w, int h, unsigned char* rgba)
 {
     float kx, ky;
     int vw, vh;
     batch_flush();
     if (!ready || rgba == NULL || w <= 0 || h <= 0 || w > 512 || h > 512 || x < 0 || y < 0) return 0;
-    if (!store_texture) {
-        glGenTextures(1, &store_texture);
-        glBindTexture(GL_TEXTURE_2D, store_texture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 512, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glGenFramebuffers(1, &store_fbo);
-        glBindFramebuffer(GL_FRAMEBUFFER, store_fbo);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, store_texture, 0);
-    }
     kx = (float)render_width / 640.0f;
     ky = (float)render_height / 480.0f;
     vw = (x + w > 640) ? 640 - x : w;
     vh = (y + h > 480) ? 480 - y : h;
-    glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, store_fbo);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    if (vw > 0 && vh > 0) {
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
-        glBlitFramebuffer((GLint)(x * kx), render_height - (GLint)(y * ky), (GLint)((x + vw) * kx), render_height - (GLint)((y + vh) * ky),
-                          0, 0, vw, vh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-    }
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, store_fbo);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    {   /* glReadPixels devuelve la fila 0 abajo: la fila 0 de la region (arriba en la pantalla) se copio a la fila 0 del FBO,
-         * que es justo la que sale primero, asi que no hace falta voltear. */
-        glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-    }
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    gfxReadRect(framebuffer, vw, vh, (int)(x * kx), render_height - (int)(y * ky),
+                (int)((x + vw) * kx), render_height - (int)((y + vh) * ky), w, h, rgba);
+    gfxTargetBind(framebuffer);
     gl_shadow_invalidate();
     return 1;
 }
@@ -2072,9 +1899,7 @@ static void debug_dump_frame(void)
     n = (size_t)render_width * (size_t)render_height;
     px = (unsigned char*)malloc(n * 4);
     if (!px) return;
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, render_width, render_height, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    gfxReadPixels(framebuffer, render_width, render_height, px);
     if (burst_remaining > 0) {
         char name[64];
         snprintf(name, sizeof(name), "recvx_burst_%d.bmp", burst_index);

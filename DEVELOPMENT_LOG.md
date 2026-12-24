@@ -423,3 +423,18 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - El rectangulo de `gfxClearRect` llega con origen arriba-izquierda y el backend lo voltea para GL.
 - Verificado con `pc/tools/gfx_trace/run.sh`: trazas GL identicas a `optimizacion` en las 25 combinaciones. NO probado: Windows ni
   ejecucion real; comparar capturas F8 y activar sombras (hay sombras en varias salas) antes/despues.
+
+### 0.9.334 - refactor: backend grafico, rebanada 5 (textura de render, copias y lectura)
+- Sin cambios visibles ni claves nuevas. Pasan al backend (`pc_gfx_gl.c`): creacion y borrado de la textura de render, el blit
+  escena->textura de render, la copia de rectangulos de pantalla a textura (fases `gfxCopyBegin/Clear/Blit/Alpha`), el programa
+  y VAO de copia (`rtt_*`), el FBO de copia y la lectura de pixeles (`gfxReadPixels`, `gfxReadRect`, usadas por
+  `pcRendererReadScreenRect` y el volcado de depuracion). Las marcas de timer GPU (`gpu_mark`) siguen en el nucleo.
+- Diferencia minima: en la copia de rectangulos la busqueda de la textura ya conocida ocurre antes de generar un handle nuevo;
+  un handle recien generado no puede coincidir con uno viejo, asi que no cambia el resultado.
+- Se conserva a proposito una rareza previa: `gfxSceneRestore` pasa el scissor guardado sin voltearlo, igual que el codigo anterior.
+  Es inocua porque el siguiente dibujo reescribe el estado.
+- Verificado con `pc/tools/gfx_trace/run.sh` (ahora con mas INI y escenarios de fallo de framebuffer/enlace): trazas GL identicas a
+  `optimizacion` en todas las combinaciones. Cobertura de `pc_gfx_gl.c` con el arnes: 98.4 % de las lineas; las que faltan son solo
+  los logs de error de compilacion/enlace de shaders y el fallo de la mascara de sombra. NO probado: compilacion en Windows ni
+  ejecucion real; comparar capturas F8 antes/despues en salas con textura de render, mapa e inventario.
+
