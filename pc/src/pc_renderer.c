@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 
 #include "pc_gl.h"
+#include "pc_gfx.h"
 #include "pc_renderer.h"
 #include "pc_platform.h"
 #include "pc_game_profile.h"
@@ -1915,44 +1916,12 @@ void pcRendererSetTextureLogicalSize(unsigned int texture, int width, int height
 
 unsigned int pcRendererLoadTextureRGBA(const unsigned char* rgba, int width, int height, int linear)
 {
-    GLuint texture = 0;
+    unsigned int texture;
     batch_flush();
     if (!ready || !rgba || width <= 0 || height <= 0) return 0;
-    while (glGetError() != 0) {}   /* errores anteriores de otro codigo: no se atribuyen a esta subida */
-    glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     perf_tex_uploads++; perf_tex_kb += (unsigned)(width * height / 256);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-    {
-        /* Verificacion de la subida: si el driver falla (p. ej. memoria de video llena por otro programa) la textura queda sin datos y,
-         * cacheada, se veria vacia hasta cambiar de sala. Con error se descarta y se devuelve 0: el cargador no la guarda y el juego
-         * la vuelve a pedir en el siguiente frame. tex_verify=1 ademas lee la textura de vuelta y la compara (bloquea la GPU: opcional). */
-        static int verify = -1;
-        GLenum err = glGetError();
-        int bad = err != 0;
-        if (verify < 0) verify = pcIniGetInt("tex_verify", 0) != 0;
-        if (!bad && verify) {
-            unsigned char* back = (unsigned char*)malloc((size_t)width * (size_t)height * 4u);
-            if (back) {
-                glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, back);
-                if (glGetError() != 0 || memcmp(back, rgba, (size_t)width * (size_t)height * 4u) != 0) { bad = 1; err = 0xFFFF; }
-                free(back);
-            }
-        }
-        if (bad) {
-            char detail[96];
-            snprintf(detail, sizeof(detail), "glerr=0x%x %dx%d", (unsigned)err, width, height);
-            pcPerfEvent("texture_upload_failed", 0.0, detail);
-            glBindTexture(GL_TEXTURE_2D, 0);
-            glDeleteTextures(1, &texture);
-            return 0;
-        }
-    }
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear ? GL_LINEAR : GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    texture = gfxTextureCreate(rgba, width, height, linear);   /* 0: el driver rechazo la subida (ya registrado); no se guarda nada */
+    if (!texture) return 0;
     remember_texture(texture, width, height, rgba_has_partial_alpha(rgba, width, height));
     ot_back_register_texture(texture, rgba, width, height);
     log_texture_alpha("load", texture, rgba, width, height);
@@ -2309,18 +2278,14 @@ int pcRendererUpdateTextureRGBA(unsigned int texture, const unsigned char* rgba,
     if (!ready || texture == 0 || rgba == NULL || width <= 0 || height <= 0)
         return 0;
 
-    glBindTexture(GL_TEXTURE_2D, (GLuint)texture);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     for (i = 0; i < native_texture_count; i++) {
         if (native_textures[i].id == (GLuint)texture) {
-            if (native_textures[i].width != width || native_textures[i].height != height) {
-                perf_tex_uploads++; perf_tex_kb += (unsigned)(width * height / 256);
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+            const int resize = native_textures[i].width != width || native_textures[i].height != height;
+            perf_tex_uploads++; perf_tex_kb += (unsigned)(width * height / 256);
+            gfxTextureUpdate(texture, rgba, width, height, resize);
+            if (resize) {
                 native_textures[i].width = width;
                 native_textures[i].height = height;
-            } else {
-                perf_tex_uploads++; perf_tex_kb += (unsigned)(width * height / 256);
-                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
             }
             native_textures[i].translucent = rgba_has_partial_alpha(rgba, width, height);
             log_texture_alpha("update", (GLuint)texture, rgba, width, height);
@@ -2337,12 +2302,12 @@ int pcRendererUpdateTextureRGBA(unsigned int texture, const unsigned char* rgba,
 /* CLAUDE-FIX: las transparencias se encolan y se pintan en el flush; si una textura se reemplazaba (misma Gindex con otro
  * contenido, p.ej. 2222000) antes del flush, glDeleteTextures dejaba al draw encolado con un id muerto o reutilizado
  * (sin textura / textura equivocada). Ahora el borrado real se difiere al inicio del siguiente frame. */
-static GLuint* pending_delete;
+static unsigned int* pending_delete;
 static int pending_delete_count, pending_delete_capacity;
 
 static void flush_pending_deletes(void)
 {
-    if (pending_delete_count > 0) glDeleteTextures(pending_delete_count, pending_delete);
+    gfxTextureDelete(pending_delete, pending_delete_count);
     pending_delete_count = 0;
 }
 
@@ -2355,11 +2320,11 @@ void pcRendererDeleteTexture(unsigned int texture)
     if (t) {
         if (pending_delete_count == pending_delete_capacity) {
             int cap = pending_delete_capacity ? pending_delete_capacity * 2 : 64;
-            GLuint* grown = (GLuint*)realloc(pending_delete, (size_t)cap * sizeof(*grown));
+            unsigned int* grown = (unsigned int*)realloc(pending_delete, (size_t)cap * sizeof(*grown));
             if (grown) { pending_delete = grown; pending_delete_capacity = cap; }
         }
         if (pending_delete_count < pending_delete_capacity) pending_delete[pending_delete_count++] = t;
-        else glDeleteTextures(1, &t);
+        else { unsigned int now = (unsigned int)t; gfxTextureDelete(&now, 1); }
     }
     for (i = 0; i < native_texture_count; i++) {
         if (native_textures[i].id == t) {
@@ -2867,13 +2832,7 @@ void pcRendererCurrentTextureCombine(int* function, int* texture_alpha)
 
 void pcRendererConfigureTexture(unsigned int texture, int linear, int wrap_u, int wrap_v)
 {
-    GLenum wu = (wrap_u == 1 || wrap_u == 2) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
-    GLenum wv = (wrap_v == 1 || wrap_v == 2) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
     batch_flush();
     if (!ready || texture == 0) return;
-    glBindTexture(GL_TEXTURE_2D, (GLuint)texture);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear ? GL_LINEAR : GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, (GLint)wu);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, (GLint)wv);
+    gfxTextureConfigure(texture, linear, wrap_u, wrap_v);
 }

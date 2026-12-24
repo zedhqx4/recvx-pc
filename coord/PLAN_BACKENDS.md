@@ -1,0 +1,40 @@
+# Plan: separar nucleo y backend grafico
+
+Objetivo: poder construir backends distintos de OpenGL 3.3 (primero SDL_GPU: Vulkan/D3D12/Metal; luego GLES, etc.).
+Entrega elegida: **un exe por backend** (el backend se elige al compilar/enlazar, sin tabla de funciones en runtime).
+Plataformas a probar primero: Windows y Linux.
+
+## Estado del codigo (0.9.329)
+- Todo el GL esta en `pc/src/pc_renderer.c` (~2 880 lineas, ~433 llamadas `gl*`, 8 shaders GLSL 3.30).
+- El juego solo usa las ~55 funciones de `pc/include/pc_renderer.h`; no llama a GL directo.
+- La logica propia (batching, cola de transparencias y su orden, `ot_back_*`, cuantizacion Z, burst/log, contadores) vive
+  mezclada con las llamadas GL y con variables compartidas (`render_width`, `framebuffer`, `program`, `u_*`, cache `gls`).
+
+## Diseno
+- `pc/include/pc_gfx.h`: interfaz del backend, funciones simples `gfx*`. Un solo backend se enlaza en cada exe.
+- `pc/src/pc_gfx_gl.c`: backend OpenGL 3.3 (mueve el codigo GL tal cual, sin cambiar su comportamiento).
+- El nucleo arma datos puros (paquete de dibujo: target, viewport, profundidad, blend, cull, scissor, bloque de uniforms,
+  textura) y el backend los ejecuta. Los backends modernos hornean el estado en pipelines, por eso `apply_state` es el corte.
+- Operaciones gruesas donde convenga (blur, present, copias RTT): se mueven enteras y cada backend las reimplementa.
+
+## Orden de trabajo (cada rebanada compila y no cambia lo que se ve)
+1. Texturas: crear/actualizar/borrar/configurar.  <- hecho en esta rama
+2. Targets (escena, mascara de sombra, profundidad), clear, viewport, frame begin/end.
+3. Paquete de dibujo (`apply_state` + `emit_draw_impl`), VBO de streaming.
+4. Init/shutdown, programas y shaders.
+5. Copias RTT, lectura de pantalla.
+6. Blur y post-proceso/present (NTSC, dither, rango RGB, brillo/contraste/gamma).
+7. Timers GPU e informacion del driver.
+Despues: backend SDL_GPU (shaders SPIR-V; hay que verificar el soporte real en SDL 3.4.18 antes de comprometerse).
+
+## Verificacion de cada rebanada
+- El cuerpo movido es identico al original (diff de texto).
+- `gcc -fsyntax-only` de los archivos tocados sin warnings nuevos (linea base de `pc_renderer.c`: 5 warnings previos).
+- Ninguna llamada `gl*` de la rebanada queda fuera del backend.
+- Los archivos nuevos que usan GL/SDL se agregan a `NATIVE_LONG` en `pc/tools/common.py`.
+- El usuario compara capturas F8 antes/despues (no se puede ejecutar el juego ni el CI desde aqui).
+- Para la rebanada 3: opcionalmente, un arnes con GL falso que compare la traza de llamadas vieja vs nueva.
+
+## Pendiente de build
+Con varios backends, `pc_sources()` tendra que elegir el backend por opcion y los backends iran en subcarpetas que no se
+incluyan por glob por defecto.

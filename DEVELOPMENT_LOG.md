@@ -383,3 +383,12 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 (reescribe los textos de tarjeta/ranura y puede necesitar revision con dos tarjetas).
 - `memory_cards=1`: solo hay puerto 0 y las pantallas de cargar/guardar saltan la eleccion de tarjeta, como en 0.9.327 y antes.
 - Cada tarjeta tiene 15 ranuras (`SAVEDATA-00`..`14`), como en la consola; 30 en total con las dos. Ampliar las ranuras por tarjeta se descarto.
+
+### 0.9.330 - refactor: interfaz de backend grafico (rebanada 1: texturas)
+- Sin cambios visibles ni claves nuevas. Se crea `pc/include/pc_gfx.h` y `pc/src/pc_gfx_gl.c` (backend OpenGL 3.3).
+- `pcRendererLoadTextureRGBA`, `pcRendererUpdateTextureRGBA`, `pcRendererDeleteTexture`/borrados diferidos y
+  `pcRendererConfigureTexture` llaman a `gfxTextureCreate/Update/Delete/Configure`; el codigo GL de esas operaciones se movio
+  tal cual al backend. Plan completo y orden de rebanadas en `coord/PLAN_BACKENDS.md`.
+- Verificado: sintaxis de `pc_renderer.c` y `pc_gfx_gl.c` (mismos 5 warnings previos, ninguno nuevo). NO probado: compilacion
+  en Windows ni ejecucion; comparar capturas F8 antes/despues. Una diferencia menor: al actualizar una textura desconocida ya
+  no se hace bind ni pixelstore antes de buscarla (no tiene efecto visible).
