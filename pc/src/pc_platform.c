@@ -18,6 +18,7 @@
 #include "pc_audio.h"
 #include "../res/version.h"
 #include "pc_kernel.h"
+#include "pc_scanlines.h"
 
 static unsigned int frames;   /* frames presented */
 static struct { double last, sum, worst, swap, present; int n; } frame_time;
@@ -491,6 +492,174 @@ int pcPlatformFindFile(const char* dir, const char* ext, char* out, int size)
     return 1;
 }
 
+
+/* ------------------------------------------------------------------------------------------- */
+/* Experimental security-camera scanline tuning.
+ * This intentionally favors fast iteration over efficiency: parse the small external file only
+ * at startup and whenever the game window regains focus. */
+
+static const PcScanlineTestConfig scanline_test_defaults = {
+    1,      /* enabled */
+    0.0f,   /* y_offset */
+    95.0f,  /* band_height */
+    96.0f,  /* band_period */
+    5,      /* band_count */
+    1.0f,   /* vertical_scale */
+    144     /* alpha: 0x90, original value */
+};
+
+static PcScanlineTestConfig scanline_test_cfg = {
+    1, 0.0f, 95.0f, 96.0f, 5, 1.0f, 144
+};
+
+const PcScanlineTestConfig* pcScanlineTestGetConfig(void)
+{
+    return &scanline_test_cfg;
+}
+
+static char* scanline_test_trim(char* s)
+{
+    size_t n;
+
+    while ((*s == ' ') || (*s == '\t'))
+        s++;
+
+    n = strlen(s);
+    while ((n > 0) && ((s[n - 1] == ' ') || (s[n - 1] == '\t') ||
+                       (s[n - 1] == '\r') || (s[n - 1] == '\n')))
+        s[--n] = 0;
+
+    return s;
+}
+
+static int scanline_test_float(const char* s, float* out)
+{
+    char* end;
+    double v = strtod(s, &end);
+
+    if ((end == s) || (*scanline_test_trim(end) != 0) || (v != v) || (v > 100000.0) || (v < -100000.0))
+        return 0;
+
+    *out = (float)v;
+    return 1;
+}
+
+static int scanline_test_int(const char* s, int* out)
+{
+    char* end;
+    long v = strtol(s, &end, 10);
+
+    if ((end == s) || (*scanline_test_trim(end) != 0) || (v > 1000000) || (v < -1000000))
+        return 0;
+
+    *out = (int)v;
+    return 1;
+}
+
+static void scanline_test_reload(void)
+{
+    char dir[1024], path[1200], line[256];
+    PcScanlineTestConfig next = scanline_test_defaults;
+    FILE* f;
+
+    pcPlatformExeDir(dir, sizeof(dir));
+    snprintf(path, sizeof(path), "%s/resolutionsacanlines.txt", dir);
+
+    f = fopen(path, "r");
+    if (f == NULL)
+    {
+        f = fopen(path, "w");
+        if (f != NULL)
+        {
+            fprintf(f,
+                    "# RECVX experimental security-camera scanlines\n"
+                    "# This file is re-read at startup and whenever the game regains focus.\n"
+                    "# Values are applied directly to bhDraw137() before the normal renderer scaling.\n"
+                    "enabled=1\n"
+                    "y_offset=0\n"
+                    "band_height=95\n"
+                    "band_period=96\n"
+                    "band_count=5\n"
+                    "vertical_scale=1.0\n"
+                    "alpha=144\n");
+            fclose(f);
+            title_notice_show("CREATED resolutionsacanlines.txt");
+            pcLog("scanlines_test: created %s", path);
+        }
+        else
+        {
+            title_notice_show("SCANLINES CONFIG FILE ERROR");
+            pcLog("scanlines_test: cannot create %s", path);
+        }
+        return;
+    }
+
+    while (fgets(line, sizeof(line), f) != NULL)
+    {
+        char* key = scanline_test_trim(line);
+        char* value;
+        char* eq;
+        int iv;
+        float fv;
+
+        if ((key[0] == 0) || (key[0] == '#') || (key[0] == ';'))
+            continue;
+
+        eq = strchr(key, '=');
+        if (eq == NULL)
+            continue;
+
+        *eq = 0;
+        key = scanline_test_trim(key);
+        value = scanline_test_trim(eq + 1);
+
+        if (_stricmp(key, "enabled") == 0)
+        {
+            if (scanline_test_int(value, &iv) && ((iv == 0) || (iv == 1)))
+                next.enabled = iv;
+        }
+        else if (_stricmp(key, "y_offset") == 0)
+        {
+            if (scanline_test_float(value, &fv) && (fv >= -480.0f) && (fv <= 480.0f))
+                next.y_offset = fv;
+        }
+        else if (_stricmp(key, "band_height") == 0)
+        {
+            if (scanline_test_float(value, &fv) && (fv > 0.0f) && (fv <= 960.0f))
+                next.band_height = fv;
+        }
+        else if (_stricmp(key, "band_period") == 0)
+        {
+            if (scanline_test_float(value, &fv) && (fv > 0.0f) && (fv <= 960.0f))
+                next.band_period = fv;
+        }
+        else if (_stricmp(key, "band_count") == 0)
+        {
+            if (scanline_test_int(value, &iv) && (iv >= 1) && (iv <= 64))
+                next.band_count = iv;
+        }
+        else if (_stricmp(key, "vertical_scale") == 0)
+        {
+            if (scanline_test_float(value, &fv) && (fv > 0.0f) && (fv <= 8.0f))
+                next.vertical_scale = fv;
+        }
+        else if (_stricmp(key, "alpha") == 0)
+        {
+            if (scanline_test_int(value, &iv) && (iv >= 0) && (iv <= 255))
+                next.alpha = iv;
+        }
+    }
+
+    fclose(f);
+    scanline_test_cfg = next;
+
+    pcLog("scanlines_test: loaded enabled=%d y_offset=%.3f band_height=%.3f band_period=%.3f "
+          "band_count=%d vertical_scale=%.6f alpha=%d",
+          next.enabled, next.y_offset, next.band_height, next.band_period,
+          next.band_count, next.vertical_scale, next.alpha);
+    title_notice_show("SCANLINES CONFIG LOADED");
+}
+
 /* ------------------------------------------------------------------------------------------- */
 /* video */
 
@@ -910,6 +1079,7 @@ void pcVideoInit(void)
     pcRendererSetRenderScale(pcRenderScaleX, pcRenderScaleY);
     pcRendererSetClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     pcRendererBeginFrame();
+    scanline_test_reload();
     pcOsStartupLog("pcVideoInit: native renderer initialized");
 
     pcPadInit();
@@ -955,6 +1125,7 @@ static int pause_until_active(void)
         {
             if (pc_window_event(ev.type) == PC_WINDOW_EVENT_FOCUS_GAINED)
             {
+                scanline_test_reload();
                 break;
             }
 
@@ -1076,6 +1247,11 @@ int pcVideoPumpEvents(void)
                 (pc_window_event(ev.type) == PC_WINDOW_EVENT_MAXIMIZED) || (pc_window_event(ev.type) == PC_WINDOW_EVENT_RESTORED))
             {
                 track_window();
+            }
+
+            if (pc_window_event(ev.type) == PC_WINDOW_EVENT_FOCUS_GAINED)
+            {
+                scanline_test_reload();
             }
 
             if ((pc_window_event(ev.type) == PC_WINDOW_EVENT_FOCUS_LOST) && video_cfg.pause_unfocused && !scripted_run() &&

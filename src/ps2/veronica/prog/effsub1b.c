@@ -12,6 +12,7 @@
 #include "../../../ps2/veronica/prog/pwksub.h"
 #include "../../../ps2/veronica/prog/screen.h"
 #include "../../../ps2/veronica/prog/sdfunc.h"
+#include "pc_scanlines.h"
 
 // 100% matching!
 void bhEff133(O_WRK* op)
@@ -832,7 +833,10 @@ void bhDraw137(O_WRK* op)
     NJS_COLOR col[4], uv[4];         
     float px;                  
     float zom;                
-    float xr, yr;                  
+    float xr, yr;
+    const PcScanlineTestConfig* scan_cfg = pcScanlineTestGetConfig();
+    float band_height = scan_cfg->band_height * scan_cfg->vertical_scale;
+    float band_period = scan_cfg->band_period * scan_cfg->vertical_scale;                  
     unsigned int argb;        
     int i;                     
     static NJS_PRIM ef137tb[9] = 
@@ -863,7 +867,8 @@ void bhDraw137(O_WRK* op)
     p2c.tex = uv;
     p2c.num = 1;
     
-    col[3].color = col[2].color = col[1].color = col[0].color = 0x90FFFFFF;
+    col[3].color = col[2].color = col[1].color = col[0].color =
+        ((unsigned int)scan_cfg->alpha << 24) | 0x00FFFFFF;
     
     uv[0].tex.u = 0;
     uv[0].tex.v = 64;
@@ -878,38 +883,36 @@ void bhDraw137(O_WRK* op)
     uv[3].tex.v = uv[0].tex.v + 191;
     
     p[0].x = 0;
-    p[0].y = 0;
+    p[0].y = scan_cfg->y_offset;
     
     p[1].x = 640.0f;
-    p[1].y = 0;
+    p[1].y = scan_cfg->y_offset;
     
     p[2].x = 640.0f;
-    p[2].y = 95.0f;
+    p[2].y = scan_cfg->y_offset + band_height;
     
     p[3].x = 0;
-    p[3].y = 95.0f;
+    p[3].y = scan_cfg->y_offset + band_height;
     
     {
         /* PC: the camera view's tint and scanline bands cover the picture: in widescreen they
          * span the whole width (the frame, arrows and numbers below stay 4:3) */
         extern int pcWide2DFullWidth;
 
-        pcWide2DFullWidth = 1;
-    }
-    for (i = 0; i < 5; i++) 
-    {
-        njDrawPolygon2DM(&p2c, 4, -1.6f, 0x80000060);
-        
-        p[0].y += 96.0f;
-        p[1].y += 96.0f;
-        p[2].y += 96.0f;
-        p[3].y += 96.0f;
-    } 
-    
-    {
-        extern int pcWide2DFullWidth;
-
-        pcWide2DFullWidth = 0;
+        if (scan_cfg->enabled)
+        {
+            pcWide2DFullWidth = 1;
+            for (i = 0; i < scan_cfg->band_count; i++) 
+            {
+                njDrawPolygon2DM(&p2c, 4, -1.6f, 0x80000060);
+                
+                p[0].y += band_period;
+                p[1].y += band_period;
+                p[2].y += band_period;
+                p[3].y += band_period;
+            } 
+            pcWide2DFullWidth = 0;
+        }
     }
 
     col[3].color = col[2].color = col[1].color = col[0].color = 0xC0FFFFFF;
