@@ -504,18 +504,10 @@ void pcRendererBeginFrame(void)
     stat_immediate = stat_queued = stat_vertices = stat_screen_space = stat_batches = 0;
     flush_pending_deletes();
     active_target = TARGET_SCREEN;
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glViewport(0, 0, render_width, render_height);
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(z_float ? GL_GEQUAL : GL_LEQUAL);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
-    glDisable(GL_SCISSOR_TEST);   /* glClear respeta el scissor: un recorte de un draw anterior dejaria restos del frame previo */
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    if (debug_magenta) glClearColor(1.0f, 0.0f, 1.0f, 1.0f); /* RECVX_CLEAR_DEBUG=1: magenta = blit works, nothing drawn */
-    else glClearColor(clear_color[0], clear_color[1], clear_color[2], clear_color[3]);
-    glClearDepth(z_float ? 0.0 : 1.0);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    {
+        static const float magenta[4] = { 1.0f, 0.0f, 1.0f, 1.0f };   /* RECVX_CLEAR_DEBUG=1: magenta = blit works, nothing drawn */
+        gfxFrameBegin(framebuffer, render_width, render_height, z_float, debug_magenta ? magenta : clear_color);
+    }
     gl_shadow_invalidate();
     gpu_timer_begin();
 }
@@ -611,20 +603,10 @@ void pcRendererSetClearColor(float r, float g, float b, float a)
  * frame (p.ej. al final de StoreRenderTex / PS2_Render_Tex_Sub) borra todo lo dibujado antes: pantalla negra. */
 void pcRendererClear(float r, float g, float b, float a, int clear_depth)
 {
-    GLbitfield mask = GL_COLOR_BUFFER_BIT;
+    const float rgba[4] = { r, g, b, a };
     batch_flush();
     if (!ready) return;
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glViewport(0, 0, render_width, render_height);
-    glDisable(GL_SCISSOR_TEST);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glClearColor(r, g, b, a);
-    if (clear_depth) {
-        glDepthMask(GL_TRUE);   /* glClear respeta la mascara de escritura de profundidad */
-        glClearDepth(z_float ? 0.0 : 1.0);
-        mask |= GL_DEPTH_BUFFER_BIT;
-    }
-    glClear(mask);
+    gfxClear(framebuffer, render_width, render_height, rgba, clear_depth, z_float);
     gl_shadow_invalidate();
 }
 
@@ -1390,12 +1372,10 @@ void pcRendererShadowBegin(void)
     gl_shadow_invalidate();
     if (!ready) return;
     active_target = TARGET_MASK;
-    glBindFramebuffer(GL_FRAMEBUFFER, mask_framebuffer);
-    glViewport(0, 0, render_width, render_height);
-    glDisable(GL_SCISSOR_TEST);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-    glClear(GL_COLOR_BUFFER_BIT);   /* sprite RGBAQ=0 sobre toda la pantalla en FRAME_2 */
+    {
+        static const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        gfxClear(mask_framebuffer, render_width, render_height, zero, 0, z_float);   /* sprite RGBAQ=0 sobre toda la pantalla en FRAME_2 */
+    }
     gl_shadow_invalidate();
 }
 
@@ -1405,7 +1385,7 @@ void pcRendererShadowEnd(void)
     gl_shadow_invalidate();
     if (!ready) return;
     active_target = TARGET_SCREEN;
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    gfxTargetBind(framebuffer);
     gl_shadow_invalidate();
     gpu_mark(GPUCAT_DIRECT);
 }
@@ -1469,15 +1449,9 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
     if (cx1 > render_width) cx1 = render_width;
     if (cy1 > render_height) cy1 = render_height;
     if (cx1 > cx0 && cy1 > cy0) {
-        glBindFramebuffer(GL_FRAMEBUFFER, mask_framebuffer);
-        glViewport(0, 0, render_width, render_height);
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(cx0, render_height - cy1, cx1 - cx0, cy1 - cy0);
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glDisable(GL_SCISSOR_TEST);
-        glBindFramebuffer(GL_FRAMEBUFFER, saved_target == TARGET_MASK ? mask_framebuffer : framebuffer);
+        static const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        gfxClearRect(mask_framebuffer, render_width, render_height, cx0, cy0, cx1 - cx0, cy1 - cy0, zero,
+                     saved_target == TARGET_MASK ? mask_framebuffer : framebuffer);
     }
     gl_shadow_invalidate();
 }

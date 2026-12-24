@@ -565,3 +565,52 @@ void gfxDraw(const GfxDrawPacket* packet, const GfxVertex* vertices, int count, 
     stream_cursor += (unsigned)count;
     glBindVertexArray(0);
 }
+
+/* ---- Frame start and clears (slice 4) --------------------------------------------------------------------------------- */
+
+void gfxFrameBegin(unsigned int target, int width, int height, int z_float, const float clear_rgba[4])
+{
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    glViewport(0, 0, width, height);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(z_float ? GL_GEQUAL : GL_LEQUAL);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);   /* glClear respeta el scissor: un recorte de un draw anterior dejaria restos del frame previo */
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearColor(clear_rgba[0], clear_rgba[1], clear_rgba[2], clear_rgba[3]);
+    glClearDepth(z_float ? 0.0 : 1.0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+}
+
+void gfxClear(unsigned int target, int width, int height, const float clear_rgba[4], int clear_depth, int z_float)
+{
+    GLbitfield mask = GL_COLOR_BUFFER_BIT;
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    glViewport(0, 0, width, height);
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearColor(clear_rgba[0], clear_rgba[1], clear_rgba[2], clear_rgba[3]);
+    if (clear_depth) {
+        glDepthMask(GL_TRUE);   /* glClear respeta la mascara de escritura de profundidad */
+        glClearDepth(z_float ? 0.0 : 1.0);
+        mask |= GL_DEPTH_BUFFER_BIT;
+    }
+    glClear(mask);
+}
+
+void gfxClearRect(unsigned int target, int width, int height, int x, int y, int rect_w, int rect_h, const float clear_rgba[4],
+                  unsigned int bind_after)
+{
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    glViewport(0, 0, width, height);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(x, height - y - rect_h, rect_w, rect_h);   /* GL cuenta desde abajo */
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearColor(clear_rgba[0], clear_rgba[1], clear_rgba[2], clear_rgba[3]);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_FRAMEBUFFER, bind_after);
+}
+
+void gfxTargetBind(unsigned int target) { glBindFramebuffer(GL_FRAMEBUFFER, target); }

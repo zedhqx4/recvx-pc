@@ -13,6 +13,7 @@
  *   [done]        textures           gfxTexture*
  *   [done]        scene targets      gfxTargets*
  *   [done]        draw packet        gfxDraw (main 3D/2D program, state, vertex stream)
+ *   [done]        frame and clears   gfxFrameBegin, gfxClear, gfxClearRect, gfxTargetBind
  *   [provisional] everything below the marker. Signatures are a first draft taken from the GL calls that each function makes today
  *                 and will change when the corresponding slice is moved; nothing calls them yet.
  */
@@ -105,6 +106,20 @@ void gfxDrawFrameStart(void);
 void gfxInvalidateState(void);
 /* Applies the packet and draws count vertices (count <= GFX_STREAM_VERTICES). */
 void gfxDraw(const GfxDrawPacket* packet, const GfxVertex* vertices, int count, GfxTopology topology);
+
+/* ---- Frame start and clears (slice 4) --------------------------------------------------------------------------------- */
+
+/* Starts a frame on `target` (width x height pixels): resets the fixed state the draws assume (depth test on, depth function GEQUAL when
+ * z_float else LEQUAL, depth writes on, blending off, scissor off, all colour channels writable) and clears colour and depth
+ * (depth to 0 when z_float, else 1). clear_rgba is the colour to clear to. */
+void gfxFrameBegin(unsigned int target, int width, int height, int z_float, const float clear_rgba[4]);
+/* Clears the whole `target`: colour always, depth only when clear_depth. Scissor is off and all channels are writable afterwards. */
+void gfxClear(unsigned int target, int width, int height, const float clear_rgba[4], int clear_depth, int z_float);
+/* Clears the colour of one rectangle (origin top-left, pixels) of `target`, then makes `bind_after` the current target. */
+void gfxClearRect(unsigned int target, int width, int height, int x, int y, int rect_w, int rect_h, const float clear_rgba[4],
+                  unsigned int bind_after);
+/* Makes `target` the current one for the parts of the renderer that have not been moved to the backend yet. */
+void gfxTargetBind(unsigned int target);
 
 /* ---- Provisional: not implemented by any backend yet ------------------------------------------------------------------ */
 /* Draw: one call per batch with everything apply_state() computes today (target, viewport, depth, blend, cull, scissor, the

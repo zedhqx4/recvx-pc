@@ -415,3 +415,11 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Verificado con `pc/tools/gfx_trace/run.sh`: trazas de llamadas GL identicas a `optimizacion` en 25 combinaciones (5 INI x 5 escenarios
   de fallo). Unico cambio observable: el orden de dos lineas de log de arranque (`z_float=...` y `gs_int_mod=...`) respecto a las
   llamadas GL de compilar shaders. NO probado: compilacion en Windows ni ejecucion real; comparar capturas F8 antes/despues.
+
+### 0.9.333 - refactor: backend grafico, rebanada 4 (inicio de frame y limpiezas)
+- Sin cambios visibles ni claves nuevas. `pcRendererBeginFrame`, `pcRendererClear`, `pcRendererShadowBegin/End` y la limpieza del
+  rectangulo de la mascara en `shadow_compose_impl` llaman a `gfxFrameBegin`, `gfxClear`, `gfxClearRect` y `gfxTargetBind`.
+  El codigo GL se movio tal cual a `pc_gfx_gl.c`. El color magenta de `RECVX_CLEAR_DEBUG` lo sigue eligiendo el nucleo.
+- El rectangulo de `gfxClearRect` llega con origen arriba-izquierda y el backend lo voltea para GL.
+- Verificado con `pc/tools/gfx_trace/run.sh`: trazas GL identicas a `optimizacion` en las 25 combinaciones. NO probado: Windows ni
+  ejecucion real; comparar capturas F8 y activar sombras (hay sombras en varias salas) antes/despues.

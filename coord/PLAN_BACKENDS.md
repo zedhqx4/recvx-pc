@@ -22,10 +22,11 @@ Plataformas a probar primero: Windows y Linux.
 2. Targets (escena, mascara de sombra, profundidad): creacion y destruccion.  <- hecho (`gfxTargetsCreate/Destroy`).
    Queda para la rebanada 3 todo lo que *usa* esos targets (bind, clear, viewport, frame begin/end), porque va dentro de `apply_state`.
 3. Paquete de dibujo (`build_packet` + `gfxDraw`), programa principal, shaders, VBO de streaming.  <- hecho
-4. Init/shutdown, programas y shaders.
-5. Copias RTT, lectura de pantalla.
-6. Blur y post-proceso/present (NTSC, dither, rango RGB, brillo/contraste/gamma).
-7. Timers GPU e informacion del driver.
+4. Inicio de frame, limpiezas y sombras (`gfxFrameBegin/Clear/ClearRect/TargetBind`).  <- hecho
+5. Textura de render y copias: `ensure_render_texture`, `copy_to_render_texture_impl`, `rtt_draw_*`, lectura de pantalla
+   (`pcRendererReadScreenRect`), `pcRendererCopyScreenRectToTexture`, volcado de depuracion. (~115 llamadas GL, la mas grande.)
+6. Desenfoque (`blur_*`) y presentacion (`post_*`, `present_post`, `pcRendererPresent`: NTSC, dither, rango RGB, brillo/contraste/gamma).
+7. Timers GPU, informacion del driver, `compile_shader` restante y el resto del cierre.
 Despues: backend SDL_GPU (shaders SPIR-V; hay que verificar el soporte real en SDL 3.4.18 antes de comprometerse).
 
 ## Verificacion de cada rebanada
