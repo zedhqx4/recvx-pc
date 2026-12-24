@@ -12,6 +12,7 @@
  * STATUS (see coord/PLAN_BACKENDS.md). The split is done in slices; each slice moves one group of GL objects out of pc_renderer.c:
  *   [done]        textures           gfxTexture*
  *   [done]        scene targets      gfxTargets*
+ *   [done]        draw packet        gfxDraw (main 3D/2D program, state, vertex stream)
  *   [provisional] everything below the marker. Signatures are a first draft taken from the GL calls that each function makes today
  *                 and will change when the corresponding slice is moved; nothing calls them yet.
  */
@@ -45,6 +46,65 @@ typedef struct GfxTargets {
 int gfxTargetsCreate(GfxTargets* t, int width, int height, int* color_bits, int z_float);
 /* Destroys everything in t and zeroes it. Safe on a zeroed struct. */
 void gfxTargetsDestroy(GfxTargets* t);
+
+/* ---- Draw packet (slice 3) -------------------------------------------------------------------------------------------- */
+
+/* One vertex of the stream every draw uses. Layout is part of the interface: backends describe it to their pipeline. */
+typedef struct GfxVertex {
+    float x, y, z;
+    float r, g, b, a;
+    float u, v;
+    float q;
+    float fog;
+} GfxVertex;
+/* Capacity of the circular vertex stream, in vertices; one draw can never carry more. */
+#define GFX_STREAM_VERTICES (1u << 18)
+
+/* The numeric values below are the historic OpenGL ones ON PURPOSE: the F8 burst log prints them, and keeping the numbers keeps
+ * old and new logs comparable. They carry no meaning for other backends, which translate them with a switch. */
+typedef enum GfxTopology {
+    GFX_POINTS = 0x0, GFX_LINES = 0x1, GFX_LINE_STRIP = 0x3, GFX_TRIANGLES = 0x4, GFX_TRIANGLE_STRIP = 0x5
+} GfxTopology;
+typedef enum GfxBlendOp { GFX_BLEND_ADD = 0x8006, GFX_BLEND_SUBTRACT = 0x800A, GFX_BLEND_REVERSE_SUBTRACT = 0x800B } GfxBlendOp;
+typedef enum GfxBlendFactor {
+    GFX_ZERO = 0, GFX_ONE = 1, GFX_SRC_ALPHA = 0x302, GFX_ONE_MINUS_SRC_ALPHA = 0x303, GFX_DST_ALPHA = 0x304,
+    GFX_ONE_MINUS_DST_ALPHA = 0x305, GFX_CONSTANT_ALPHA = 0x8003, GFX_ONE_MINUS_CONSTANT_ALPHA = 0x8004
+} GfxBlendFactor;
+
+/* Values fixed once at start-up (INI switches that the shader reads as run-time uniforms, and the depth range of the GS). */
+typedef struct GfxDrawInit {
+    int model_precise, gs_int_mod, gs_int_fog, z_float, z_quant;
+    float near_plane, far_plane;
+} GfxDrawInit;
+
+/* Everything one draw needs, as plain data. The core fills it from its own state (apply order, depth overrides, scissor scaling...);
+ * the backend only applies it, skipping what did not change since the previous packet. */
+typedef struct GfxDrawPacket {
+    unsigned int target;                   /* GfxTargets.scene_fbo or .mask_fbo */
+    int viewport_w, viewport_h;            /* pixels of the target; the scissor origin below is relative to viewport_h */
+    int depth_test, depth_write;
+    int blend, blend_premult;              /* premult: backend uses ONE / ONE_MINUS_SRC_ALPHA for colour and alpha */
+    int blend_op, blend_src, blend_dst;    /* GfxBlendOp / GfxBlendFactor, already resolved (also for premultiplied alpha) */
+    float blend_fix;                       /* constant alpha of the GS ALPHA.FIX */
+    int cull_back;
+    int scissor_on, scissor_x, scissor_y, scissor_w, scissor_h;   /* origin top-left, pixels of the target */
+    unsigned int texture;
+    /* shader uniforms */
+    float target_size[2], projection, aspect[2], offset[2], fog_color[3], alpha_ref, texture_size[2], zbuf[2], uv_clamp[4];
+    int ui_premul, textured, fog_enabled, alpha_test, screen_space, texture_function, texture_alpha, texture_perspective;
+    int alpha_pass, uv_clamp_on, z_int, zq;
+} GfxDrawPacket;
+
+/* Builds the main shader program, the vertex stream and the fixed uniforms. Returns 0 on failure (logged). */
+int gfxDrawInit(const GfxDrawInit* init);
+void gfxDrawShutdown(void);
+/* Restarts the circular vertex stream; call once at the start of every frame. */
+void gfxDrawFrameStart(void);
+/* Forgets the cached state. Call after anything that changed target, viewport, depth, blend, cull, scissor or program behind
+ * the backend's back (the parts of the renderer not moved yet). */
+void gfxInvalidateState(void);
+/* Applies the packet and draws count vertices (count <= GFX_STREAM_VERTICES). */
+void gfxDraw(const GfxDrawPacket* packet, const GfxVertex* vertices, int count, GfxTopology topology);
 
 /* ---- Provisional: not implemented by any backend yet ------------------------------------------------------------------ */
 /* Draw: one call per batch with everything apply_state() computes today (target, viewport, depth, blend, cull, scissor, the

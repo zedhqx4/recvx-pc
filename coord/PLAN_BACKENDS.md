@@ -21,7 +21,7 @@ Plataformas a probar primero: Windows y Linux.
 1. Texturas: crear/actualizar/borrar/configurar.  <- hecho en esta rama
 2. Targets (escena, mascara de sombra, profundidad): creacion y destruccion.  <- hecho (`gfxTargetsCreate/Destroy`).
    Queda para la rebanada 3 todo lo que *usa* esos targets (bind, clear, viewport, frame begin/end), porque va dentro de `apply_state`.
-3. Paquete de dibujo (`apply_state` + `emit_draw_impl`), VBO de streaming.
+3. Paquete de dibujo (`build_packet` + `gfxDraw`), programa principal, shaders, VBO de streaming.  <- hecho
 4. Init/shutdown, programas y shaders.
 5. Copias RTT, lectura de pantalla.
 6. Blur y post-proceso/present (NTSC, dither, rango RGB, brillo/contraste/gamma).
@@ -39,3 +39,11 @@ Despues: backend SDL_GPU (shaders SPIR-V; hay que verificar el soporte real en S
 ## Pendiente de build
 Con varios backends, `pc_sources()` tendra que elegir el backend por opcion y los backends iran en subcarpetas que no se
 incluyan por glob por defecto.
+
+## Herramienta de verificacion: `pc/tools/gfx_trace/`
+GL falso que registra cada llamada `gl*` (se genera desde `pc_gl.h`), un guion que ejercita el renderer (texturas, todos los modos de
+dibujo, mezclas, scissor, sombras, copias, presentacion, cambio de escala, relleno del flujo de vertices) y `run.sh`, que lo compila
+contra una referencia de git (por defecto `origin/optimizacion`) y contra la rama, y compara las trazas en 5 configuraciones del INI y
+5 escenarios de fallo (framebuffer incompleto, shader o enlace que fallan). Hay que ejecutarlo tras CADA rebanada:
+`SDL3_INCLUDE=<carpeta con SDL3/SDL.h> pc/tools/gfx_trace/run.sh`. Un cambio deliberado de una sola llamada se detecta.
+Limite: comprueba QUE llamadas GL se hacen y en que orden, no que se vean bien; eso sigue siendo la comparacion de capturas F8.

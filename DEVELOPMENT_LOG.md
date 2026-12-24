@@ -401,3 +401,17 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Verificado: sintaxis de `pc_renderer.c` y `pc_gfx_gl.c`, mismos 5 avisos previos y ninguno nuevo. NO probado: compilacion
   en Windows ni ejecucion; comparar capturas F8 antes/despues, y probar un cambio de resolucion interna (`render=`) que
   recrea los targets.
+
+### 0.9.332 - refactor: backend grafico, rebanada 3 (paquete de dibujo)
+- Sin cambios visibles ni claves nuevas. `apply_state()` se divide en `build_packet()` (nucleo: decide destino, profundidad, mezcla,
+  culling, scissor y uniformes) y `gfxDraw()` (backend: cache de estado GL, subida de uniformes, flujo circular de vertices, dibujo).
+- Pasan al backend (`pc_gfx_gl.c`): los shaders GLSL del programa principal, su compilacion y enlace, los `u_*`, el VAO/VBO, la cache
+  de estado (`GlShadow`) y la de uniformes. El nucleo ya no tiene `program`, `vertex_array`, `vertex_buffer` ni `stream_cursor`.
+- `GsBlend`, la topologia y el vertice usan tipos del backend (`GfxBlendOp`, `GfxBlendFactor`, `GfxTopology`, `GfxVertex`). Sus valores
+  numericos son los historicos de OpenGL a proposito, para que el log de la rafaga F8 imprima los mismos numeros que antes.
+- El scissor llega al backend con origen arriba-izquierda y es el backend quien lo voltea (GL cuenta desde abajo).
+- Duplicado temporal: `compile_shader` existe en el nucleo (lo usan la copia RTT, el desenfoque y la presentacion) y en el backend;
+  desaparece del nucleo en las rebanadas 4 a 6.
+- Verificado con `pc/tools/gfx_trace/run.sh`: trazas de llamadas GL identicas a `optimizacion` en 25 combinaciones (5 INI x 5 escenarios
+  de fallo). Unico cambio observable: el orden de dos lineas de log de arranque (`z_float=...` y `gs_int_mod=...`) respecto a las
+  llamadas GL de compilar shaders. NO probado: compilacion en Windows ni ejecucion real; comparar capturas F8 antes/despues.

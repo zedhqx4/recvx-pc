@@ -13,17 +13,13 @@
 #include "pc_platform.h"
 #include "pc_game_profile.h"
 
-typedef struct {
-    float x, y, z;
-    float r, g, b, a;
-    float u, v;
-    float q;
-    float fog;
-} NativeGpuVertex;
+typedef GfxVertex NativeGpuVertex;
 
-/* Buffer circular de vertices (ver draw_immediate). */
-#define STREAM_VERTICES (1u << 18)
-static unsigned stream_cursor;
+/* Buffer circular de vertices (ver draw_immediate); lo gestiona el backend. */
+#define STREAM_VERTICES GFX_STREAM_VERTICES
+/* Rango de profundidad de la GS: lo usan la matematica de profundidad de aqui y el backend (uniformes uNear/uFar). */
+#define GS_NEAR 1.0f
+#define GS_FAR 65535.0f
 static NativeGpuVertex* scratch;
 static int scratch_capacity;
 
@@ -34,8 +30,8 @@ static int alpha_histogram_used;
 
 /* Estado de mezcla equivalente al registro ALPHA de la GS (ver pcRendererSetBlend). */
 typedef struct {
-    GLenum equation;           /* GL_FUNC_ADD / GL_FUNC_SUBTRACT / GL_FUNC_REVERSE_SUBTRACT */
-    GLenum src, dst;           /* factores sobre Cs y Cd */
+    GfxBlendOp equation;       /* ADD / SUBTRACT / REVERSE_SUBTRACT */
+    GfxBlendFactor src, dst;   /* factores sobre Cs y Cd */
     float fix;                 /* ALPHA.FIX normalizado (128 = 1.0) */
 } GsBlend;
 typedef struct {
@@ -54,7 +50,7 @@ typedef struct {
     PcNativeDrawState state;
     float sort_depth;
     int ot_kind;               /* ot_back: 0 normal, 1 cristal (referencia), 2 sangre */
-    GLenum topology;
+    GfxTopology topology;
     unsigned long long sequence;
 } NativeQueuedDraw;
 
@@ -78,13 +74,6 @@ static GLuint depth_target;
 static GLuint mask_target, mask_framebuffer;   /* contexto 2 de la GS: mascara de sombras, comparte la profundidad */
 enum { TARGET_SCREEN = 0, TARGET_MASK = 1 };
 static int active_target = TARGET_SCREEN;
-static GLuint vertex_array;
-static GLuint vertex_buffer;
-static GLuint program;
-static GLint u_target, u_projection, u_aspect, u_offset, u_near, u_far;
-static GLint u_textured, u_texture, u_fog_enabled, u_fog_color, u_alpha_test, u_alpha_ref;
-static GLint u_uv_clamp, u_uv_clamp_on, u_ui_premul;
-static GLint u_zquant, u_z_int, u_zbuf, u_screen_space, u_texture_size, u_texture_function, u_texture_alpha, u_texture_perspective, u_alpha_pass;
 static int output_width = 640;
 static int output_height = 480;
 static int render_width = 640;
@@ -116,8 +105,8 @@ int pcRendererBurstDiag(void) { return burst_remaining > 0 && burst_index < burs
 enum { ALPHA_PASS_ALL = 0, ALPHA_PASS_OPAQUE = 1, ALPHA_PASS_TRANSLUCENT = 2 };
 static int alpha_pass = ALPHA_PASS_ALL;
 static int ot_writes_depth;   /* durante el vaciado del OT los primitivos con ABE escriben Z (ZMSK=0) si la pasada lo indica */
-static GsBlend gs_blend = { GL_FUNC_ADD, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, 1.0f };    /* ALPHA_1 */
-static GsBlend gs_blend2 = { GL_FUNC_ADD, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, 1.0f };   /* ALPHA_2 */
+static GsBlend gs_blend = { GFX_BLEND_ADD, GFX_SRC_ALPHA, GFX_ONE_MINUS_SRC_ALPHA, 1.0f };    /* ALPHA_1 */
+static GsBlend gs_blend2 = { GFX_BLEND_ADD, GFX_SRC_ALPHA, GFX_ONE_MINUS_SRC_ALPHA, 1.0f };   /* ALPHA_2 */
 static int scissor_enabled;
 static int scissor_rect[4];
 static unsigned long long frame_number;
@@ -127,115 +116,13 @@ static void flush_pending_deletes(void);
 static unsigned stat_immediate, stat_queued, stat_vertices, stat_screen_space;
 static int debug_magenta = -1;
 
-/* CLAUDE-NOTE[N5][CORREGIDO]: vertex shader con problemas de clipping.
- *  - max(z, 0.00001) MUEVE los vertices con z<=0 en vez de recortarlos: un triangulo que cruza el plano de la
- *    camara cambia de forma. El recorte original (ScissorTriangle de la VU1) tampoco se ejecuta en la ruta nativa.
- *  - Correcto: no dividir aqui. clip.xy = (x*proj*aspect)*2/target + (offset*2/target - 1)*z ; clip.z lineal en z ;
- *    clip.w = z. La GPU recorta contra near/far sola.
- * CLAUDE-NOTE[N12]: la formula de proyeccion en si SI coincide con la de la VU1 (x*proj/z*aspect + offset). */
-static const char* vertex_shader =
-    "#version 330 core\n"
-    "layout(location=0) in vec3 aViewPosition;\n"
-    "layout(location=1) in vec4 aColor;\n"
-    "layout(location=2) in vec2 aTexCoord;\n"
-    "layout(location=3) in float aFog;\n"
-    "layout(location=4) in float aQ;\n"
-    "uniform vec2 uTarget; uniform float uProjection; uniform vec2 uAspect; uniform vec2 uOffset;\n"
-    "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize; uniform int uModelPrecise; uniform int uZInt;\n"
-    /* La GS interpola color y niebla linealmente en pantalla (sin correccion de perspectiva); solo ST lleva Q */
-    "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ;\n"
-    "void main(){\n"
-    /* uScreenSpace==3: vertices CRUDOS de la VU1. Mismas operaciones, en el mismo orden, que pcSubmitStrip3D en la CPU
-     * (ruta CPU de los sprites): XYZ2 es punto fijo 12.4 (FTOI4 trunca a 1/16 de pixel), el Z de la GS es entero de 16 bits afin
-     * en Q (FTOI0 trunca), color y niebla se saturan a 0..255 y se truncan (FTOI0), y S/Q se pasa a texels. */
-    "  if(uScreenSpace==3){\n"
-    "    float q=aQ; if(q>-1e-9&&q<1e-9)q=1e-9;\n"
-    "    float sz=-uZbuf.x+q*-uZbuf.y;\n"
-    "    float zc=(uModelPrecise!=0&&uZInt==0)?clamp(sz,0.0,65534.0):floor(clamp(sz,0.0,65534.0));\n"
-    "    float depth=clamp(1.0-zc/65535.0,0.0,1.0);\n"
-    "    vec2 p=((uModelPrecise!=0)?aViewPosition.xy:floor(aViewPosition.xy*16.0)/16.0)-vec2(1728.0,1808.0);\n"
-    "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
-    "    vColor=vec4(c.rgb/255.0,min(c.a/128.0,1.0));\n"
-    "    vTexCoord=aTexCoord/q*uTextureSize; vFog=floor(clamp(aFog,0.0,255.0))/255.0; vQ=q;\n"
-    "    float w=1.0/q; vec2 n=vec2(p.x/uTarget.x*2.0-1.0, 1.0-p.y/uTarget.y*2.0);\n"
-    "    gl_Position=vec4(n*w,(depth*2.0-1.0)*w,w); return; }\n"
-    /* uScreenSpace==4: registros crudos del empaquetador del EE (pcSubmitPrepared3D). Misma conversion que su ruta CPU: XY = (int)(X*16)/16
-     * (FTOI4 trunca hacia cero), Z de la GS = (int)(sz*16)/16 con sz = -a - b*Q entre 0 y 65534, color y niebla FTOI0 saturados, S,T en
-     * texels. A diferencia del 3, la posicion NO es homogenea (w=1): la GS interpola Z en pantalla y la division S/Q va en el fragmento. */
-    "  if(uScreenSpace==4){\n"
-    "    float sz=clamp(-uZbuf.x+aQ*-uZbuf.y,0.0,65534.0);\n"
-    "    float gz=(uModelPrecise!=0)?sz:trunc(sz*16.0)/16.0;\n"
-    "    float depth=clamp(1.0-gz/65535.0,0.0,1.0);\n"
-    "    vec2 p=((uModelPrecise!=0)?aViewPosition.xy:trunc(aViewPosition.xy*16.0)/16.0)-vec2(1728.0,1808.0);\n"
-    "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
-    "    vColor=vec4(clamp(c.rgb/255.0,0.0,1.0),clamp(c.a/128.0,0.0,1.0));\n"
-    "    vTexCoord=aTexCoord*uTextureSize; vFog=floor(clamp(aFog,0.0,255.0))/255.0; vQ=aQ;\n"
-    "    gl_Position=vec4(p.x/uTarget.x*2.0-1.0, 1.0-p.y/uTarget.y*2.0, depth*2.0-1.0, 1.0); return; }\n"
-    "  vColor=aColor; vTexCoord=aTexCoord; vFog=aFog; vQ=aQ;\n"
-    /* uScreenSpace==2 (modelos 3D): x,y en pixeles, z = profundidad GS sin recortar, q = 1/w. Coordenadas homogeneas
-     * (x*w, y*w, z*w, w): la GPU recorta contra cercano/lejano y los lados sin generar poligonos de scissor, y UV, Z y
-     * color salen como los de la GS. w>0 al frente (q>0), un vertice con q<=0 queda detras de la camara. */
-    "  if(uScreenSpace==2){ float w=1.0/aQ; vec2 n=vec2(aViewPosition.x/uTarget.x*2.0-1.0, 1.0-aViewPosition.y/uTarget.y*2.0);\n"
-    "    gl_Position=vec4(n*w,(aViewPosition.z*2.0-1.0)*w,w); return; }\n"
-    "  if(uScreenSpace!=0){ vec2 n=vec2(aViewPosition.x/uTarget.x*2.0-1.0, 1.0-aViewPosition.y/uTarget.y*2.0);\n"
-    "    gl_Position=vec4(n,aViewPosition.z*2.0-1.0,1.0); return; }\n"
-    "  float z=aViewPosition.z;\n"
-    "  vec2 sp=vec2(aViewPosition.x*uProjection*uAspect.x, aViewPosition.y*uProjection*uAspect.y);\n"
-    "  float cx=sp.x*2.0/uTarget.x + (uOffset.x*2.0/uTarget.x-1.0)*z;\n"
-    "  float cy=z*(1.0-uOffset.y*2.0/uTarget.y) - sp.y*2.0/uTarget.y;\n"
-    "  float k=uFar/(uFar-uNear);\n"
-    "  float cz=2.0*(k*z-k*uNear)-z;\n"
-    "  gl_Position=vec4(cx,cy,cz,z);\n"
-    "}\n";
-
-static const char* fragment_shader =
-    "#version 330 core\n"
-    "noperspective in vec4 vColor; in vec2 vTexCoord; noperspective in float vFog; in float vQ;\n"
-    "uniform sampler2D uTexture; uniform int uTextured; uniform int uFogEnabled;\n"
-    "uniform vec4 uUvClamp; uniform int uUvClampOn, uUiPremul;\n"
-    "uniform vec3 uFogColor; uniform int uAlphaTest; uniform float uAlphaRef; uniform vec2 uTextureSize; uniform int uTextureFunction, uTextureAlpha, uTexturePerspective, uScreenSpace, uAlphaPass, uGsIntMod, uGsIntFog, uZFloat, uZQuant;\n"
-    "out vec4 oColor;\n"
-    "void main(){ vec4 c=vColor; if(uTextured!=0){ vec2 uv=vTexCoord; if(uScreenSpace!=0 && uTexturePerspective!=0)uv/=max(vQ,0.000001); if(uUvClampOn!=0)uv=clamp(uv,uUvClamp.xy,uUvClamp.zw); vec4 t;\n"
-    /* Filtro bilineal premultiplicado (piezas 2D con ui_premul): GL mezcla RGB y alfa por separado, asi que junto a un texel alfa 0 con RGB negro
-     * una linea clara se oscurece como (1-t)^2 en vez de (1-t) y sale un halo al ampliar. Ponderando el color por el alfa de cada texel el borde
-     * queda como en un emulador DC/GC; en el centro de un texel (1x) el resultado es identico al de texture(). */
-    "    if(uUiPremul!=0 && uTextureAlpha!=0){ vec2 rs=vec2(textureSize(uTexture,0)); uv*=rs/uTextureSize; vec2 tp=uv-vec2(0.5); vec2 f=fract(tp); ivec2 i0=ivec2(floor(tp)); ivec2 ts=ivec2(rs)-ivec2(1);\n"
-    "      vec4 a=texelFetch(uTexture,clamp(i0,ivec2(0),ts),0); vec4 b=texelFetch(uTexture,clamp(i0+ivec2(1,0),ivec2(0),ts),0);\n"
-    "      vec4 d=texelFetch(uTexture,clamp(i0+ivec2(0,1),ivec2(0),ts),0); vec4 e=texelFetch(uTexture,clamp(i0+ivec2(1,1),ivec2(0),ts),0);\n"
-    "      float wa=(1.0-f.x)*(1.0-f.y), wb=f.x*(1.0-f.y), wd=(1.0-f.x)*f.y, we=f.x*f.y;\n"
-    "      float al=wa*a.a+wb*b.a+wd*d.a+we*e.a; vec3 pm=wa*a.a*a.rgb+wb*b.a*b.rgb+wd*d.a*d.rgb+we*e.a*e.rgb;\n"
-    "      t.a=al; t.rgb=al>0.00001 ? pm/al : wa*a.rgb+wb*b.rgb+wd*d.rgb+we*e.rgb;\n"
-    /* modo 2: la mascara (alfa) NO se filtra, se toma del texel mas cercano (borde duro como la GS/DC); el color sigue ponderado por alfa */
-    "      if(uUiPremul==2) t.a=texelFetch(uTexture,clamp(ivec2(floor(uv)),ivec2(0),ts),0).a; }\n"
-    "    else t=texture(uTexture,uv/uTextureSize);\n"
-    /* MODULATE de la GS en enteros: Cs = min((Ct*Cv) >> 7, 255), con Ct y Cv de 8 bits */
-    "    if(uTextureFunction==0){ c.rgb=(uGsIntMod!=0)?min(floor(floor(t.rgb*255.0+0.001)*floor(c.rgb*255.0+0.001)/128.0),vec3(255.0))/255.0:t.rgb*c.rgb*1.9921875; if(uTextureAlpha!=0)c.a=t.a*c.a; }\n"
-    "    else if(uTextureFunction==1){ c.rgb=t.rgb; if(uTextureAlpha!=0)c.a=t.a; }\n"
-    "    else if(uTextureFunction==2){ c.rgb=clamp(t.rgb*c.rgb*1.9921875+vec3(c.a*0.5019608),0.0,1.0); if(uTextureAlpha!=0)c.a=clamp(t.a+c.a,0.0,1.0); }\n"
-    "    else if(uTextureFunction==3){ c.rgb=clamp(t.rgb*c.rgb*1.9921875+vec3(c.a*0.5019608),0.0,1.0); if(uTextureAlpha!=0)c.a=t.a; }\n"
-    "    else { c=t; } }\n"
-    "  if(uAlphaTest!=0 && c.a<uAlphaRef)discard;\n"
-    "  if(uAlphaPass==1 && c.a<0.99609375)discard;\n"   /* alfa entero >= 128 (con medio escalon de margen) */
-    "  if(uAlphaPass==2 && c.a>=0.99609375)discard;\n"
-    /* Niebla de la GS en enteros: C = (F*Cs + (255-F)*FOGCOL) >> 8 con Cs, F y FOGCOL de 8 bits (Cs ya saturado). Es 255/256 de la
-     * mezcla "real" con truncado: F=0 da floor(255*FOGCOL/256) = FOGCOL-1 (la GS pinta (17,17,27) con FOGCOL (18,18,28)) y hasta con
-     * F=255 resta 1. En escenas oscuras ese escalon se ve como brillo/negros distintos y como siluetas de lo totalmente nublado. */
-    "  if(uFogEnabled!=0){ if(uGsIntFog!=0){ vec3 cs=clamp(floor(c.rgb*255.0+0.001),0.0,255.0); float F=floor(clamp(vFog,0.0,1.0)*255.0+0.001); vec3 fc=floor(uFogColor*255.0+0.001);\n"
-    "      c.rgb=floor((F*cs+(255.0-F)*fc)/256.0)/255.0; }\n"
-    "    else c.rgb=mix(uFogColor,clamp(c.rgb,0.0,1.0),clamp(vFog,0.0,1.0)); }\n"
-    "  oColor=c;\n"
-    /* El Z-buffer de la GS es PSMZ16 (ZBUF_1 = PSMCT16S/Z16): el Z interpolado se guarda entero de 16 bits (sz = 0..65535). Dos
-     * superficies casi coplanares dan el MISMO Z y gana la dibujada despues (ZTST=GEQUAL). Con la profundidad de 24 bits de GL
-     * se peleaban (z-fighting); se reproduce la cuantizacion de la GS. */
-    "  float zs=1.0-gl_FragCoord.z; if(uZQuant!=0)zs=floor(zs*65535.0+0.01)/65535.0; gl_FragDepth=(uZFloat!=0)?zs:1.0-zs; }\n";
-
 /* INI model_precise=1 (opt-in): modelos 3D (modos 3 y 4) con XY y Z de vertice SIN redondeo de la GS (12.4 / entero). Causa raiz medida del
  * z-fighting de piezas coplanares (lampara sala 3130): el Z se calcula en la posicion exacta pero el vertice se coloca en la posicion
  * redondeada a 1/16 px, y con ~6 Z16 de pendiente por pixel el plano de cada triangulo se inclina +-0.1-0.2 Z16 distinto => capas
  * coplanares se cruzan. Ver coord/PLAN_ZFIGHT.md. */
 static int model_precise;
 /* INI line_quads=1 (opt-in): las lineas 2D (grid del mapa, marcos, calibradores) se dibujan como un rectangulo de 1 pixel de juego de ancho
- * (640x480) en vez de GL_LINES. GL_LINES mide siempre 1 pixel del buffer: a escala de render N la linea queda N veces mas fina y
+ * (640x480) en vez de GFX_LINES. GFX_LINES mide siempre 1 pixel del buffer: a escala de render N la linea queda N veces mas fina y
  * se ve tenue (el grid del mapa). La Dreamcast no tiene primitiva de linea (PowerVR dibuja triangulos/quads), asi que su linea
  * escala con la resolucion; el rectangulo reproduce eso y es identico en cualquier GPU/API (el ancho de linea >1 no esta
  * garantizado en OpenGL core, no existe en D3D/Metal y en Vulkan es opcional). */
@@ -275,50 +162,9 @@ static GLuint compile_shader(GLenum type, const char* source)
     return shader;
 }
 
-static GLuint create_program(void)
-{
-    GLuint vs = compile_shader(GL_VERTEX_SHADER, vertex_shader);
-    GLuint fs = compile_shader(GL_FRAGMENT_SHADER, fragment_shader);
-    GLuint p;
-    GLint ok = 0;
-    GLchar log[2048];
-    GLsizei length = 0;
-
-    if (!vs || !fs) return 0;
-    p = glCreateProgram();
-    if (!p) return 0;
-    glAttachShader(p, vs);
-    glAttachShader(p, fs);
-    glBindAttribLocation(p, 0, "aViewPosition");
-    glBindAttribLocation(p, 1, "aColor");
-    glBindAttribLocation(p, 2, "aTexCoord");
-    glBindAttribLocation(p, 3, "aFog");
-    glLinkProgram(p);
-    glGetProgramiv(p, GL_LINK_STATUS, &ok);
-    if (!ok) {
-        glGetProgramInfoLog(p, (GLsizei)sizeof(log), &length, log);
-        pcLog("native renderer: program link failed: %.*s", (int)length, log);
-        return 0;
-    }
-    return p;
-}
-
-/* Sombra del estado GL que apply_state fija en cada draw. En escenas de ~550 tiras por frame, 15-20 llamadas GL por tira
- * (FBO, viewport, profundidad, mezcla, culling, scissor, programa) eran la mayor parte del coste de envio, y casi todas
- * repetian el valor anterior. Solo se emite lo que cambia. Cualquier funcion que toque ese estado fuera de apply_state
- * (limpiar, sombras, copias, lectura, desenfoque, presentar...) invalida la sombra al entrar y al salir. */
-typedef struct {
-    int valid;
-    GLuint fbo, program;
-    int vw, vh;
-    int depth_test, depth_mask, blend, cull, scissor;
-    int premult;
-    GLenum eq, src, dst;
-    float fix;
-    int sc[4];
-} GlShadow;
-static GlShadow gls;
-static void gl_shadow_invalidate(void) { gls.valid = 0; }
+/* El estado GL de los draws (FBO, viewport, profundidad, mezcla, culling, scissor, programa) lo cachea el backend. Cualquier funcion
+ * que lo toque fuera de gfxDraw (limpiar, sombras, copias, lectura, desenfoque, presentar...) invalida esa cache al entrar y al salir. */
+static void gl_shadow_invalidate(void) { gfxInvalidateState(); }
 static unsigned stat_batches;
 static void batch_flush(void);   /* agrupacion de draws inmediatos, mas abajo */
 
@@ -422,7 +268,6 @@ int pcRendererInit(int width, int height)
     pcLog("native renderer: model_precise=%d", model_precise);
     line_quads = pcIniGetInt("line_quads", 0) != 0;
     pcLog("native renderer: line_quads=%d", line_quads);
-    program = create_program();
     z_float = pcIniGetInt("z_float", 0) != 0;
     z_quant = pcIniGetInt("z_quant", 1) != 0;
     z_quant_local = pcIniGetInt("z_quant_local", 0) != 0;
@@ -431,56 +276,12 @@ int pcRendererInit(int width, int height)
     gs_int_mod = pcIniGetInt("gs_int_mod", 0) != 0;
     gs_int_fog = pcIniGetInt("gs_int_fog", 0) != 0;
     pcLog("native renderer: gs_int_mod=%d gs_int_fog=%d", gs_int_mod, gs_int_fog);
-    if (program) {
-        glUseProgram(program);
-        glUniform1i(glGetUniformLocation(program, "uModelPrecise"), model_precise);
-        glUniform1i(glGetUniformLocation(program, "uGsIntMod"), gs_int_mod);
-        glUniform1i(glGetUniformLocation(program, "uGsIntFog"), gs_int_fog);
-        glUniform1i(glGetUniformLocation(program, "uZFloat"), z_float);
-        glUniform1i(glGetUniformLocation(program, "uZQuant"), z_quant);
+    {
+        GfxDrawInit di;
+        di.model_precise = model_precise; di.gs_int_mod = gs_int_mod; di.gs_int_fog = gs_int_fog;
+        di.z_float = z_float; di.z_quant = z_quant; di.near_plane = GS_NEAR; di.far_plane = GS_FAR;
+        if (!gfxDrawInit(&di)) return 0;   /* programa principal, flujo de vertices y uniformes fijos (pc_gfx_gl.c) */
     }
-    if (!program) return 0;
-
-    u_target = glGetUniformLocation(program, "uTarget");
-    u_projection = glGetUniformLocation(program, "uProjection");
-    u_aspect = glGetUniformLocation(program, "uAspect");
-    u_offset = glGetUniformLocation(program, "uOffset");
-    u_near = glGetUniformLocation(program, "uNear");
-    u_far = glGetUniformLocation(program, "uFar");
-    u_textured = glGetUniformLocation(program, "uTextured");
-    u_texture = glGetUniformLocation(program, "uTexture");
-    u_fog_enabled = glGetUniformLocation(program, "uFogEnabled");
-    u_fog_color = glGetUniformLocation(program, "uFogColor");
-    u_alpha_test = glGetUniformLocation(program, "uAlphaTest");
-    u_alpha_ref = glGetUniformLocation(program, "uAlphaRef");
-    u_screen_space = glGetUniformLocation(program, "uScreenSpace");
-    u_uv_clamp = glGetUniformLocation(program, "uUvClamp");
-    u_uv_clamp_on = glGetUniformLocation(program, "uUvClampOn");
-    u_ui_premul = glGetUniformLocation(program, "uUiPremul");
-    u_zbuf = glGetUniformLocation(program, "uZbuf");
-    u_z_int = glGetUniformLocation(program, "uZInt");
-    u_zquant = glGetUniformLocation(program, "uZQuant");
-    u_texture_size = glGetUniformLocation(program, "uTextureSize");
-    u_texture_function = glGetUniformLocation(program, "uTextureFunction");
-    u_texture_alpha = glGetUniformLocation(program, "uTextureAlpha");
-    u_texture_perspective = glGetUniformLocation(program, "uTexturePerspective");
-    u_alpha_pass = glGetUniformLocation(program, "uAlphaPass");
-    glGenVertexArrays(1, &vertex_array);
-    glBindVertexArray(vertex_array);
-    glGenBuffers(1, &vertex_buffer);
-    glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(STREAM_VERTICES * sizeof(NativeGpuVertex)), NULL, GL_STREAM_DRAW);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, x));
-    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, r));
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, u));
-    glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, fog));
-    glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, q));
-    glEnableVertexAttribArray(0);
-    glEnableVertexAttribArray(1);
-    glEnableVertexAttribArray(2);
-    glEnableVertexAttribArray(3);
-    glEnableVertexAttribArray(4);
-    glBindVertexArray(0);
 
     if (!create_targets(width, height)) return 0;
     ready = 1;
@@ -493,8 +294,7 @@ void pcRendererShutdown(void)
 {
     batch_flush();
     if (!ready) return;
-    glDeleteBuffers(1, &vertex_buffer);
-    glDeleteVertexArrays(1, &vertex_array);
+    gfxDrawShutdown();
     if (render_texture_fbo) glDeleteFramebuffers(1, &render_texture_fbo);
     if (render_copy_fbo) glDeleteFramebuffers(1, &render_copy_fbo);
     render_copy_fbo = 0;
@@ -506,7 +306,7 @@ void pcRendererShutdown(void)
         t.color = color_target; t.mask = mask_target; t.depth = depth_target;
         gfxTargetsDestroy(&t);
     }
-    vertex_buffer = framebuffer = color_target = depth_target = mask_framebuffer = mask_target = 0;
+    framebuffer = color_target = depth_target = mask_framebuffer = mask_target = 0;
     ready = 0;
 }
 
@@ -683,7 +483,7 @@ void pcRendererBeginFrame(void)
 {
     batch_flush();
     gl_shadow_invalidate();
-    stream_cursor = 0;
+    gfxDrawFrameStart();
     if (!ready) return;
     frame_number++;
     if (debug_magenta < 0) { const char* e = getenv("RECVX_CLEAR_DEBUG"); debug_magenta = (e && *e && *e != '0'); }
@@ -722,8 +522,6 @@ void pcRendererBeginFrame(void)
 
 /* CLAUDE-FIX[N8/N10]: la GS usaba UN solo espacio Z (near 1, far 65535, ver CalcPs2ZbuffAB) para 3D y 2D. Aqui cada draw
  * usaba el near/far de su camara (2/20000, 10/1000...), asi que 3D y 2D no eran comparables. Todo usa ahora near=1, far=65535. */
-#define GS_NEAR 1.0f
-#define GS_FAR 65535.0f
 float pcRendererDepthFromViewZ(float z)
 {
     float depth;
@@ -859,12 +657,12 @@ typedef struct { int ka, kb; } GsCoef;
 
 /* Traduce un coeficiente a un factor de glBlendFunc. c: 0=As, 1=Ad, 2=FIX. Devuelve 1 si el coeficiente es negativo
  * (se resuelve con SUBTRACT/REVERSE_SUBTRACT). */
-static int gs_coef_to_factor(GsCoef k, int c, GLenum* factor)
+static int gs_coef_to_factor(GsCoef k, int c, GfxBlendFactor* factor)
 {
-    GLenum plain = (c == 1) ? GL_DST_ALPHA : (c == 2) ? GL_CONSTANT_ALPHA : GL_SRC_ALPHA;
-    GLenum inverse = (c == 1) ? GL_ONE_MINUS_DST_ALPHA : (c == 2) ? GL_ONE_MINUS_CONSTANT_ALPHA : GL_ONE_MINUS_SRC_ALPHA;
-    if (k.ka == 0) { *factor = k.kb ? GL_ONE : GL_ZERO; return 0; }
-    if (k.ka > 0) { *factor = k.kb ? GL_ONE : plain; return 0; }          /* C  (1+C se satura a 1) */
+    GfxBlendFactor plain = (c == 1) ? GFX_DST_ALPHA : (c == 2) ? GFX_CONSTANT_ALPHA : GFX_SRC_ALPHA;
+    GfxBlendFactor inverse = (c == 1) ? GFX_ONE_MINUS_DST_ALPHA : (c == 2) ? GFX_ONE_MINUS_CONSTANT_ALPHA : GFX_ONE_MINUS_SRC_ALPHA;
+    if (k.ka == 0) { *factor = k.kb ? GFX_ONE : GFX_ZERO; return 0; }
+    if (k.ka > 0) { *factor = k.kb ? GFX_ONE : plain; return 0; }          /* C  (1+C se satura a 1) */
     if (k.kb) { *factor = inverse; return 0; }                           /* 1-C */
     *factor = plain; return 1;                                           /* -C  */
 }
@@ -882,9 +680,9 @@ static void blend_decode(const PcBlendEquation* eq, GsBlend* out)
     cd.ka = (a == 1) - (b == 1); cd.kb = (d == 1);
     neg_s = gs_coef_to_factor(cs, c, &out->src);
     neg_d = gs_coef_to_factor(cd, c, &out->dst);
-    out->equation = GL_FUNC_ADD;
-    if (neg_d && !neg_s) out->equation = GL_FUNC_SUBTRACT;          /* Cs*f - Cd*g */
-    else if (neg_s && !neg_d) out->equation = GL_FUNC_REVERSE_SUBTRACT; /* Cd*g - Cs*f */
+    out->equation = GFX_BLEND_ADD;
+    if (neg_d && !neg_s) out->equation = GFX_BLEND_SUBTRACT;          /* Cs*f - Cd*g */
+    else if (neg_s && !neg_d) out->equation = GFX_BLEND_REVERSE_SUBTRACT; /* Cd*g - Cs*f */
     out->fix = (float)eq->fix / 128.0f;
 }
 
@@ -907,20 +705,12 @@ void pcRendererSetBlend2(const PcBlendEquation* eq) { batch_flush(); blend_decod
  * de NativeQueuedDraw.
  * CLAUDE-NOTE[N10][PARCIAL]: depth_override_* gana siempre sobre st->depth_*; Ps2ZbuffOn() lo deja en (1,1) y fuerza escritura de
  * profundidad tambien en transparentes y test de profundidad en 2D. */
-/* Ultimos valores subidos al programa (ver apply_state). */
-typedef struct {
-    float target[2], projection, aspect[2], offset[2], fog_color[3], alpha_ref, texture_size[2], zbuf[2], uv_clamp[4];
-    int ui_premul;
-    int textured, fog_enabled, alpha_test, screen_space, texture_function, texture_alpha, texture_perspective, alpha_pass, uv_clamp_on, z_int, zq;
-} UniformCache;
-static UniformCache uniform_cache;
-static int uniform_cache_valid;
-
-static void apply_state(const PcNativeDrawState* st)
+/* Decide el estado de un draw (destino, profundidad, mezcla, culling, scissor, uniformes) a partir de sus datos y de los globales
+ * del renderer, y lo deja en un paquete. El backend (gfxDraw) solo lo aplica. */
+static void build_packet(const PcNativeDrawState* st, GfxDrawPacket* p)
 {
-    int sv;   /* la sombra es fiable en esta llamada */
     PcNativeDrawState d;
-    sv = gls.valid;
+    memset(p, 0, sizeof(*p));
     if (!st) {
         memset(&d, 0, sizeof(d));
         d.depth_test = 1;
@@ -928,14 +718,9 @@ static void apply_state(const PcNativeDrawState* st)
         st = &d;
     }
 
-    {
-        const GLuint want_fbo = (active_target == TARGET_MASK) ? mask_framebuffer : framebuffer;
-        if (!sv || gls.fbo != want_fbo) { glBindFramebuffer(GL_FRAMEBUFFER, want_fbo); gls.fbo = want_fbo; }
-        if (!sv || gls.vw != render_width || gls.vh != render_height) {
-            glViewport(0, 0, render_width, render_height);
-            gls.vw = render_width; gls.vh = render_height;
-        }
-    }
+    p->target = (active_target == TARGET_MASK) ? mask_framebuffer : framebuffer;
+    p->viewport_w = render_width;
+    p->viewport_h = render_height;
     {
         /* La GS siempre hacia test de Z (ZTE=1, GEQUAL); Ps2ZbuffOn/Off solo cambian la MASCARA de escritura (ZMSK).
          * Los draws de pantalla sin depth (overlays propios) quedan sin test ni escritura. */
@@ -953,120 +738,51 @@ static void apply_state(const PcNativeDrawState* st)
             if (st->blend && !st->immediate && !ot_writes_depth) write = 0;
             if (alpha_pass == ALPHA_PASS_TRANSLUCENT) write = 0;   /* Ps2ZbuffOff2: ZBUF_1.ZMSK = 1 */
         }
-        test = test != 0; write = write != 0;
-        if (!sv || gls.depth_test != test) { if (test) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST); gls.depth_test = test; }
-        if (!sv || gls.depth_mask != write) { glDepthMask(write ? GL_TRUE : GL_FALSE); gls.depth_mask = write; }
+        p->depth_test = test != 0; p->depth_write = write != 0;
     }
     if (st->blend) {
         const GsBlend* b = (active_target == TARGET_MASK) ? &gs_blend2 : &gs_blend;
         const int pm = st->premultiplied_alpha != 0;
-        const GLenum eq = pm ? GL_FUNC_ADD : b->equation;
-        const GLenum src = pm ? GL_ONE : b->src;
-        const GLenum dst = pm ? GL_ONE_MINUS_SRC_ALPHA : b->dst;
-        if (!sv || !gls.blend) glEnable(GL_BLEND);
-        if (!sv || !gls.blend || gls.fix != b->fix) glBlendColor(0.0f, 0.0f, 0.0f, b->fix);
-        if (!sv || !gls.blend || gls.premult != pm || gls.eq != eq || gls.src != src || gls.dst != dst) {
-            if (pm) {
-                glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-                glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-            } else {
-                glBlendEquationSeparate(b->equation, GL_FUNC_ADD);
-                glBlendFuncSeparate(b->src, b->dst, GL_ONE, GL_ZERO);   /* alfa: lo escribe la fuente, como la GS */
-            }
-        }
-        gls.blend = 1; gls.fix = b->fix; gls.premult = pm; gls.eq = eq; gls.src = src; gls.dst = dst;
-    } else {
-        if (!sv || gls.blend) glDisable(GL_BLEND);
-        gls.blend = 0;
+        p->blend = 1;
+        p->blend_premult = pm;
+        p->blend_op = pm ? GFX_BLEND_ADD : b->equation;
+        p->blend_src = pm ? GFX_ONE : b->src;
+        p->blend_dst = pm ? GFX_ONE_MINUS_SRC_ALPHA : b->dst;
+        p->blend_fix = b->fix;
     }
-    {
-        const int cull = st->cull_backfaces != 0;
-        if (!sv || gls.cull != cull) {
-            if (cull) { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); } else glDisable(GL_CULL_FACE);
-            gls.cull = cull;
-        }
-    }
+    p->cull_back = st->cull_backfaces != 0;
 
     if (scissor_enabled) {
-        int sx = (int)((float)scissor_rect[0] * (float)render_width / (float)output_width + 0.5f);
-        int sy = (int)((float)scissor_rect[1] * (float)render_height / (float)output_height + 0.5f);
-        int sw = (int)((float)scissor_rect[2] * (float)render_width / (float)output_width + 0.5f);
-        int sh = (int)((float)scissor_rect[3] * (float)render_height / (float)output_height + 0.5f);
-        const int sc[4] = { sx, render_height - sy - sh, sw, sh };
-        if (!sv || !gls.scissor) glEnable(GL_SCISSOR_TEST);
-        if (!sv || !gls.scissor || memcmp(gls.sc, sc, sizeof(sc)) != 0) {
-            glScissor(sc[0], sc[1], sc[2], sc[3]);
-            memcpy(gls.sc, sc, sizeof(sc));
-        }
-        gls.scissor = 1;
-    } else {
-        if (!sv || gls.scissor) glDisable(GL_SCISSOR_TEST);
-        gls.scissor = 0;
+        p->scissor_on = 1;
+        p->scissor_x = (int)((float)scissor_rect[0] * (float)render_width / (float)output_width + 0.5f);
+        p->scissor_y = (int)((float)scissor_rect[1] * (float)render_height / (float)output_height + 0.5f);
+        p->scissor_w = (int)((float)scissor_rect[2] * (float)render_width / (float)output_width + 0.5f);
+        p->scissor_h = (int)((float)scissor_rect[3] * (float)render_height / (float)output_height + 0.5f);
     }
 
-    if (!sv || gls.program != program) { glUseProgram(program); gls.program = program; }
-    gls.valid = 1;
-    {
-        /* Los uniformes pertenecen al programa: solo se suben los que cambian respecto al draw anterior
-         * (en escenas de ~1000 draws por frame esto es lo que mas CPU consumia). */
-        UniformCache n;
-        memset(&n, 0, sizeof(n));
-        n.target[0] = (float)output_width; n.target[1] = (float)output_height;
-        n.projection = projection_value;
-        n.aspect[0] = aspect_w; n.aspect[1] = aspect_h;
-        n.offset[0] = offset_x; n.offset[1] = offset_y;
-        n.textured = st->textured != 0;
-        n.fog_enabled = global_fog_enabled && st->fog;   /* la GS solo aplica niebla con PRIM.FGE */
-        memcpy(n.fog_color, global_fog_color, sizeof(n.fog_color));
-        n.alpha_test = st->alpha_test != 0;
-        n.alpha_ref = st->alpha_ref;
-        n.screen_space = st->screen_space;   /* 0 espacio de vista, 1 pantalla, 2 pantalla homogenea (w = 1/q), 3 homogenea con vertices crudos */
-        n.texture_size[0] = st->texture_width > 0.0f ? st->texture_width : 1.0f;
-        n.texture_size[1] = st->texture_height > 0.0f ? st->texture_height : 1.0f;
-        n.texture_function = st->texture_function;
-        n.texture_alpha = st->texture_alpha != 0;
-        n.texture_perspective = st->texture_perspective != 0;
-        n.alpha_pass = alpha_pass;
-        n.zbuf[0] = st->zbuff_a; n.zbuf[1] = st->zbuff_b;
-        n.z_int = st->z_int != 0;
-        n.zq = z_quant || st->zq_force != 0;
-        n.uv_clamp_on = st->uv_clamp != 0;
-        n.ui_premul = st->linear_filter != 0 ? st->ui_premul_filter : 0;
-        if (n.uv_clamp_on) memcpy(n.uv_clamp, st->uv_clamp_rect, sizeof(n.uv_clamp));
-#define UNIFORM_CHANGED(f) (!uniform_cache_valid || memcmp(&uniform_cache.f, &n.f, sizeof(n.f)) != 0)
-        if (UNIFORM_CHANGED(target)) glUniform2f(u_target, n.target[0], n.target[1]);
-        if (UNIFORM_CHANGED(projection)) glUniform1f(u_projection, n.projection);
-        if (UNIFORM_CHANGED(aspect)) glUniform2f(u_aspect, n.aspect[0], n.aspect[1]);
-        if (UNIFORM_CHANGED(offset)) glUniform2f(u_offset, n.offset[0], n.offset[1]);
-        if (!uniform_cache_valid) {
-            glUniform1f(u_near, GS_NEAR);
-            glUniform1f(u_far, GS_FAR);
-            glUniform1i(u_texture, 0);
-        }
-        if (UNIFORM_CHANGED(textured)) glUniform1i(u_textured, n.textured);
-        if (UNIFORM_CHANGED(fog_enabled)) glUniform1i(u_fog_enabled, n.fog_enabled);
-        if (UNIFORM_CHANGED(fog_color)) glUniform3f(u_fog_color, n.fog_color[0], n.fog_color[1], n.fog_color[2]);
-        if (UNIFORM_CHANGED(alpha_test)) glUniform1i(u_alpha_test, n.alpha_test);
-        if (UNIFORM_CHANGED(alpha_ref)) glUniform1f(u_alpha_ref, n.alpha_ref);
-        if (UNIFORM_CHANGED(screen_space)) glUniform1i(u_screen_space, n.screen_space);
-        if (UNIFORM_CHANGED(texture_size)) glUniform2f(u_texture_size, n.texture_size[0], n.texture_size[1]);
-        if (UNIFORM_CHANGED(zbuf)) glUniform2f(u_zbuf, n.zbuf[0], n.zbuf[1]);
-        if (UNIFORM_CHANGED(z_int)) glUniform1i(u_z_int, n.z_int);
-        if (UNIFORM_CHANGED(zq)) glUniform1i(u_zquant, n.zq);
-        if (UNIFORM_CHANGED(texture_function)) glUniform1i(u_texture_function, n.texture_function);
-        if (UNIFORM_CHANGED(texture_alpha)) glUniform1i(u_texture_alpha, n.texture_alpha);
-        if (UNIFORM_CHANGED(texture_perspective)) glUniform1i(u_texture_perspective, n.texture_perspective);
-        if (UNIFORM_CHANGED(alpha_pass)) glUniform1i(u_alpha_pass, n.alpha_pass);
-        if (UNIFORM_CHANGED(uv_clamp_on)) glUniform1i(u_uv_clamp_on, n.uv_clamp_on);
-        if (UNIFORM_CHANGED(ui_premul)) glUniform1i(u_ui_premul, n.ui_premul);
-        if (UNIFORM_CHANGED(uv_clamp)) glUniform4f(u_uv_clamp, n.uv_clamp[0], n.uv_clamp[1], n.uv_clamp[2], n.uv_clamp[3]);
-#undef UNIFORM_CHANGED
-        uniform_cache = n;
-        uniform_cache_valid = 1;
-    }
-
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, st->texture);
+    p->texture = st->texture;
+    p->target_size[0] = (float)output_width; p->target_size[1] = (float)output_height;
+    p->projection = projection_value;
+    p->aspect[0] = aspect_w; p->aspect[1] = aspect_h;
+    p->offset[0] = offset_x; p->offset[1] = offset_y;
+    p->textured = st->textured != 0;
+    p->fog_enabled = global_fog_enabled && st->fog;   /* la GS solo aplica niebla con PRIM.FGE */
+    memcpy(p->fog_color, global_fog_color, sizeof(p->fog_color));
+    p->alpha_test = st->alpha_test != 0;
+    p->alpha_ref = st->alpha_ref;
+    p->screen_space = st->screen_space;   /* 0 espacio de vista, 1 pantalla, 2 pantalla homogenea (w = 1/q), 3 homogenea con vertices crudos */
+    p->texture_size[0] = st->texture_width > 0.0f ? st->texture_width : 1.0f;
+    p->texture_size[1] = st->texture_height > 0.0f ? st->texture_height : 1.0f;
+    p->texture_function = st->texture_function;
+    p->texture_alpha = st->texture_alpha != 0;
+    p->texture_perspective = st->texture_perspective != 0;
+    p->alpha_pass = alpha_pass;
+    p->zbuf[0] = st->zbuff_a; p->zbuf[1] = st->zbuff_b;
+    p->z_int = st->z_int != 0;
+    p->zq = z_quant || st->zq_force != 0;
+    p->uv_clamp_on = st->uv_clamp != 0;
+    p->ui_premul = st->linear_filter != 0 ? st->ui_premul_filter : 0;
+    if (p->uv_clamp_on) memcpy(p->uv_clamp, st->uv_clamp_rect, sizeof(p->uv_clamp));
 }
 
 /* Los vertices se escriben en un buffer circular grande (un glBufferSubData por draw, sin malloc ni reasignar el almacen);
@@ -1080,29 +796,20 @@ static void apply_state(const PcNativeDrawState* st)
 #define BATCH_MAX_VERTICES 65536
 static NativeGpuVertex* batch_vertices;
 static int batch_count, batch_target;
-static GLenum batch_topology;
+static GfxTopology batch_topology;
 static PcNativeDrawState batch_state;
 
-static void emit_draw_impl(const NativeGpuVertex* upload, int count, const PcNativeDrawState* state, GLenum topology)
+static void emit_draw_impl(const NativeGpuVertex* upload, int count, const PcNativeDrawState* state, GfxTopology topology)
 {
-    apply_state(state);
-    glBindVertexArray(vertex_array);
-    glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer);
-    if (stream_cursor + (unsigned)count > STREAM_VERTICES) {   /* buffer lleno: se suelta el almacen anterior (orphaning) */
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(STREAM_VERTICES * sizeof(NativeGpuVertex)), NULL, GL_STREAM_DRAW);
-        stream_cursor = 0;
-    }
-    glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)((size_t)stream_cursor * sizeof(NativeGpuVertex)),
-                    (GLsizeiptr)((size_t)count * sizeof(NativeGpuVertex)), upload);
-    glDrawArrays(topology, (GLint)stream_cursor, count);
-    stream_cursor += (unsigned)count;
-    glBindVertexArray(0);
+    GfxDrawPacket packet;
+    build_packet(state, &packet);
+    gfxDraw(&packet, upload, count, topology);
 }
 
 /* Tiempo de CPU dentro de los draws GL (apply_state + subida + glDrawArrays), solo con profile_game=1. Sirve para repartir el coste
  * de CPU entre "preparar la geometria" y "enviarla al driver", que de otro modo se mezclan con quien provoca el vaciado del lote
  * (p. ej. el cambio de textura del chunk CtTid). */
-static void emit_draw(const NativeGpuVertex* upload, int count, const PcNativeDrawState* state, GLenum topology)
+static void emit_draw(const NativeGpuVertex* upload, int count, const PcNativeDrawState* state, GfxTopology topology)
 {
     if (gpu_profile_on()) {
         double t0 = pcGameProfileNowMs();
@@ -1126,10 +833,10 @@ static void batch_flush(void)
     stat_batches++;
 }
 
-static void batch_add(const NativeGpuVertex* v, int count, const PcNativeDrawState* state, GLenum topology)
+static void batch_add(const NativeGpuVertex* v, int count, const PcNativeDrawState* state, GfxTopology topology)
 {
     int extra, parity_fix = 0;
-    if (topology == GL_TRIANGLES) count -= count % 3;
+    if (topology == GFX_TRIANGLES) count -= count % 3;
     if (count < 3) return;   /* GL no dibuja nada con menos de un triangulo */
     if (batch_count > 0 && (topology != batch_topology || active_target != batch_target ||
                             memcmp(state, &batch_state, sizeof(batch_state)) != 0))
@@ -1138,7 +845,7 @@ static void batch_add(const NativeGpuVertex* v, int count, const PcNativeDrawSta
         batch_vertices = (NativeGpuVertex*)malloc((size_t)BATCH_MAX_VERTICES * sizeof(*batch_vertices));
         if (!batch_vertices) { emit_draw(v, count, state, topology); return; }
     }
-    if (batch_count > 0 && topology == GL_TRIANGLE_STRIP) {
+    if (batch_count > 0 && topology == GFX_TRIANGLE_STRIP) {
         parity_fix = ((batch_count + 2) & 1) != 0;
         extra = 2 + parity_fix;
     } else extra = 0;
@@ -1156,7 +863,7 @@ static void batch_add(const NativeGpuVertex* v, int count, const PcNativeDrawSta
     batch_count += count;
 }
 
-static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNativeDrawState* state, GLenum topology)
+static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNativeDrawState* state, GfxTopology topology)
 {
     NativeGpuVertex* upload;
     int i;
@@ -1192,7 +899,7 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
             }
         }
     }
-    if (state && (topology == GL_TRIANGLE_STRIP || topology == GL_TRIANGLES) && count < 8192) {
+    if (state && (topology == GFX_TRIANGLE_STRIP || topology == GFX_TRIANGLES) && count < 8192) {
         batch_add(upload, count, state, topology);
         return;
     }
@@ -1313,7 +1020,7 @@ static unsigned long long ot_texture_hash(GLuint id)   /* solo para el volcado d
     return 0;
 }
 
-static void queue_transparent(const PcNativeVertex* vertices, int count, const PcNativeDrawState* state, GLenum topology)
+static void queue_transparent(const PcNativeVertex* vertices, int count, const PcNativeDrawState* state, GfxTopology topology)
 {
     NativeQueuedDraw* item;
     float depth = 0.0f;
@@ -1388,7 +1095,7 @@ void pcRendererSetZQuantForce(int context, int on)
     if (on) zq_force_mask |= (unsigned)context; else zq_force_mask &= ~(unsigned)context;
 }
 
-static void draw(const PcNativeVertex* v, int n, const PcNativeDrawState* state, GLenum topology)
+static void draw(const PcNativeVertex* v, int n, const PcNativeDrawState* state, GfxTopology topology)
 {
     PcNativeDrawState zi;
     const int zq_hint = zq_force_mask != 0;
@@ -1404,17 +1111,17 @@ static void draw(const PcNativeVertex* v, int n, const PcNativeDrawState* state,
 
 void pcRendererDrawTriangleStrip(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
-    draw(v, n, s, GL_TRIANGLE_STRIP);
+    draw(v, n, s, GFX_TRIANGLE_STRIP);
 }
 
 void pcRendererDrawTriangles(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
-    draw(v, n, s, GL_TRIANGLES);
+    draw(v, n, s, GFX_TRIANGLES);
 }
 
 void pcRendererDrawPoints(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
-    draw(v, n, s, GL_POINTS);
+    draw(v, n, s, GFX_POINTS);
 }
 
 /* line_quads: cada segmento (2 vertices, en unidades de juego 640x480) pasa a 2 triangulos de 1 unidad de ancho, con los extremos EXACTOS
@@ -1427,7 +1134,7 @@ void pcRendererDrawLines(const PcNativeVertex* v, int n, const PcNativeDrawState
     static PcNativeVertex quad[LINE_QUAD_SEGMENTS * 6];
     int segments = n / 2, k, o = 0;
     if (!line_quads || s == NULL || s->screen_space != 1 || segments < 1 || segments > LINE_QUAD_SEGMENTS) {
-        draw(v, n, s, GL_LINES);
+        draw(v, n, s, GFX_LINES);
         return;
     }
     for (k = 0; k < segments; k++) {
@@ -1445,12 +1152,12 @@ void pcRendererDrawLines(const PcNativeVertex* v, int n, const PcNativeDrawState
         quad[o++] = c0; quad[o++] = c1; quad[o++] = c2;
         quad[o++] = c2; quad[o++] = c1; quad[o++] = c3;
     }
-    draw(quad, o, s, GL_TRIANGLES);
+    draw(quad, o, s, GFX_TRIANGLES);
 }
 
 void pcRendererDrawLineStrip(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
-    draw(v, n, s, GL_LINE_STRIP);
+    draw(v, n, s, GFX_LINE_STRIP);
 }
 
 void pcRendererDrawScreenTriangles(const PcNativeVertex* v, int n, const PcNativeDrawState* state)
@@ -1458,7 +1165,7 @@ void pcRendererDrawScreenTriangles(const PcNativeVertex* v, int n, const PcNativ
     PcNativeDrawState ss;
     if (state) ss = *state; else memset(&ss, 0, sizeof(ss));
     ss.screen_space = 1;
-    draw(v, n, &ss, GL_TRIANGLES);
+    draw(v, n, &ss, GFX_TRIANGLES);
 }
 
 /* Vacia la cola de primitivos con ABE en el orden del OT (bucket de Z de mayor a menor distancia, despues orden de envio).
@@ -1746,7 +1453,7 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
             blend_decode(&shadow_fill, &gs_blend);
         }
         active_target = TARGET_SCREEN;
-        draw_immediate(v, 6, &st, GL_TRIANGLES);
+        draw_immediate(v, 6, &st, GFX_TRIANGLES);
         batch_flush();
         gs_blend = saved_blend;
         active_target = saved_target;
