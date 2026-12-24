@@ -360,69 +360,21 @@ static int post_needed(void)
     return present_dither || present_ntsc || RGBRange != 0 || image_adjustments_active();
 }
 
+/* Los objetos de la escena los crea el backend (pc_gfx_gl.c); aqui solo se guardan sus handles. */
 static int create_targets(int width, int height)
 {
-    GLenum status;
+    GfxTargets t;
+    int ok;
     batch_flush();
     render_width = width;
     render_height = height;
 
-    if (framebuffer) glDeleteFramebuffers(1, &framebuffer);
-    if (mask_framebuffer) glDeleteFramebuffers(1, &mask_framebuffer);
-    if (color_target) glDeleteTextures(1, &color_target);
-    if (mask_target) glDeleteTextures(1, &mask_target);
-    if (depth_target) glDeleteTextures(1, &depth_target);
-
-    glGenTextures(1, &color_target);
-    glBindTexture(GL_TEXTURE_2D, color_target);
-    if (color_buffer_bits == 16) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_HALF_FLOAT, NULL);
-    else glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-    glGenTextures(1, &depth_target);
-    glBindTexture(GL_TEXTURE_2D, depth_target);
-    if (z_float) glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, width, height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
-    else glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-
-    glGenFramebuffers(1, &framebuffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color_target, 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depth_target, 0);
-    status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    if (status != GL_FRAMEBUFFER_COMPLETE) {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        pcLog("native renderer: framebuffer incomplete (0x%04x)", (unsigned int)status);
-        if (color_buffer_bits == 16) {   /* la GPU no admite RGBA16F como destino: se reintenta con RGBA8 */
-            color_buffer_bits = 8;
-            pcLog("native renderer: color_buffer_bits=16 no disponible, se usa RGBA8");
-            return create_targets(width, height);
-        }
-        return 0;
-    }
-
-    /* Mascara de sombras: mismo tamano que la escena y la MISMA textura de profundidad (ZBUF_2 = ZBUF_1 en la GS). */
-    glGenTextures(1, &mask_target);
-    glBindTexture(GL_TEXTURE_2D, mask_target);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glGenFramebuffers(1, &mask_framebuffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, mask_framebuffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, mask_target, 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depth_target, 0);
-    status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    if (status != GL_FRAMEBUFFER_COMPLETE) {
-        pcLog("native renderer: shadow mask framebuffer incomplete (0x%04x)", (unsigned int)status);
-        return 0;
-    }
+    t.scene_fbo = framebuffer; t.mask_fbo = mask_framebuffer;
+    t.color = color_target; t.mask = mask_target; t.depth = depth_target;
+    ok = gfxTargetsCreate(&t, width, height, &color_buffer_bits, z_float);   /* puede bajar color_buffer_bits a 8 */
+    framebuffer = t.scene_fbo; mask_framebuffer = t.mask_fbo;
+    color_target = t.color; mask_target = t.mask; depth_target = t.depth;
+    if (!ok) return 0;
     gl_shadow_invalidate();
     return 1;
 }
@@ -548,11 +500,12 @@ void pcRendererShutdown(void)
     render_copy_fbo = 0;
     if (render_texture) glDeleteTextures(1, &render_texture);
     render_texture = render_texture_fbo = 0;
-    glDeleteFramebuffers(1, &framebuffer);
-    glDeleteFramebuffers(1, &mask_framebuffer);
-    glDeleteTextures(1, &color_target);
-    glDeleteTextures(1, &mask_target);
-    glDeleteTextures(1, &depth_target);
+    {
+        GfxTargets t;
+        t.scene_fbo = framebuffer; t.mask_fbo = mask_framebuffer;
+        t.color = color_target; t.mask = mask_target; t.depth = depth_target;
+        gfxTargetsDestroy(&t);
+    }
     vertex_buffer = framebuffer = color_target = depth_target = mask_framebuffer = mask_target = 0;
     ready = 0;
 }

@@ -19,7 +19,8 @@ Plataformas a probar primero: Windows y Linux.
 
 ## Orden de trabajo (cada rebanada compila y no cambia lo que se ve)
 1. Texturas: crear/actualizar/borrar/configurar.  <- hecho en esta rama
-2. Targets (escena, mascara de sombra, profundidad), clear, viewport, frame begin/end.
+2. Targets (escena, mascara de sombra, profundidad): creacion y destruccion.  <- hecho (`gfxTargetsCreate/Destroy`).
+   Queda para la rebanada 3 todo lo que *usa* esos targets (bind, clear, viewport, frame begin/end), porque va dentro de `apply_state`.
 3. Paquete de dibujo (`apply_state` + `emit_draw_impl`), VBO de streaming.
 4. Init/shutdown, programas y shaders.
 5. Copias RTT, lectura de pantalla.

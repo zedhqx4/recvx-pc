@@ -392,3 +392,12 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Verificado: sintaxis de `pc_renderer.c` y `pc_gfx_gl.c` (mismos 5 warnings previos, ninguno nuevo). NO probado: compilacion
   en Windows ni ejecucion; comparar capturas F8 antes/despues. Una diferencia menor: al actualizar una textura desconocida ya
   no se hace bind ni pixelstore antes de buscarla (no tiene efecto visible).
+
+### 0.9.331 - refactor: backend grafico, rebanada 2 (targets de la escena)
+- Sin cambios visibles ni claves nuevas. `create_targets()` y el borrado en `pcRendererShutdown()` ahora llaman a
+  `gfxTargetsCreate/Destroy` (`pc_gfx.h`); el codigo GL (color RGBA16F/RGBA8, profundidad 24/float32, mascara de sombras que
+  comparte la profundidad, comprobacion de framebuffer completo) se movio tal cual a `pc_gfx_gl.c`.
+- El reintento con RGBA8 cuando la GPU no admite RGBA16F ahora vive en el backend y devuelve `color_buffer_bits` real al nucleo.
+- Verificado: sintaxis de `pc_renderer.c` y `pc_gfx_gl.c`, mismos 5 avisos previos y ninguno nuevo. NO probado: compilacion
+  en Windows ni ejecucion; comparar capturas F8 antes/despues, y probar un cambio de resolucion interna (`render=`) que
+  recrea los targets.

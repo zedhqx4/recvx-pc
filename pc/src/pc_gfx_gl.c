@@ -72,3 +72,75 @@ void gfxTextureConfigure(unsigned int texture, int linear, int wrap_u, int wrap_
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, (GLint)wu);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, (GLint)wv);
 }
+
+/* ---- Scene targets (slice 2) ------------------------------------------------------------------------------------------ */
+
+void gfxTargetsDestroy(GfxTargets* t)
+{
+    if (t->scene_fbo) glDeleteFramebuffers(1, &t->scene_fbo);
+    if (t->mask_fbo) glDeleteFramebuffers(1, &t->mask_fbo);
+    if (t->color) glDeleteTextures(1, &t->color);
+    if (t->mask) glDeleteTextures(1, &t->mask);
+    if (t->depth) glDeleteTextures(1, &t->depth);
+    t->scene_fbo = t->mask_fbo = t->color = t->mask = t->depth = 0;
+}
+
+int gfxTargetsCreate(GfxTargets* t, int width, int height, int* color_bits, int z_float)
+{
+    GLenum status;
+retry:
+    gfxTargetsDestroy(t);
+
+    glGenTextures(1, &t->color);
+    glBindTexture(GL_TEXTURE_2D, t->color);
+    if (*color_bits == 16) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_HALF_FLOAT, NULL);
+    else glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glGenTextures(1, &t->depth);
+    glBindTexture(GL_TEXTURE_2D, t->depth);
+    if (z_float) glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, width, height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+    else glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+    glGenFramebuffers(1, &t->scene_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, t->scene_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->color, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, t->depth, 0);
+    status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        pcLog("native renderer: framebuffer incomplete (0x%04x)", (unsigned int)status);
+        if (*color_bits == 16) {   /* la GPU no admite RGBA16F como destino: se reintenta con RGBA8 */
+            *color_bits = 8;
+            pcLog("native renderer: color_buffer_bits=16 no disponible, se usa RGBA8");
+            goto retry;
+        }
+        return 0;
+    }
+
+    /* Mascara de sombras: mismo tamano que la escena y la MISMA textura de profundidad (ZBUF_2 = ZBUF_1 en la GS). */
+    glGenTextures(1, &t->mask);
+    glBindTexture(GL_TEXTURE_2D, t->mask);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenFramebuffers(1, &t->mask_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, t->mask_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->mask, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, t->depth, 0);
+    status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        pcLog("native renderer: shadow mask framebuffer incomplete (0x%04x)", (unsigned int)status);
+        return 0;
+    }
+    return 1;
+}
+

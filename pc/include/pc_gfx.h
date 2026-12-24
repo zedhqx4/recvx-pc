@@ -11,6 +11,7 @@
  *
  * STATUS (see coord/PLAN_BACKENDS.md). The split is done in slices; each slice moves one group of GL objects out of pc_renderer.c:
  *   [done]        textures           gfxTexture*
+ *   [done]        scene targets      gfxTargets*
  *   [provisional] everything below the marker. Signatures are a first draft taken from the GL calls that each function makes today
  *                 and will change when the corresponding slice is moved; nothing calls them yet.
  */
@@ -27,6 +28,23 @@ void gfxTextureUpdate(unsigned int texture, const unsigned char* rgba, int width
 void gfxTextureDelete(const unsigned int* textures, int count);
 /* wrap_u / wrap_v: 1 or 2 = clamp to edge, anything else = repeat (the GS CLAMP register values). */
 void gfxTextureConfigure(unsigned int texture, int linear, int wrap_u, int wrap_v);
+
+/* ---- Scene targets (slice 2) ----------------------------------------------------------------------------------------- */
+
+/* The off-screen buffers the whole frame is drawn into. The core keeps the handles and passes them back to the backend; it
+ * never looks inside them. scene = colour + depth, mask = shadow mask (the GS context 2) that SHARES the depth texture. */
+typedef struct GfxTargets {
+    unsigned int scene_fbo, mask_fbo;       /* render targets (framebuffer objects in GL) */
+    unsigned int color, mask, depth;        /* their textures */
+} GfxTargets;
+
+/* (Re)creates all targets at width x height; anything held in t is destroyed first. *color_bits is 16 (RGBA16F) or 8 (RGBA8):
+ * when the GPU cannot render to RGBA16F the backend retries with RGBA8 and writes 8 back, so the core knows what it got.
+ * z_float: 1 = 32-bit float depth, 0 = 24-bit integer depth. Returns 0 on failure (the reason is logged); t then still holds
+ * whatever was created, so gfxTargetsDestroy cleans up. */
+int gfxTargetsCreate(GfxTargets* t, int width, int height, int* color_bits, int z_float);
+/* Destroys everything in t and zeroes it. Safe on a zeroed struct. */
+void gfxTargetsDestroy(GfxTargets* t);
 
 /* ---- Provisional: not implemented by any backend yet ------------------------------------------------------------------ */
 /* Draw: one call per batch with everything apply_state() computes today (target, viewport, depth, blend, cull, scissor, the
