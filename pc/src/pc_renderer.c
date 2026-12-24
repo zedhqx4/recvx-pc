@@ -7,7 +7,6 @@
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 
-#include "pc_gl.h"
 #include "pc_gfx.h"
 #include "pc_renderer.h"
 #include "pc_platform.h"
@@ -56,7 +55,7 @@ typedef struct {
 
 /* translucent: la textura tiene algun texel con alfa < 128 (escala GS), incluido 0: el filtro bilineal mezcla esos texels con los
  * opacos y da fragmentos de alfa intermedio en los bordes. */
-typedef struct { GLuint id; int width, height; int translucent; } NativeTextureInfo;
+typedef struct { unsigned int id; int width, height; int translucent; } NativeTextureInfo;
 static NativeQueuedDraw* transparent_queue;
 static int transparent_count, transparent_capacity;
 static unsigned long long transparent_sequence;
@@ -65,12 +64,12 @@ static int native_texture_count, native_texture_capacity;
 static float current_texture_width = 1.0f, current_texture_height = 1.0f;
 static int current_texture_function, current_texture_alpha = 1;
 
-static GLuint framebuffer;
-static GLuint render_texture, render_texture_fbo;   /* copia reducida de la pantalla usada como textura */
+static unsigned int framebuffer;
+static unsigned int render_texture, render_texture_fbo;   /* copia reducida de la pantalla usada como textura */
 static int render_texture_scale = -1;
-static GLuint color_target;
-static GLuint depth_target;
-static GLuint mask_target, mask_framebuffer;   /* contexto 2 de la GS: mascara de sombras, comparte la profundidad */
+static unsigned int color_target;
+static unsigned int depth_target;
+static unsigned int mask_target, mask_framebuffer;   /* contexto 2 de la GS: mascara de sombras, comparte la profundidad */
 enum { TARGET_SCREEN = 0, TARGET_MASK = 1 };
 static int active_target = TARGET_SCREEN;
 static int output_width = 640;
@@ -86,7 +85,7 @@ static float clear_color[4] = { 0, 0, 0, 1 };
 static int global_fog_enabled;
 static float global_fog_color[3];
 static int ready;
-static GLuint current_texture;
+static unsigned int current_texture;
 static int depth_override_test = -1;
 static int depth_override_write = -1;
 static int burst_remaining, burst_index;   /* captura en rafaga (F8), ver pcRendererCaptureBurst */
@@ -207,12 +206,9 @@ static int create_targets(int width, int height)
 
 int pcRendererInit(int width, int height)
 {
-    GLuint vs;
+    unsigned int vs;
     if (ready) return 1;
-    if (!pcGlLoad()) {
-        pcPlatformFatal("The graphics driver does not expose the OpenGL 3.3 functions required by the native renderer.");
-        return 0;
-    }
+    if (!gfxLoad()) return 0;   /* el backend avisa al usuario si el driver no sirve */
     if (width < 1 || height < 1) return 0;
 
     output_width = width;
@@ -295,8 +291,7 @@ void pcRendererShutdown(void)
  * Los resultados se leen sin bloquear, unos frames despues (anillo de consultas), para no meter una parada de GPU que falsee la
  * medicion. Se reporta junto a vertices y draws del frame para separar tres costes: CPU por vertice (PROFILE strips3D), envio
  * (draws/lotes GL) y GPU (aqui). */
-#define GPUQ_RING 6
-static GLuint gpuq_id[GPUQ_RING];
+#define GPUQ_RING GFX_TIMER_RING
 static int gpuq_state[GPUQ_RING];           /* 0 libre, 1 en curso, 2 cerrada, esperando resultado */
 static unsigned gpuq_verts[GPUQ_RING], gpuq_draws[GPUQ_RING], gpuq_batches[GPUQ_RING];
 static int gpuq_head = -1, gpu_prof = -1;
@@ -304,8 +299,7 @@ static int gpuq_head = -1, gpu_prof = -1;
  * activa al cerrarlo. TIME_ELAPSED solo da el total; ademas cuenta los huecos en que la GPU espera a la CPU, por eso se mide
  * tambien el tiempo de CPU que tarda la escena (begin..end) para compararlo con el de GPU. */
 enum { GPUCAT_DIRECT, GPUCAT_OT, GPUCAT_SHADOW, GPUCAT_RTT, GPUCAT_RTT_CLEAR, GPUCAT_RTT_BLIT, GPUCAT_RTT_ALPHA, GPUCAT_COUNT };
-#define GPUQ_TS_MAX 96
-static GLuint gpuq_ts[GPUQ_RING][GPUQ_TS_MAX];
+#define GPUQ_TS_MAX GFX_TIMER_STAMPS
 static unsigned char gpuq_ts_cat[GPUQ_RING][GPUQ_TS_MAX];
 static int gpuq_ts_n[GPUQ_RING], gpu_cat_cur;
 static double gpuq_cpu0[GPUQ_RING], gpuq_cpu_span[GPUQ_RING];
@@ -366,13 +360,13 @@ static void gpu_timer_begin(void)
     int i, slot = -1;
     if (!gpu_profile_on()) return;
     if (gpuq_head >= 0 && gpuq_state[gpuq_head] == 1) return;   /* otro BeginFrame sin presentado: ya hay una consulta abierta */
-    if (!gpuq_id[0]) glGenQueries(GPUQ_RING, gpuq_id);
+    gfxTimerEnsureSlots();
     for (i = 0; i < GPUQ_RING; i++) if (gpuq_state[i] == 0) { slot = i; break; }
     if (slot < 0) { gpuq_head = -1; return; }    /* anillo lleno: este frame no se mide */
-    if (!gpuq_ts[0][0]) glGenQueries(GPUQ_RING * GPUQ_TS_MAX, &gpuq_ts[0][0]);
-    glBeginQuery(GL_TIME_ELAPSED, gpuq_id[slot]);
+    gfxTimerEnsureStamps();
+    gfxTimerBegin(slot);
     gpuq_fid[slot] = ++gpu_begin_count;
-    glQueryCounter(gpuq_ts[slot][0], GL_TIMESTAMP);
+    gfxTimerStamp(slot, 0);
     gpuq_ts_n[slot] = 1;
     gpu_cat_cur = GPUCAT_DIRECT;
     gpuq_cpu0[slot] = pcGameProfileNowMs();
@@ -388,7 +382,7 @@ static void gpu_mark(int next)
     if (gpuq_head >= 0 && gpuq_state[gpuq_head] == 1 && gpuq_ts_n[gpuq_head] < GPUQ_TS_MAX) {
         int n = gpuq_ts_n[gpuq_head];
         batch_flush();
-        glQueryCounter(gpuq_ts[gpuq_head][n], GL_TIMESTAMP);
+        gfxTimerStamp(gpuq_head, n);
         gpuq_ts_cat[gpuq_head][n] = (unsigned char)gpu_cat_cur;
         gpuq_ts_n[gpuq_head] = n + 1;
     }
@@ -402,28 +396,22 @@ static void gpu_timer_end(void)
     if (gpuq_head >= 0 && gpuq_state[gpuq_head] == 1) {
         gpu_mark(GPUCAT_DIRECT);   /* cierra el ultimo intervalo */
         gpuq_cpu_span[gpuq_head] = pcGameProfileNowMs() - gpuq_cpu0[gpuq_head];
-        glEndQuery(GL_TIME_ELAPSED);
+        gfxTimerEnd();
         gpuq_state[gpuq_head] = 2;
         gpuq_verts[gpuq_head] = stat_vertices; gpuq_draws[gpuq_head] = stat_immediate; gpuq_batches[gpuq_head] = stat_batches;
         gpuq_head = -1;
     }
     for (i = 0; i < GPUQ_RING; i++) {
-        GLint ready_flag = 0;
         if (gpuq_state[i] != 2) continue;
-        glGetQueryObjectiv(gpuq_id[i], GL_QUERY_RESULT_AVAILABLE, &ready_flag);
-        if (!ready_flag) continue;
+        if (!gfxTimerAvailable(i)) continue;
         {
-            uint64_t ns = 0;
-            double ms;
-            glGetQueryObjectui64v(gpuq_id[i], GL_QUERY_RESULT, &ns);
-            ms = (double)ns / 1.0e6;
+            double ms = gfxTimerElapsedMs(i);
             if (pcPerfOn()) perf_gpu_note(i, ms);
             {
                 int k;
                 uint64_t prev = 0;
                 for (k = 0; k < gpuq_ts_n[i]; k++) {
-                    uint64_t t = 0;
-                    glGetQueryObjectui64v(gpuq_ts[i][k], GL_QUERY_RESULT, &t);
+                    uint64_t t = gfxTimerStampNs(i, k);
                     if (k > 0) {
                         gpu_cat_ms[gpuq_ts_cat[i][k]] += (double)(t - prev) / 1.0e6;
                         gpu_cat_ivl[gpuq_ts_cat[i][k]] += 1.0;
@@ -907,10 +895,10 @@ static int ot_back_ready, ot_back_on;
 static unsigned long long ot_back_tags[OT_BACK_MAX_TAGS];
 static int ot_back_tag_kind[OT_BACK_MAX_TAGS];
 static int ot_back_tag_count;
-static GLuint ot_kind_ids[OT_BACK_IDS];
+static unsigned int ot_kind_ids[OT_BACK_IDS];
 static int ot_kind_of[OT_BACK_IDS];
 static int ot_kind_count;
-static struct { GLuint id; unsigned long long hash; } ot_hash_tab[OT_HASH_TABLE];
+static struct { unsigned int id; unsigned long long hash; } ot_hash_tab[OT_HASH_TABLE];
 static int ot_hash_count;
 
 static void ot_back_init(void)
@@ -949,7 +937,7 @@ static void ot_back_init(void)
 }
 
 /* Al subir una textura (<= 256x256): huella del contenido; si es de cristal o sangre se recuerda su id. */
-static void ot_back_register_texture(GLuint id, const unsigned char* rgba, int width, int height)
+static void ot_back_register_texture(unsigned int id, const unsigned char* rgba, int width, int height)
 {
     unsigned long long hsh = 1469598103934665603ULL;
     size_t k, n;
@@ -963,7 +951,7 @@ static void ot_back_register_texture(GLuint id, const unsigned char* rgba, int w
         if (ot_back_tags[t] == hsh && ot_kind_count < OT_BACK_IDS) { ot_kind_ids[ot_kind_count] = id; ot_kind_of[ot_kind_count++] = ot_back_tag_kind[t]; break; }
 }
 
-static void ot_back_forget_texture(GLuint id)
+static void ot_back_forget_texture(unsigned int id)
 {
     int i;
     for (i = 0; i < ot_kind_count; i++)
@@ -972,7 +960,7 @@ static void ot_back_forget_texture(GLuint id)
         if (ot_hash_tab[i].id == id) { ot_hash_tab[i] = ot_hash_tab[ot_hash_count - 1]; ot_hash_count--; break; }
 }
 
-static unsigned long long ot_texture_hash(GLuint id)   /* solo para el volcado de la rafaga F8 */
+static unsigned long long ot_texture_hash(unsigned int id)   /* solo para el volcado de la rafaga F8 */
 {
     int i;
     for (i = 0; i < ot_hash_count; i++) if (ot_hash_tab[i].id == id) return ot_hash_tab[i].hash;
@@ -1137,7 +1125,7 @@ void pcRendererDrawScreenTriangles(const PcNativeVertex* v, int n, const PcNativ
  *   objetos y de archivos, sin depender del orden de envio. */
 static int ot_flush_logs;
 
-static int texture_is_translucent(GLuint id);
+static int texture_is_translucent(unsigned int id);
 
 /* Con ABE hay fragmentos con alfa < 1 si algun vertice tiene alfa < 1 o la textura tiene texels con alfa < 1 (los bordes filtrados
  * de una mascara salen con alfa intermedio aunque los texels sean solo 0 o 255). */
@@ -1436,9 +1424,10 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
 /* perf_log: texturas subidas (cantidad y KB de RGBA) desde la ultima llamada, y resolucion interna de render actual */
 void pcRendererPerfInfo(char* out, int size)
 {
+    const char *vendor, *renderer, *version;
+    gfxDriverStrings(&vendor, &renderer, &version);
     snprintf(out, (size_t)size, "GL vendor: %s\nGL renderer: %s\nGL version: %s\nrender %dx%d  output %dx%d",
-             (const char*)glGetString(GL_VENDOR), (const char*)glGetString(GL_RENDERER), (const char*)glGetString(GL_VERSION),
-             render_width, render_height, output_width, output_height);
+             vendor, renderer, version, render_width, render_height, output_width, output_height);
 }
 
 void pcRendererPerfTake(unsigned* uploads, unsigned* kb, int* rw, int* rh)
@@ -1455,7 +1444,7 @@ void pcRendererShadowCompose(float x0, float y0, float x1, float y1, int shade)
     gpu_mark(GPUCAT_DIRECT);
 }
 
-static void remember_texture(GLuint id, int width, int height, int translucent)
+static void remember_texture(unsigned int id, int width, int height, int translucent)
 {
     int i;
     for (i = 0; i < native_texture_count; i++) {
@@ -1492,7 +1481,7 @@ static int rgba_has_partial_alpha(const unsigned char* rgba, int width, int heig
 }
 
 /* Diagnostico: histograma del alfa de las primeras texturas subidas (para ver con que alfa llegan las mascaras de texto) */
-static void log_texture_alpha(const char* what, GLuint id, const unsigned char* rgba, int width, int height)
+static void log_texture_alpha(const char* what, unsigned int id, const unsigned char* rgba, int width, int height)
 {
     static int logged;
     size_t i, n = (size_t)width * (size_t)height, zero = 0, partial = 0;
@@ -1505,7 +1494,7 @@ static void log_texture_alpha(const char* what, GLuint id, const unsigned char* 
     pcLog("texture alpha (%s): id=%u %dx%d zero=%zu partial=%zu opaque=%zu", what, (unsigned)id, width, height, zero, partial, n - zero - partial);
 }
 
-static int texture_is_translucent(GLuint id)
+static int texture_is_translucent(unsigned int id)
 {
     int i;
     for (i = 0; i < native_texture_count; i++)
@@ -1721,7 +1710,7 @@ int pcRendererUpdateTextureRGBA(unsigned int texture, const unsigned char* rgba,
         return 0;
 
     for (i = 0; i < native_texture_count; i++) {
-        if (native_textures[i].id == (GLuint)texture) {
+        if (native_textures[i].id == (unsigned int)texture) {
             const int resize = native_textures[i].width != width || native_textures[i].height != height;
             perf_tex_uploads++; perf_tex_kb += (unsigned)(width * height / 256);
             gfxTextureUpdate(texture, rgba, width, height, resize);
@@ -1730,8 +1719,8 @@ int pcRendererUpdateTextureRGBA(unsigned int texture, const unsigned char* rgba,
                 native_textures[i].height = height;
             }
             native_textures[i].translucent = rgba_has_partial_alpha(rgba, width, height);
-            log_texture_alpha("update", (GLuint)texture, rgba, width, height);
-            if (current_texture == (GLuint)texture) {
+            log_texture_alpha("update", (unsigned int)texture, rgba, width, height);
+            if (current_texture == (unsigned int)texture) {
                 current_texture_width = (float)width;
                 current_texture_height = (float)height;
             }
@@ -1755,7 +1744,7 @@ static void flush_pending_deletes(void)
 
 void pcRendererDeleteTexture(unsigned int texture)
 {
-    GLuint t = (GLuint)texture;
+    unsigned int t = (unsigned int)texture;
     int i;
     batch_flush();
     ot_back_forget_texture(t);
@@ -1780,7 +1769,7 @@ void pcRendererDeleteTexture(unsigned int texture)
 void pcRendererBindTexture(unsigned int texture)
 {
     int i;
-    current_texture = (GLuint)texture;
+    current_texture = (unsigned int)texture;
     current_texture_width = current_texture_height = 1.0f;
     for (i = 0; i < native_texture_count; i++) {
         if (native_textures[i].id == current_texture) {
@@ -1919,7 +1908,7 @@ extern int pcIniGetInt(const char* key, int def);
 static int blur_enabled = -1, blur_strength = 50;
 
 /* Devuelve el framebuffer a leer en el presentado: el mezclado o el de la escena. */
-static GLuint blur_apply(void)
+static unsigned int blur_apply(void)
 {
     if (blur_enabled < 0) {
         blur_enabled = pcIniGetInt("motion_blur", 0) != 0;
@@ -1970,8 +1959,7 @@ void pcRendererPresent(void)
         int saved_depth_test = depth_override_test;
         int saved_depth_write = depth_override_write;
 
-        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-        glViewport(0, 0, render_width, render_height);
+        gfxTargetBindViewport(framebuffer, render_width, render_height);
         scissor_enabled = 0;
         depth_override_test = -1;
         depth_override_write = -1;
@@ -2042,7 +2030,7 @@ void pcRendererPresent(void)
     float aspect;
     if (ready) debug_dump_frame();
     int vw, vh, x, y;
-    GLuint present_source;
+    unsigned int present_source;
     if (!ready) return;
 
     window = SDL_GL_GetCurrentWindow();

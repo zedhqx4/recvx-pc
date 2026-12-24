@@ -29,6 +29,8 @@ Plataformas a probar primero: Windows y Linux.
 6. Desenfoque (`blur_*`) y presentacion (`post_*`, `present_post`, `pcRendererPresent`: NTSC, dither, rango RGB, brillo/contraste/gamma).
    <- hecho (`gfxBlurApply`, `gfxPresentBegin/Post/Blit/End`; el `compile_shader` del nucleo desaparecio).
 7. Timers GPU, informacion del driver, `compile_shader` restante y el resto del cierre.
+   <- hecho (`gfxTimer*`, `gfxDriverStrings`, `gfxTargetBindViewport`, `gfxLoad`). `pc_renderer.c` ya no incluye `pc_gl.h` ni llama a OpenGL:
+   si alguien vuelve a meter una llamada `gl*` en el nucleo, no compila.
 Despues: backend SDL_GPU (shaders SPIR-V; hay que verificar el soporte real en SDL 3.4.18 antes de comprometerse).
 
 ## Verificacion de cada rebanada

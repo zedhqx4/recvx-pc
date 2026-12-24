@@ -451,3 +451,15 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
   `FAKE_FBO_AT=14`. NO probado: Windows ni ejecucion real; comparar capturas F8 y la ventana con `present_ntsc`, `present_dither`,
   `RGBRange`, brillo/contraste/gamma y, si lo usas, `motion_blur=1`.
 
+### 0.9.336 - refactor: backend grafico, rebanada 7 (timers, driver y cierre): el nucleo ya no usa OpenGL
+- Sin cambios visibles ni claves nuevas. Pasan al backend: las consultas de tiempo de GPU de `perf_log`/`profile_game`
+  (`gfxTimerEnsureSlots/EnsureStamps/Begin/Stamp/End/Available/ElapsedMs/StampNs`; el anillo de frames, las categorias y las estadisticas
+  siguen en el nucleo), las cadenas del driver de `pcRendererPerfInfo` (`gfxDriverStrings`), el enlace del target de escena para los
+  overlays de `pcRendererPresent` (`gfxTargetBindViewport`) y la carga de las funciones del API (`gfxLoad`, con su mensaje fatal).
+- `pc_renderer.c` ya no incluye `pc_gl.h`, no usa `GLuint` (ahora `unsigned int`) y no tiene ninguna llamada `gl*`. Compila con solo
+  `pc_gfx.h`: asi un backend nuevo no necesita ningun encabezado de OpenGL.
+- El arnes ahora tambien ejercita los timers (`FAKE_PERF=1`, `FAKE_PROFILE=1`) y `pcRendererPerfInfo`. Ignora el orden de `glGetString`,
+  porque el codigo anterior las pedia como argumentos de un `snprintf` (orden sin definir en C) y el nuevo las pide en orden fijo.
+  Resultado: trazas GL identicas a `optimizacion` en las 190 combinaciones. NO probado: Windows ni ejecucion real; comparar capturas y,
+  con `perf_log=1`, que el log siga mostrando fabricante/renderer/version y los tiempos de GPU.
+

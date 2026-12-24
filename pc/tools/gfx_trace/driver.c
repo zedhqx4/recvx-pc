@@ -87,6 +87,11 @@ int main(int argc, char** argv)
         pcRendererFlushTransparent(); pcRendererFlushTransparentI();
         if (pass == 1) pcRendererSetRenderScale(0.8f, 0.8f);
         pcRendererPresent();
+        if (pass == 0) {   /* cadenas del driver para perf_log */
+            char info[256]; char* q; pcRendererPerfInfo(info, (int)sizeof info);
+            for (q = info; *q; q++) if (*q == '\n') *q = '|';
+            fprintf(trace, "# perfinfo %s\n", info);
+        }
         if (pass == 0) { pcRendererDeleteTexture(tex[1]); pcRendererSetRgbRange(1); pcRendererSetImageAdjustments(0.1f, 1.1f, 1.2f); }
         if (pass == 1) { tex[1] = pcRendererLoadTextureRGBA(px, 16, 16, 1); pcRendererSetRgbRange(0); }
     }

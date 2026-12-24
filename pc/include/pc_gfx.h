@@ -16,6 +16,7 @@
  *   [done]        frame and clears   gfxFrameBegin, gfxClear, gfxClearRect, gfxTargetBind
  *   [done]        render texture     gfxRenderTexture*, gfxCopy*, gfxReadPixels, gfxReadRect, gfxSceneRestore
  *   [done]        blur and present   gfxBlurApply, gfxPresentBegin, gfxPresentPost, gfxPresentBlit, gfxPresentEnd
+ *   [done]        timers, driver     gfxTimer*, gfxDriverStrings, gfxTargetBindViewport (core has no GL calls left)
  *   [provisional] everything below the marker. Signatures are a first draft taken from the GL calls that each function makes today
  *                 and will change when the corresponding slice is moved; nothing calls them yet.
  */
@@ -184,10 +185,35 @@ int gfxPresentPost(unsigned int scene_color, int x, int y, int vw, int vh, const
 void gfxPresentBlit(int src_w, int src_h, int x, int y, int vw, int vh);
 void gfxPresentEnd(void);
 
+/* Loads the API entry points once the window and context exist. On failure the backend tells the user (fatal message) and returns 0. */
+int gfxLoad(void);
+
+/* ---- GPU timers, driver strings, overlay target (slice 7) --------------------------------------------------------------- */
+/* Timers: a ring of GFX_TIMER_RING frame slots, each with one elapsed-time query and GFX_TIMER_STAMPS timestamps. The core owns the
+ * bookkeeping (which slot is free, categories, statistics); the backend only creates, starts, stamps and reads the queries.
+ * gfxTimerEnsureSlots / gfxTimerEnsureStamps create the query objects the first time (cheap to call again).
+ * gfxTimerElapsedMs / gfxTimerStampNs may only be read after gfxTimerAvailable(slot) said the frame's results are ready.
+ * A backend without timer queries can leave these empty and make gfxTimerAvailable return 0. */
+#define GFX_TIMER_RING 6
+#define GFX_TIMER_STAMPS 96
+void gfxTimerEnsureSlots(void);
+void gfxTimerEnsureStamps(void);
+void gfxTimerBegin(int slot);
+void gfxTimerStamp(int slot, int index);
+void gfxTimerEnd(void);
+int gfxTimerAvailable(int slot);
+double gfxTimerElapsedMs(int slot);
+uint64_t gfxTimerStampNs(int slot, int index);
+
+/* Driver identification for perf_log. Any pointer may come back as an empty string. */
+void gfxDriverStrings(const char** vendor, const char** renderer, const char** version);
+
+/* Binds a target for drawing and sets the viewport to (0,0,w,h). */
+void gfxTargetBindViewport(unsigned int target, int w, int h);
+
 /* ---- Provisional: not implemented by any backend yet ------------------------------------------------------------------ */
 /* Draw: one call per batch with everything apply_state() computes today (target, viewport, depth, blend, cull, scissor, the
  * uniform block, bound texture) as plain data, plus the vertices. Modern APIs bake most of this into a pipeline state, so
  * the packet carries values and the backend builds or caches whatever object it needs. */
 /* Targets: scene colour (RGBA8 or RGBA16F) + depth (24-bit or float32), shadow mask sharing that depth, render texture
  * (reduced copy of the screen), read-back of a rectangle, GPU copy of a rectangle into a texture. */
-/* Diagnostics: GPU timer queries (perf_log / profile_game), driver strings. */

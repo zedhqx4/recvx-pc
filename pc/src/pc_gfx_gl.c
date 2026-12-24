@@ -1029,3 +1029,57 @@ void gfxPresentEnd(void)
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     gfxInvalidateState();
 }
+
+/* ---- GPU timers, driver strings, overlay target (slice 7) ---------------------------------------------------------------- */
+
+static GLuint gpuq_id[GFX_TIMER_RING];
+static GLuint gpuq_ts[GFX_TIMER_RING][GFX_TIMER_STAMPS];
+
+void gfxTimerEnsureSlots(void) { if (!gpuq_id[0]) glGenQueries(GFX_TIMER_RING, gpuq_id); }
+void gfxTimerEnsureStamps(void) { if (!gpuq_ts[0][0]) glGenQueries(GFX_TIMER_RING * GFX_TIMER_STAMPS, &gpuq_ts[0][0]); }
+void gfxTimerBegin(int slot) { glBeginQuery(GL_TIME_ELAPSED, gpuq_id[slot]); }
+void gfxTimerStamp(int slot, int index) { glQueryCounter(gpuq_ts[slot][index], GL_TIMESTAMP); }
+void gfxTimerEnd(void) { glEndQuery(GL_TIME_ELAPSED); }
+
+int gfxTimerAvailable(int slot)
+{
+    GLint ready_flag = 0;
+    glGetQueryObjectiv(gpuq_id[slot], GL_QUERY_RESULT_AVAILABLE, &ready_flag);
+    return ready_flag != 0;
+}
+
+double gfxTimerElapsedMs(int slot)
+{
+    uint64_t ns = 0;
+    glGetQueryObjectui64v(gpuq_id[slot], GL_QUERY_RESULT, &ns);
+    return (double)ns / 1.0e6;
+}
+
+uint64_t gfxTimerStampNs(int slot, int index)
+{
+    uint64_t t = 0;
+    glGetQueryObjectui64v(gpuq_ts[slot][index], GL_QUERY_RESULT, &t);
+    return t;
+}
+
+void gfxDriverStrings(const char** vendor, const char** renderer, const char** version)
+{
+    *vendor = (const char*)glGetString(GL_VENDOR);
+    *renderer = (const char*)glGetString(GL_RENDERER);
+    *version = (const char*)glGetString(GL_VERSION);
+}
+
+void gfxTargetBindViewport(unsigned int target, int w, int h)
+{
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    glViewport(0, 0, w, h);
+}
+
+int gfxLoad(void)
+{
+    if (!pcGlLoad()) {
+        pcPlatformFatal("The graphics driver does not expose the OpenGL 3.3 functions required by the native renderer.");
+        return 0;
+    }
+    return 1;
+}

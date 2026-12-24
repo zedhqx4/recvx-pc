@@ -8,7 +8,7 @@ extern FILE* trace;
 /* Ventana falsa no nula: sin ella pcRendererPresent sale antes de dibujar y el desenfoque y el presentado no se ejercitan. */
 SDL_Window* SDL_GL_GetCurrentWindow(void) { return (SDL_Window*)(size_t)1; }
 bool SDL_GetWindowSizeInPixels(SDL_Window* w, int* a, int* b) { (void)w; *a = 1280; *b = 960; return true; }
-int pcGameProfileEnabled(void) { return 0; }
+int pcGameProfileEnabled(void) { return getenv("FAKE_PROFILE") != NULL; }   /* activa los timers de GPU (PROFILE) */
 double pcGameProfileNowMs(void) { return 0.0; }
 /* INI de prueba: variable de entorno TESTINI="clave=valor,clave=valor" */
 int pcIniGet(const char* key, char* out, int size)
@@ -26,7 +26,7 @@ void pcIniSet(const char* key, const char* value) { (void)key; (void)value; }
 void pcLog(const char* fmt, ...) { va_list a; va_start(a, fmt); fputs("# ", trace); vfprintf(trace, fmt, a); fputc('\n', trace); va_end(a); }
 int pcLogDebug(void) { return 0; }
 void pcPlatformFatal(const char* fmt, ...) { va_list a; va_start(a, fmt); fputs("# FATAL ", trace); vfprintf(trace, fmt, a); fputc('\n', trace); va_end(a); }
-int pcPerfOn(void) { return 0; }
+int pcPerfOn(void) { return getenv("FAKE_PERF") != NULL; }   /* activa perf_log y los timers de GPU */
 void pcPerfEvent(const char* what, double ms, const char* detail) { (void)ms; fprintf(trace, "# perf %s %s\n", what, detail ? detail : ""); }
 float pcVideoAspect(void) { return 4.0f / 3.0f; }
 static unsigned char overlay[64 * 64 * 4];
