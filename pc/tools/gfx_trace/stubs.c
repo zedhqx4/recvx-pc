@@ -5,7 +5,8 @@
 #include <stdlib.h>
 #include <SDL3/SDL.h>
 extern FILE* trace;
-SDL_Window* SDL_GL_GetCurrentWindow(void) { return NULL; }
+/* Ventana falsa no nula: sin ella pcRendererPresent sale antes de dibujar y el desenfoque y el presentado no se ejercitan. */
+SDL_Window* SDL_GL_GetCurrentWindow(void) { return (SDL_Window*)(size_t)1; }
 bool SDL_GetWindowSizeInPixels(SDL_Window* w, int* a, int* b) { (void)w; *a = 1280; *b = 960; return true; }
 int pcGameProfileEnabled(void) { return 0; }
 double pcGameProfileNowMs(void) { return 0.0; }

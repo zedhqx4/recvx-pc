@@ -438,3 +438,16 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
   los logs de error de compilacion/enlace de shaders y el fallo de la mascara de sombra. NO probado: compilacion en Windows ni
   ejecucion real; comparar capturas F8 antes/despues en salas con textura de render, mapa e inventario.
 
+### 0.9.335 - refactor: backend grafico, rebanada 6 (desenfoque y presentacion)
+- Sin cambios visibles ni claves nuevas. Pasan al backend: el desenfoque de movimiento (programa, texturas de historia y FBOs;
+  `gfxBlurApply`) y el pase final de presentacion (NTSC, dither Bayer, rango RGB, brillo/contraste/gamma; `gfxPresentBegin`,
+  `gfxPresentPost`, `gfxPresentBlit`, `gfxPresentEnd`). El nucleo conserva la lectura del INI y decide cuando usar el pase de shader
+  o el blit. Los shaders se movieron sin cambios y `compile_shader` ya solo existe en el backend.
+- Correccion del arnes: `SDL_GL_GetCurrentWindow` devolvia NULL en `stubs.c`, asi que `pcRendererPresent` salia antes de dibujar y NINGUNA
+  rebanada anterior habia ejercitado el desenfoque ni la presentacion. Ahora devuelve una ventana falsa. Se agregaron INI con
+  `motion_blur`, NTSC, dither, rango RGB y brillo/contraste/gamma, y escenarios de fallo de enlace y de framebuffer del desenfoque.
+  Con eso las rebanadas 1 a 6 se volvieron a comparar contra `optimizacion`: trazas GL identicas en las 170 combinaciones.
+- Cobertura con el arnes: el codigo nuevo del backend se ejecuta salvo el fallo del framebuffer de desenfoque, que se cubre con
+  `FAKE_FBO_AT=14`. NO probado: Windows ni ejecucion real; comparar capturas F8 y la ventana con `present_ntsc`, `present_dither`,
+  `RGBRange`, brillo/contraste/gamma y, si lo usas, `motion_blur=1`.
+

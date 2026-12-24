@@ -15,6 +15,7 @@
  *   [done]        draw packet        gfxDraw (main 3D/2D program, state, vertex stream)
  *   [done]        frame and clears   gfxFrameBegin, gfxClear, gfxClearRect, gfxTargetBind
  *   [done]        render texture     gfxRenderTexture*, gfxCopy*, gfxReadPixels, gfxReadRect, gfxSceneRestore
+ *   [done]        blur and present   gfxBlurApply, gfxPresentBegin, gfxPresentPost, gfxPresentBlit, gfxPresentEnd
  *   [provisional] everything below the marker. Signatures are a first draft taken from the GL calls that each function makes today
  *                 and will change when the corresponding slice is moved; nothing calls them yet.
  */
@@ -162,11 +163,31 @@ void gfxReadPixels(unsigned int target, int width, int height, unsigned char* rg
  * source rectangle (sx0,sy0)-(sx1,sy1) of the visible part (vw x vh) is already in scene pixels, y from the bottom. */
 void gfxReadRect(unsigned int src_target, int vw, int vh, int sx0, int sy0, int sx1, int sy1, int w, int h, unsigned char* rgba);
 
+/* ---- Motion blur and final present (slice 6) -------------------------------------------------------------------------- */
+/* gfxBlurApply  mixes the scene colour with the previous mixed image (strength 0..90 %) into the backend's own history targets
+ *               and returns the target to present. Returns scene_target unchanged if the targets or the program cannot be made.
+ * gfxPresentBegin  makes source_target the read source, the window the destination and clears the window to grey `black`.
+ * gfxPresentPost   draws the scene colour into the window rectangle (x,y,vw,vh; origin bottom-left) through the post shader: NTSC
+ *                  colours, RGB range, brightness/contrast/gamma and an 8x8 Bayer dither. Returns 0 if the shader is unavailable,
+ *                  in which case the caller uses gfxPresentBlit.
+ * gfxPresentBlit   plain linear copy of the source target (src_w x src_h) into the same rectangle.
+ * gfxPresentEnd    leaves the window as the bound target. */
+typedef struct GfxPostParams {
+    float dither_amp;      /* 0 disables the dither; 1 = +-0.5 of an 8-bit level */
+    float ntsc_mix;        /* 0 disables the NTSC colour conversion, 1 = full */
+    int rgb_mode;          /* 0 none, 1 16-235 -> 0-255, 2 0-255 -> 16-235 */
+    float brightness, contrast, gamma;
+} GfxPostParams;
+unsigned int gfxBlurApply(unsigned int scene_target, unsigned int scene_color, int w, int h, int strength);
+void gfxPresentBegin(unsigned int source_target, float black);
+int gfxPresentPost(unsigned int scene_color, int x, int y, int vw, int vh, const GfxPostParams* p);
+void gfxPresentBlit(int src_w, int src_h, int x, int y, int vw, int vh);
+void gfxPresentEnd(void);
+
 /* ---- Provisional: not implemented by any backend yet ------------------------------------------------------------------ */
 /* Draw: one call per batch with everything apply_state() computes today (target, viewport, depth, blend, cull, scissor, the
  * uniform block, bound texture) as plain data, plus the vertices. Modern APIs bake most of this into a pipeline state, so
  * the packet carries values and the backend builds or caches whatever object it needs. */
 /* Targets: scene colour (RGBA8 or RGBA16F) + depth (24-bit or float32), shadow mask sharing that depth, render texture
  * (reduced copy of the screen), read-back of a rectangle, GPU copy of a rectangle into a texture. */
-/* Post: motion blur, final present pass (NTSC, dither, RGB range, brightness/contrast/gamma), swap. */
 /* Diagnostics: GPU timer queries (perf_log / profile_game), driver strings. */

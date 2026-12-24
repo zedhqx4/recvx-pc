@@ -142,25 +142,6 @@ static int z_float = 0, z_quant = 1;
 static int z_quant_local = 0;
 static unsigned zq_force_mask;
 
-static GLuint compile_shader(GLenum type, const char* source)
-{
-    GLuint shader = glCreateShader(type);
-    GLint ok = 0;
-    GLchar log[2048];
-    GLsizei length = 0;
-
-    if (!shader) return 0;
-    glShaderSource(shader, 1, &source, NULL);
-    glCompileShader(shader);
-    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-        glGetShaderInfoLog(shader, (GLsizei)sizeof(log), &length, log);
-        pcLog("native renderer: shader compilation failed: %.*s", (int)length, log);
-        return 0;
-    }
-    return shader;
-}
-
 /* El estado GL de los draws (FBO, viewport, profundidad, mezcla, culling, scissor, programa) lo cachea el backend. Cualquier funcion
  * que lo toque fuera de gfxDraw (limpiar, sombras, copias, lectura, desenfoque, presentar...) invalida esa cache al entrar y al salir. */
 static void gl_shadow_invalidate(void) { gfxInvalidateState(); }
@@ -1929,75 +1910,17 @@ static void debug_dump_frame(void)
     gl_shadow_invalidate();
 }
 
-/* Motion blur (recvx.ini: motion_blur=1, motion_blur_strength=0..90, por defecto 50): mezcla cada imagen con la anterior YA mezclada
- * (acumulacion temporal, estela exponencial) en la etapa de presentado, despues de la escena y los overlays. No toca el Z, la niebla ni
- * la aritmetica de la GS: solo lo que se ve en la ventana (las capturas F8 salen sin desenfoque). Para que los cortes de camara no
- * dejen fantasma, el peso de la imagen anterior cae a 0 donde la diferencia con la actual es enorme (> ~0.5-0.9). */
+/* Motion blur (recvx.ini: motion_blur=1, motion_blur_strength=0..90, por defecto 50): ver gfxBlurApply en el backend. Aqui solo se lee
+ * la configuracion. Mezcla cada imagen con la anterior YA mezclada (acumulacion temporal, estela exponencial) en la etapa de presentado,
+ * despues de la escena y los overlays. No toca el Z, la niebla ni la aritmetica de la GS: solo lo que se ve en la ventana (las capturas F8
+ * salen sin desenfoque). Para que los cortes de camara no dejen fantasma, el peso de la imagen anterior cae a 0 donde la diferencia con la
+ * actual es enorme (> ~0.5-0.9). */
 extern int pcIniGetInt(const char* key, int def);
-static GLuint blur_program, blur_vao, blur_tex[2], blur_fbo[2];
-static int blur_w, blur_h, blur_history, blur_valid, blur_enabled = -1, blur_strength = 50;
+static int blur_enabled = -1, blur_strength = 50;
 
-static int blur_prepare(void)
-{
-    static const char* vs_src =
-        "#version 330 core\nout vec2 vUv;\n"
-        "void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); vUv=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
-    static const char* fs_src =
-        "#version 330 core\nin vec2 vUv; uniform sampler2D uCur; uniform sampler2D uHist; uniform float uK; out vec4 o;\n"
-        "void main(){ vec3 c=texture(uCur,vUv).rgb; vec3 h=texture(uHist,vUv).rgb; vec3 d=abs(c-h);\n"
-        "  float k=uK*(1.0-smoothstep(0.5,0.9,max(d.r,max(d.g,d.b)))); o=vec4(mix(c,h,k),1.0); }\n";
-    int i;
-    if (!blur_program) {
-        GLuint vs = compile_shader(GL_VERTEX_SHADER, vs_src), fs = compile_shader(GL_FRAGMENT_SHADER, fs_src);
-        GLint ok = 0;
-        if (!vs || !fs) return 0;
-        blur_program = glCreateProgram();
-        glAttachShader(blur_program, vs);
-        glAttachShader(blur_program, fs);
-        glLinkProgram(blur_program);
-        glGetProgramiv(blur_program, GL_LINK_STATUS, &ok);
-        glDeleteShader(vs);
-        glDeleteShader(fs);
-        if (!ok) { glDeleteProgram(blur_program); blur_program = 0; pcLog("native renderer: motion blur: link failed"); return 0; }
-        glUseProgram(blur_program);
-        glUniform1i(glGetUniformLocation(blur_program, "uCur"), 0);
-        glUniform1i(glGetUniformLocation(blur_program, "uHist"), 1);
-        glGenVertexArrays(1, &blur_vao);
-    }
-    if (blur_w != render_width || blur_h != render_height) {
-        if (blur_fbo[0]) glDeleteFramebuffers(2, blur_fbo);
-        if (blur_tex[0]) glDeleteTextures(2, blur_tex);
-        glGenTextures(2, blur_tex);
-        glGenFramebuffers(2, blur_fbo);
-        for (i = 0; i < 2; i++) {
-            glBindTexture(GL_TEXTURE_2D, blur_tex[i]);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, render_width, render_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glBindFramebuffer(GL_FRAMEBUFFER, blur_fbo[i]);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, blur_tex[i], 0);
-            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-                gl_shadow_invalidate();
-                glBindFramebuffer(GL_FRAMEBUFFER, 0);
-                pcLog("native renderer: motion blur: framebuffer incomplete");
-                return 0;
-            }
-        }
-        blur_w = render_width;
-        blur_h = render_height;
-        blur_valid = 0;
-        blur_history = 0;
-    }
-    gl_shadow_invalidate();
-    return 1;
-}
-
-/* Devuelve el framebuffer a leer en el presentado: el mezclado (y deja la mezcla como historia) o el de la escena. */
+/* Devuelve el framebuffer a leer en el presentado: el mezclado o el de la escena. */
 static GLuint blur_apply(void)
 {
-    int out;
     if (blur_enabled < 0) {
         blur_enabled = pcIniGetInt("motion_blur", 0) != 0;
         blur_strength = pcIniGetInt("motion_blur_strength", 50);
@@ -2005,32 +1928,8 @@ static GLuint blur_apply(void)
         if (blur_strength > 90) blur_strength = 90;
         pcLog("native renderer: motion blur %s (intensidad %d%%)", blur_enabled ? "activo" : "desactivado", blur_strength);
     }
-    if (!blur_enabled || !blur_prepare()) return framebuffer;
-
-    out = 1 - blur_history;
-    glBindFramebuffer(GL_FRAMEBUFFER, blur_fbo[out]);
-    glViewport(0, 0, render_width, render_height);
-    glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
-    glDisable(GL_CULL_FACE);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glUseProgram(blur_program);
-    glUniform1f(glGetUniformLocation(blur_program, "uK"), blur_valid ? (float)blur_strength / 100.0f : 0.0f);
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, blur_tex[blur_history]);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, color_target);
-    glBindVertexArray(blur_vao);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    glBindVertexArray(0);
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, 0);
-    glActiveTexture(GL_TEXTURE0);
-    blur_history = out;
-    blur_valid = 1;
-    gl_shadow_invalidate();
-    return blur_fbo[out];
+    if (!blur_enabled) return framebuffer;
+    return gfxBlurApply(framebuffer, color_target, render_width, render_height, blur_strength);
 }
 
 /* INI present_dither=1 (opt-in, defecto 0): la imagen final se presenta con un pase de shader en vez de glBlitFramebuffer y se le suma un
@@ -2040,75 +1939,16 @@ static GLuint blur_apply(void)
  * INI present_ntsc=1 (opt-in): antes del dither, convierte los colores de NTSC (primarios y blanco D65, gamma 2.2) a sRGB (gamma 2.4), mezclado al
  * present_ntsc_pct % (defecto 100). Es el shader "ntsc-colors" de libretro (colorspace-tools.h, de Asmodean/PsxFX y SimoneT, GPL v2+): las matrices y
  * la secuencia NTSC() -> XYZtoSRGB() -> DecodeGamma(2.4) son las del original. */
-static GLuint post_program, post_vao;
-static GLint post_u_org, post_u_vp, post_u_amp, post_u_ntsc, post_u_mode, post_u_bri, post_u_con, post_u_gam;
-
-static int post_prepare(void)
-{
-    static const char* vs_src =
-        "#version 330 core\n"
-        "void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
-    static const char* fs_src =
-        "#version 330 core\nuniform sampler2D uSrc; uniform vec2 uOrg; uniform vec2 uVp; uniform float uAmp; uniform float uNtsc; uniform int uMode; uniform float uBri, uCon, uGam; out vec4 o;\n"
-        "vec3 decodeGamma(vec3 c, float g){ c=clamp(c,0.0,1.0); vec3 lo=c*12.92; vec3 hi=1.055*pow(c,vec3(1.0/g))-0.055;\n"
-        "  return vec3(c.r<=0.00313066844250063?lo.r:hi.r, c.g<=0.00313066844250063?lo.g:hi.g, c.b<=0.00313066844250063?lo.b:hi.b); }\n"
-        "vec3 ntscToSrgb(vec3 c){\n"
-        "  const mat3x3 toXyz=mat3x3(0.6068909,0.1735011,0.2003480, 0.2989164,0.5865990,0.1144845, 0.0000000,0.0660957,1.1162243);\n"
-        "  const mat3x3 toSrgb=mat3x3(3.2404542,-1.5371385,-0.4985314, -0.9692660,1.8760108,0.0415560, 0.0556434,-0.2040259,1.0572252);\n"
-        "  vec3 v=pow(max(c,vec3(0.0)),vec3(2.2)); vec3 xyz=v*toXyz; return decodeGamma(xyz*toSrgb,2.4); }\n"
-        "float bayer8(ivec2 p){ int x=p.x&7, y=p.y&7, a=x^y;\n"
-        "  int v=((a&1)<<5)|((y&1)<<4)|((a&2)<<2)|((y&2)<<1)|((a&4)>>1)|((y&4)>>2); return (float(v)+0.5)/64.0; }\n"
-        "void main(){ vec2 uv=(gl_FragCoord.xy-uOrg)/uVp; vec3 c=texture(uSrc,uv).rgb;\n"
-        "  if(uNtsc>0.0) c=mix(c,ntscToSrgb(c),uNtsc);\n"
-        "  if(uMode==1) c=clamp((c*255.0-16.0)/219.0,0.0,1.0); else if(uMode==2) c=c*(219.0/255.0)+(16.0/255.0);\n"
-        "  c=clamp((c-vec3(0.5))*uCon+vec3(0.5+uBri),0.0,1.0); c=pow(c,vec3(1.0/max(uGam,0.01)));\n"
-        "  c+=(bayer8(ivec2(gl_FragCoord.xy))-0.5)*uAmp/255.0; o=vec4(c,1.0); }\n";
-    if (!post_program) {
-        GLuint vs = compile_shader(GL_VERTEX_SHADER, vs_src), fs = compile_shader(GL_FRAGMENT_SHADER, fs_src);
-        GLint ok = 0;
-        if (!vs || !fs) return 0;
-        post_program = glCreateProgram();
-        glAttachShader(post_program, vs);
-        glAttachShader(post_program, fs);
-        glLinkProgram(post_program);
-        glGetProgramiv(post_program, GL_LINK_STATUS, &ok);
-        glDeleteShader(vs);
-        glDeleteShader(fs);
-        if (!ok) { glDeleteProgram(post_program); post_program = 0; pcLog("native renderer: present post: link failed, se usa glBlitFramebuffer"); return 0; }
-        glUseProgram(post_program);
-        glUniform1i(glGetUniformLocation(post_program, "uSrc"), 0);
-        post_u_org = glGetUniformLocation(post_program, "uOrg");
-        post_u_vp = glGetUniformLocation(post_program, "uVp");
-        post_u_amp = glGetUniformLocation(post_program, "uAmp");
-        post_u_ntsc = glGetUniformLocation(post_program, "uNtsc");
-        post_u_mode = glGetUniformLocation(post_program, "uMode");
-        post_u_bri = glGetUniformLocation(post_program, "uBri");
-        post_u_con = glGetUniformLocation(post_program, "uCon");
-        post_u_gam = glGetUniformLocation(post_program, "uGam");
-        glGenVertexArrays(1, &post_vao);
-    }
-    return post_program != 0;
-}
-
 static int present_post(int x, int y, int vw, int vh)
 {
-    if (!post_prepare() || vw <= 0 || vh <= 0) return 0;
-    glViewport(x, y, vw, vh);
-    glUseProgram(post_program);
-    glUniform2f(post_u_org, (float)x, (float)y);
-    glUniform2f(post_u_vp, (float)vw, (float)vh);
-    glUniform1f(post_u_amp, present_dither ? present_dither_amp : 0.0f);
-    glUniform1f(post_u_ntsc, present_ntsc ? present_ntsc_mix : 0.0f);
-    glUniform1i(post_u_mode, RGBRange);
-    glUniform1f(post_u_bri, image_brightness);
-    glUniform1f(post_u_con, image_contrast);
-    glUniform1f(post_u_gam, image_gamma);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, color_target);
-    glBindVertexArray(post_vao);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    glBindVertexArray(0);
-    return 1;
+    GfxPostParams p;
+    p.dither_amp = present_dither ? present_dither_amp : 0.0f;
+    p.ntsc_mix = present_ntsc ? present_ntsc_mix : 0.0f;
+    p.rgb_mode = RGBRange;
+    p.brightness = image_brightness;
+    p.contrast = image_contrast;
+    p.gamma = image_gamma;
+    return gfxPresentPost(color_target, x, y, vw, vh, &p);
 }
 
 void pcRendererPresent(void)
@@ -2212,14 +2052,7 @@ void pcRendererPresent(void)
     batch_flush();
     gpu_timer_end();   /* fin de la medicion de la escena: lo diferido y lo agrupado ya se enviaron */
     present_source = blur_apply();
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, present_source);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-    glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    { float black = (RGBRange == 2) ? (16.0f / 255.0f) : 0.0f; glClearColor(black, black, black, 1.0f); }
-    glClear(GL_COLOR_BUFFER_BIT);
+    gfxPresentBegin(present_source, (RGBRange == 2) ? (16.0f / 255.0f) : 0.0f);
 
     aspect = pcVideoAspect();
     vw = ww;
@@ -2231,10 +2064,8 @@ void pcRendererPresent(void)
     x = (ww - vw) / 2;
     y = (wh - vh) / 2;
     if (!(post_needed() && present_source == framebuffer && present_post(x, y, vw, vh)))
-        glBlitFramebuffer(0, 0, render_width, render_height,
-                          x, y, x + vw, y + vh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    gl_shadow_invalidate();
+        gfxPresentBlit(render_width, render_height, x, y, vw, vh);
+    gfxPresentEnd();
 }
 
 int pcRendererGetRgbRange(void)
