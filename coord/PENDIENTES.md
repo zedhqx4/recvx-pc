@@ -68,3 +68,5 @@
   - Por verificar: cuantos slots usa el juego por tarjeta (el usuario habla de 30 en total, o sea 15 por tarjeta), como elige la tarjeta la pantalla de guardar/cargar (`ps2_MemoryCard..c`, `ps2_SystemSaveScreen.c`) y si hay que recuperar la pantalla de seleccion de tarjeta que `f61cbc05` omite o basta con un selector propio de PC.
   - Cuidado: no romper las partidas existentes de `saves/`; la tarjeta 1 debe seguir siendo esa carpeta.
 
+
+- [2026-12-25] Idea del usuario: ordenar por CPU (OT con orden por software, como los ports de PC de los RE antiguos) en lugar de los microajustes de profundidad. Sin hacer. Comprobaciones previas: (1) ya hay una cola con orden por CPU para lo transparente; la idea seria extenderla; (2) el orden por poligono no resuelve geometria que se cruza, asi que el z-buffer se queda y lo que se ordenaria seria el desempate; (3) no arregla los puntos blancos de doble cara (el hueco deja ver la cara interior, el orden no cambia eso). Experimento barato: simular el orden por CPU sobre las rafagas F8 ya capturadas y contar que pares de dibujos cambian de orden respecto al actual, antes de tocar el juego.
