@@ -2,6 +2,14 @@ name: Build recvx-pc for Windows (compile only)
 
 on:
   workflow_dispatch:
+    inputs:
+      backend:
+        description: 'Graphics backend: gl = recvx.exe (OpenGL 3.3), sdlgpu = recvx_sdlgpu.exe (Vulkan / Direct3D 12)'
+        type: choice
+        options:
+          - gl
+          - sdlgpu
+        default: gl
   push:
     branches:
       - OpenGl-3.3
@@ -48,8 +56,10 @@ jobs:
 
       - name: Build game
         shell: pwsh
+        env:
+          BACKEND: ${{ inputs.backend || 'gl' }}
         run: |
-          & "$env:GITHUB_WORKSPACE\build.ps1" -Yes -NoRando
+          & "$env:GITHUB_WORKSPACE\build.ps1" -Yes -NoRando -Backend $env:BACKEND
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify build artifacts
@@ -57,6 +67,7 @@ jobs:
         run: |
           $dir = Join-Path $env:GITHUB_WORKSPACE 'build_pc'
           $required = @('recvx.exe', 'recvx-config.exe', 'SDL3.dll', 'libusb-1.0.dll')
+          if ('${{ inputs.backend }}' -eq 'sdlgpu') { $required = @('recvx_sdlgpu.exe', 'SDL3.dll') }
           foreach ($name in $required) {
             $file = Join-Path $dir $name
             if (-not (Test-Path $file)) { throw "Expected build artifact not found: $file" }
@@ -66,9 +77,10 @@ jobs:
       - name: Upload Windows build
         uses: actions/upload-artifact@v4
         with:
-          name: recvx-pc-windows-opengl-3.3-compile-only
+          name: recvx-pc-windows-${{ (inputs.backend == 'sdlgpu') && 'sdlgpu' || 'opengl-3.3' }}-compile-only
           path: |
             build_pc/recvx.exe
+            build_pc/recvx_sdlgpu.exe
             build_pc/recvx-config.exe
             build_pc/SDL3.dll
             build_pc/libusb-1.0.dll
