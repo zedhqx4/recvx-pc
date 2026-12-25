@@ -41,7 +41,7 @@ A3. OpenGL ES 3.0 (Android, Raspberry Pi, Linux ARM): variante del backend GL co
 A4. DirectX 11 y Metal nativo: solo si SDL_GPU no alcanza. Metal ya llega por SDL_GPU.
 
 ## Parte B: Linux (32 bits, nativo)
-B1. `pc/tools/build_linux.py`: gcc o clang con `-m32`, SDL3 compilado en i386, atajo de includes por mayusculas (generado en `build_pc/ci_inc`
+B1. [HECHO 0.9.338, rama `linux/build-32`; falta la prueba en Windows] `pc/tools/build_linux.py`: gcc o clang con `-m32`, SDL3 compilado en i386, atajo de includes por mayusculas (generado en `build_pc/ci_inc`
     como ya hace `sync_katana`), orden de inclusion arreglado, y las 4 correcciones de fuente protegidas para que MSVC siga compilando.
 B2. Capa de sistema: separar `pc_os_win32.c` en `pc_os.h` + `pc_os_win32.c` + `pc_os_posix.c`. Fibras con `ucontext` (`makecontext/swapcontext`),
     hilos y tiempo con SDL o pthreads, scratchpad con `mmap`.
@@ -64,3 +64,11 @@ Cada paso se entrega en su rama, sin tocar `optimizacion`, y tu lo compilas y co
 ## Limites de lo que puedo hacer aqui
 No puedo ejecutar el juego ni abrir una ventana: valido compilacion, el arnes de trazas y comparaciones de imagen que tu me pases. Para Linux
 necesito que alguien lo arranque en una maquina Linux de 32 bits utilizable.
+
+## Resultado de B1 (gcc 13, `-m32 -O2`, en el contenedor)
+`python3 pc/tools/build_linux.py --sdl-include <SDL3>/include` compila 220 de 225 archivos (los 194 del juego y 26 de `pc/src`). Los 5 que fallan son
+exactamente los que usan la API de Windows: `pc_os_win32.c` y `pc_overlay.c` (`windows.h`), `pc_platform.c` (`io.h`), `pc_mc.c` (`direct.h`) y
+`pc_cdvd.c` (`struct _stat`, `_S_IFDIR`). Combinando los 220 objetos, quedan sin definir 149 simbolos: 75 son de libc/libm, 11 de SDL y el resto
+(63) son los que definen esos cinco archivos mas `_stricmp`: `pcOs*` (fibras, sueño, tiempo, vblank, diagnostico), `pcVideo*`, `pcPad*`, `pcIni*`,
+`pcLog*`, `pcPerf*`, `pcPlatform*`, `sceMc*`, `sceCd*` y `pcOverlay*`. Esa es la lista de trabajo de B2 a B4. No se intento enlazar (no hay SDL3 de 32 bits aqui).
+

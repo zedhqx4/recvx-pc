@@ -71,8 +71,10 @@
 #endif
 
 typedef char GLchar;
+#ifndef GL_VERSION_1_5   /* otherwise SDL_opengl.h already typedef'd them (as long on Linux, which would clash with ptrdiff_t) */
 typedef ptrdiff_t GLsizeiptr;
 typedef ptrdiff_t GLintptr;
+#endif
 
 #define PC_GL_FUNCS(X) \
     X(void, glGenTextures, (GLsizei n, GLuint* t)) \

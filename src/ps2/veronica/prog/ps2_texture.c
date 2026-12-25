@@ -139,7 +139,12 @@ int bhSetMemPvpTexture(NJS_TEXLIST* tlp, unsigned char* datp, int offset)
         case MAKE_MAGIC('P', 'L', 'I', 0):
             if (sz != 0) 
             { 
-                palnum = *((int*)ap)++; 
+#ifdef _MSC_VER
+                palnum = *((int*)ap)++;   /* extension de MSVC: un cast como lvalue; avanza ap sizeof(int) bytes */
+#else
+                palnum = *(int*)ap;       /* mismo efecto para gcc, que no admite el cast como lvalue */
+                ap += sizeof(int);
+#endif 
                 
                 for (lop = 0; lop < palnum; lop++, ap += 8) 
                 { 

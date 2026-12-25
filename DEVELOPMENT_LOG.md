@@ -471,3 +471,18 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Verificado aqui: la lista de fuentes (31, igual que antes), los flags, que un backend desconocido falla, la sintaxis de los tres archivos movidos y
   el arnes `gfx_trace` (190 combinaciones iguales a `optimizacion`). NO probado: la compilacion con MSVC ni el CI de Windows.
 
+### 0.9.338 - Linux: `build_linux.py` y correcciones para que gcc compile el juego en 32 bits
+- Nuevo `pc/tools/build_linux.py` (contraparte de `build.py`): gcc/clang con `-m32`, `--check` (solo analizar), `--backend`, `--game-only`/`--pc-only`, `--link`.
+  Resuelve dos cosas que MSVC hacia solo: (1) los `#include` con otra combinacion de mayusculas (carpeta de enlaces `build_pc/linux/ci_inc`, sin
+  tapar nunca cabeceras del sistema como `<sys/types.h>`); (2) `pc_prefix.h` redefine `long` y `__attribute__` despues de las cabeceras de C, y las de
+  intrinsecos SSE de gcc usan ambos, asi que se incluyen antes (`-include emmintrin.h ...`). Opciones que equivalen a las de MSVC: `-fwrapv`,
+  `-fno-strict-aliasing`, `-fcommon`, `-msse2 -mfpmath=sse`, `-D_FORTIFY_SOURCE=0`.
+- Cuatro fuentes que gcc rechazaba: `effect.c` (`bhDrawThunder`) y `dvci.c` (`dvci_wait`) pierden un `static` que contradecia su declaracion en el
+  `.h`; `ps2_NaTextureFunction.c` declara `index()` solo fuera de gcc (no se usa); `ps2_texture.c` lee `palnum` con el cast como lvalue de MSVC
+  (`*((int*)ap)++`) y con otra forma equivalente en gcc. SUPUESTO sin verificar: que MSVC avance `ap` `sizeof(int)` bytes con esa expresion; en MSVC el
+  codigo no cambia (queda bajo `#ifdef _MSC_VER`).
+- Dos cabeceras de PC: `sce_pc.h` renombra `u_long` en Linux (glibc ya la define con el `long` del host) y `pc_gl.h` no vuelve a definir
+  `GLsizeiptr`/`GLintptr` si SDL ya lo hizo (en Windows SDL las define con `long`, que tiene el mismo tamano que `ptrdiff_t`).
+- Resultado con gcc 13 `-m32 -O2`: 220 de 225 archivos compilan; los otros 5 son los que usan la API de Windows (ver `coord/PLAN_LINUX_Y_BACKENDS.md`). No se
+  enlazo ni se ejecuto nada. NO probado: que MSVC siga compilando igual (`sce_pc.h`, `pc_gl.h` y las 4 fuentes); hace falta correr el CI de Windows.
+

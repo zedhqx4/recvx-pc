@@ -5,6 +5,9 @@
 typedef unsigned char      u_char;
 typedef unsigned short     u_short;
 typedef unsigned int       u_int;
+#ifdef __linux__
+#define u_long pc_ee_u_long             /* glibc's <sys/types.h> already typedefs u_long as the host long; the game wants the EE's */
+#endif
 typedef uint64_t u_long;            /* "long" is 64-bit on the EE */
 
 typedef struct { unsigned int w[4]; } u_long128;

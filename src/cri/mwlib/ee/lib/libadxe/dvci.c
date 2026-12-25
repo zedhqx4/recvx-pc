@@ -19,7 +19,7 @@ CVFS_IF dvCiGetInterface()
 }
 
 // 100% matching!
-static void dvci_wait(void)
+void dvci_wait(void)   /* sin static: dvci.h la declara extern (gcc lo rechaza; MSVC lo aceptaba) */
 {
     Sint32 i;
 
