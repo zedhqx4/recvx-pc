@@ -471,3 +471,10 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Verificado aqui: la lista de fuentes (31, igual que antes), los flags, que un backend desconocido falla, la sintaxis de los tres archivos movidos y
   el arnes `gfx_trace` (190 combinaciones iguales a `optimizacion`). NO probado: la compilacion con MSVC ni el CI de Windows.
 
+
+### 0.9.341 - SDL_GPU fase 1: ventana, dispositivo y swapchain (Vulkan / Direct3D 12)
+- `pc_gfx.h` gana la parte de ventana y presentacion: `gfxWindowFlags`, `gfxWindowPrepare`, `gfxContextCreate`, `gfxSwap`, `gfxWindow`, `gfxApiName`. El codigo de contexto OpenGL, vsync y `SDL_GL_SwapWindow` que estaba en `pc_platform.c` y `SDL_GL_GetCurrentWindow` del nucleo pasaron al backend GL, con el mismo comportamiento y los mismos mensajes.
+- Nuevo backend `pc/src/gfx/sdlgpu/pc_gfx_sdlgpu.c`: crea el dispositivo SDL_GPU (SPIR-V, DXIL, DXBC), reclama la ventana, elige vsync o inmediato y presenta con un color de prueba que pulsa lentamente. Todo lo demas son funciones que devuelven exito sin dibujar y dejan en el log una linea la primera vez que se llaman. El juego arranca y corre, pero la ventana solo muestra ese color.
+- INI propios del backend: `gpu_driver=vulkan|direct3d12|metal` fuerza el driver, `gpu_debug=1` activa las capas de validacion.
+- Compilar: `python pc/tools/build.py --backend sdlgpu` genera `recvx_sdlgpu.exe`; `build.ps1 -Backend sdlgpu` hace lo mismo con el SDL3 propio. Workflow nuevo `build-windows-sdlgpu.yml`, solo manual.
+- Comprobado aqui: el arnes de llamadas GL da lo mismo que `origin/optimizacion` en todas las combinaciones tras mover el codigo; el backend nuevo pasa la comprobacion de sintaxis con gcc -m32. No se ha compilado con MSVC ni ejecutado: queda por ver si SDL_GPU funciona en un proceso de 32 bits y si el driver trae Vulkan de 32 bits.

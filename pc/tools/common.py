@@ -54,7 +54,7 @@ def game_sources():
 
 # Graphics backends: one folder per API under pc/src/gfx/. Only the chosen one is compiled and linked (one exe per backend), so a backend's
 # files are never in the plain pc/src glob. All of them implement pc/include/pc_gfx.h.
-BACKENDS = ("gl",)
+BACKENDS = ("gl", "sdlgpu")
 DEFAULT_BACKEND = "gl"
 
 

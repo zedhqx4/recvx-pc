@@ -21,6 +21,23 @@
  *                 and will change when the corresponding slice is moved; nothing calls them yet.
  */
 #pragma once
+#include <stdint.h>
+
+/* ---- Window and presentation (used by the platform layer, pc_platform.c) -------------------------------------------------- */
+/* The platform owns the SDL window and the event loop; the backend owns everything API-specific about it. Order of calls:
+ *   gfxWindowFlags   extra SDL_WindowFlags the window must be created with (OpenGL: SDL_WINDOW_OPENGL; SDL_GPU: none)
+ *   gfxWindowPrepare before the window exists: API attributes (OpenGL: context version, double buffering)
+ *   gfxContextCreate after the window exists (sdl_window is an SDL_Window*): creates the GL context / GPU device, claims the window and
+ *                    sets vertical sync (vsync 1 = on). Returns 0 on failure after telling the user (fatal message).
+ *   gfxSwap          shows the finished frame (OpenGL: swap buffers; SDL_GPU: acquire the swapchain image and submit)
+ *   gfxWindow        the SDL_Window* being presented (NULL before gfxContextCreate)
+ *   gfxApiName       "OpenGL 3.3", "SDL_GPU", ... for messages */
+uint64_t gfxWindowFlags(void);
+void gfxWindowPrepare(void);
+int gfxContextCreate(void* sdl_window, int vsync);
+void gfxSwap(void);
+void* gfxWindow(void);
+const char* gfxApiName(void);
 
 /* ---- Textures (slice 1) ---------------------------------------------------------------------------------------------- */
 

@@ -7,6 +7,13 @@
 extern FILE* trace;
 /* Ventana falsa no nula: sin ella pcRendererPresent sale antes de dibujar y el desenfoque y el presentado no se ejercitan. */
 SDL_Window* SDL_GL_GetCurrentWindow(void) { return (SDL_Window*)(size_t)1; }
+/* El backend GL ahora crea el contexto y presenta (antes lo hacia la plataforma); el arnes no ejecuta esas rutas, solo necesita enlazarlas. */
+bool SDL_GL_SetAttribute(SDL_GLAttr a, int v) { (void)a; (void)v; return true; }
+SDL_GLContext SDL_GL_CreateContext(SDL_Window* w) { (void)w; return (SDL_GLContext)(size_t)1; }
+bool SDL_GL_SetSwapInterval(int i) { (void)i; return true; }
+bool SDL_GL_GetSwapInterval(int* i) { *i = 1; return true; }
+bool SDL_GL_SwapWindow(SDL_Window* w) { (void)w; return true; }
+const char* SDL_GetError(void) { return ""; }
 bool SDL_GetWindowSizeInPixels(SDL_Window* w, int* a, int* b) { (void)w; *a = 1280; *b = 960; return true; }
 int pcGameProfileEnabled(void) { return getenv("FAKE_PROFILE") != NULL; }   /* activa los timers de GPU (PROFILE) */
 double pcGameProfileNowMs(void) { return 0.0; }

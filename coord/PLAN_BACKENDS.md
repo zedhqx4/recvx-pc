@@ -63,3 +63,5 @@ Limite: comprueba QUE llamadas GL se hacen y en que orden, no que se vean bien; 
 ## Peticion del usuario (2026-12-25): cubrir tambien DirectX 9
 - DX9 seria un backend aparte (no sale de SDL_GPU). Implica reescribir los 8 shaders para Shader Model 3.0 y limites de esa generacion. Sin decidir: si se escribe a mano o se genera desde una sola fuente de shaders (por ejemplo SPIRV-Cross hacia HLSL; no verificado que cubra SM 3.0 con nuestros shaders).
 - Por resolver con el usuario: objetivo de DX9 (GPU muy antiguas sin OpenGL 3.3, o drivers de OpenGL problematicos en Windows).
+
+- Fase 1 de SDL_GPU hecha (0.9.341): ventana, dispositivo, swapchain, presentacion con color de prueba. Siguiente: texturas y objetivos de render, luego dibujo con shaders (SPIR-V/DXIL).

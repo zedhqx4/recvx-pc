@@ -2033,7 +2033,7 @@ void pcRendererPresent(void)
     unsigned int present_source;
     if (!ready) return;
 
-    window = SDL_GL_GetCurrentWindow();
+    window = (SDL_Window*)gfxWindow();
     if (window) SDL_GetWindowSizeInPixels(window, &ww, &wh);
     if (ww <= 0 || wh <= 0) return;
 

@@ -1075,6 +1075,55 @@ void gfxTargetBindViewport(unsigned int target, int w, int h)
     glViewport(0, 0, w, h);
 }
 
+/* ---- Window and presentation (code that used to live in pc_platform.c) ---- */
+
+static SDL_GLContext gl_context;
+static SDL_Window* gl_window;
+
+uint64_t gfxWindowFlags(void) { return SDL_WINDOW_OPENGL; }
+
+void gfxWindowPrepare(void)
+{
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+}
+
+int gfxContextCreate(void* sdl_window, int vsync)
+{
+    int swap_interval = vsync ? 1 : 0;
+    bool swap_result;
+    int active_interval = 0;
+
+    gl_window = (SDL_Window*)sdl_window;
+    gl_context = SDL_GL_CreateContext(gl_window);
+    if (gl_context == NULL)
+    {
+        pcPlatformFatal("Could not create an OpenGL 3.3 context: %s", SDL_GetError());
+        return 0;
+    }
+
+    swap_result = SDL_GL_SetSwapInterval(swap_interval);
+    SDL_GL_GetSwapInterval(&active_interval);
+    if (swap_result)
+    {
+        pcLog("video: VSync %s (active swap interval=%d)", (active_interval != 0) ? "enabled" : "disabled", active_interval);
+    }
+    else
+    {
+        pcLog("video: SDL_GL_SetSwapInterval(%d) failed: %s (active swap interval=%d)", swap_interval, SDL_GetError(), active_interval);
+    }
+    return 1;
+}
+
+void gfxSwap(void) { SDL_GL_SwapWindow(gl_window); }
+
+/* The window whose context is current; the same call the renderer made itself before the move, so behaviour is unchanged */
+void* gfxWindow(void) { return SDL_GL_GetCurrentWindow(); }
+
+const char* gfxApiName(void) { return "OpenGL 3.3"; }
+
 int gfxLoad(void)
 {
     if (!pcGlLoad()) {
