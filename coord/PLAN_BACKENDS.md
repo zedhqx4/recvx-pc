@@ -59,3 +59,7 @@ Limite: comprueba QUE llamadas GL se hacen y en que orden, no que se vean bien; 
 - `pc_platform.c` crea la ventana con `SDL_WINDOW_OPENGL`, el contexto GL y llama `SDL_GL_SwapWindow` en 4 sitios: con SDL_GPU esas rutas deben depender del backend (ventana sin OpenGL, swapchain propio).
 - D3D12 no es D3D11: con SDL_GPU quedan Vulkan, D3D12 y Metal; DirectX 11 y OpenGL ES necesitarian otro backend.
 - Sin verificar: SDL_GPU en un proceso x86 de 32 bits en Windows, y que el driver traiga Vulkan de 32 bits.
+
+## Peticion del usuario (2026-12-25): cubrir tambien DirectX 9
+- DX9 seria un backend aparte (no sale de SDL_GPU). Implica reescribir los 8 shaders para Shader Model 3.0 y limites de esa generacion. Sin decidir: si se escribe a mano o se genera desde una sola fuente de shaders (por ejemplo SPIRV-Cross hacia HLSL; no verificado que cubra SM 3.0 con nuestros shaders).
+- Por resolver con el usuario: objetivo de DX9 (GPU muy antiguas sin OpenGL 3.3, o drivers de OpenGL problematicos en Windows).
