@@ -2,6 +2,14 @@ name: Build recvx-pc for Windows
 
 on:
   workflow_dispatch:
+    inputs:
+      backend:
+        description: 'Graphics backend: gl = recvx.exe (OpenGL 3.3), sdlgpu = recvx_sdlgpu.exe (Vulkan / Direct3D 12)'
+        type: choice
+        options:
+          - gl
+          - sdlgpu
+        default: gl
   push:
     branches:
       - pc-port
@@ -57,8 +65,10 @@ jobs:
 
       - name: Build game
         shell: pwsh
+        env:
+          BACKEND: ${{ inputs.backend || 'gl' }}
         run: |
-          & "$env:GITHUB_WORKSPACE\build.ps1" -Yes -NoRando
+          & "$env:GITHUB_WORKSPACE\build.ps1" -Yes -NoRando -Backend $env:BACKEND
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
@@ -68,6 +78,7 @@ jobs:
         run: |
           $dir = Join-Path $env:GITHUB_WORKSPACE 'build_pc'
           $required = @('recvx.exe', 'recvx-config.exe', 'SDL3.dll', 'libusb-1.0.dll')
+          if ('${{ inputs.backend }}' -eq 'sdlgpu') { $required = @('recvx_sdlgpu.exe', 'SDL3.dll') }
           foreach ($name in $required) {
             $file = Join-Path $dir $name
             if (-not (Test-Path $file)) {
@@ -78,15 +89,18 @@ jobs:
       - name: Upload experimental Windows build
         uses: actions/upload-artifact@v4
         with:
-          name: recvx-pc-windows-clut-frame-diagnostics
+          name: ${{ (inputs.backend == 'sdlgpu') && 'recvx-pc-windows-sdlgpu' || 'recvx-pc-windows-clut-frame-diagnostics' }}
           path: |
             build_pc/recvx.exe
+            build_pc/recvx_sdlgpu.exe
             build_pc/recvx-config.exe
             build_pc/SDL3.dll
             build_pc/libusb-1.0.dll
           if-no-files-found: error
 
+      # OpenGL only: the runner has no GPU, so SDL_GPU cannot be expected to create a device there
       - name: Smoke-test executable startup
+        if: ${{ inputs.backend != 'sdlgpu' }}
         shell: pwsh
         run: |
           $dir = Join-Path $env:GITHUB_WORKSPACE 'build_pc'
@@ -120,12 +134,13 @@ jobs:
           if (-not (Select-String -Path $trace -Pattern 'main entered' -Quiet)) {
             throw 'The startup trace does not confirm entry to main().'
           }
-          if (-not (Select-String -Path $trace -Pattern 'pcVideoInit: OpenGL context created' -Quiet)) {
+          if (-not (Select-String -Path $trace -Pattern 'pcVideoInit: graphics context created' -Quiet)) {
             throw 'recvx did not reach a working SDL window and OpenGL context; see the startup trace above.'
           }
           Write-Host 'Startup smoke test passed: main, SDL initialization, window, and OpenGL context.'
 
       - name: Verify executables
+        if: ${{ inputs.backend != 'sdlgpu' }}
         shell: pwsh
         run: |
           $dir = Join-Path $env:GITHUB_WORKSPACE 'build_pc'
