@@ -8,13 +8,13 @@ REF="${1:-origin/optimizacion}"
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"; HERE="$ROOT/pc/tools/gfx_trace"
 : "${SDL3_INCLUDE:?define SDL3_INCLUDE con la carpeta que contiene SDL3/SDL.h}"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
-CF="-w -include stdint.h -include stddef.h -I$SDL3_INCLUDE -I$ROOT/pc/include -I$ROOT/pc/src -I$ROOT/src -I$ROOT -DPC_NATIVE_LONG"
+CF="-w -include stdint.h -include stddef.h -I$SDL3_INCLUDE -I$ROOT/pc/include -I$ROOT/pc/src -I$ROOT/pc/src/gfx/gl -I$ROOT/src -I$ROOT -DPC_NATIVE_LONG"
 cd "$ROOT"
-python3 "$HERE/gen_fake.py" pc/include/pc_gl.h "$W/fakegl.c"
+python3 "$HERE/gen_fake.py" pc/src/gfx/gl/pc_gl.h "$W/fakegl.c"
 git show "$REF:pc/src/pc_renderer.c" > "$W/old_renderer.c"
 for f in fakegl:"$W/fakegl.c" stubs:"$HERE/stubs.c" driver:"$HERE/driver.c" old:"$W/old_renderer.c"; do gcc $CF -c "${f#*:}" -o "$W/${f%%:*}.o"; done
 gcc $CF -c pc/src/pc_renderer.c -o "$W/new.o"
-BACKEND=""; for b in pc/src/pc_gfx_gl.c; do [ -f "$b" ] && { gcc $CF -c "$b" -o "$W/gfx.o"; BACKEND="$W/gfx.o"; }; done
+BACKEND=""; for b in pc/src/gfx/gl/pc_gfx_gl.c; do [ -f "$b" ] && { gcc $CF -c "$b" -o "$W/gfx.o"; BACKEND="$W/gfx.o"; }; done
 cp "$W/old.o" "$W/old.o.keep"; gcc "$W/driver.o" "$W/old.o" "$W/stubs.o" "$W/fakegl.o" -lm -o "$W/run_old"
 gcc "$W/driver.o" "$W/new.o" $BACKEND "$W/stubs.o" "$W/fakegl.o" -lm -o "$W/run_new"
 bad=0

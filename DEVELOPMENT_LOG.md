@@ -463,3 +463,11 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
   Resultado: trazas GL identicas a `optimizacion` en las 190 combinaciones. NO probado: Windows ni ejecucion real; comparar capturas y,
   con `perf_log=1`, que el log siga mostrando fabricante/renderer/version y los tiempos de GPU.
 
+### 0.9.337 - build: el backend grafico vive en su carpeta y se elige al compilar
+- Sin cambios en el juego. `pc_gl.c`, `pc_gfx_gl.c` y `pc_gl.h` pasaron a `pc/src/gfx/gl/`. `common.pc_sources(backend)` compila solo la carpeta del
+  backend elegido y todos los archivos de `pc/src/gfx/` usan el `long` del host. `build.py --backend <nombre>` (por defecto `gl`, que conserva
+  `recvx.exe` y `obj/`); otro backend generara `recvx_<nombre>.exe` con su propio directorio de objetos. Hoy solo existe `gl`; un nombre
+  desconocido se rechaza con un mensaje.
+- Verificado aqui: la lista de fuentes (31, igual que antes), los flags, que un backend desconocido falla, la sintaxis de los tres archivos movidos y
+  el arnes `gfx_trace` (190 combinaciones iguales a `optimizacion`). NO probado: la compilacion con MSVC ni el CI de Windows.
+

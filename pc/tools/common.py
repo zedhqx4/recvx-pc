@@ -52,8 +52,22 @@ def game_sources():
     return [f for f in files if rel(f) not in EXCLUDE]
 
 
-def pc_sources():
-    return sorted(glob.glob(os.path.join(ROOT, "pc/src/*.c")) + glob.glob(os.path.join(ROOT, "pc/src/vu/*.c")))
+# Graphics backends: one folder per API under pc/src/gfx/. Only the chosen one is compiled and linked (one exe per backend), so a backend's
+# files are never in the plain pc/src glob. All of them implement pc/include/pc_gfx.h.
+BACKENDS = ("gl",)
+DEFAULT_BACKEND = "gl"
+
+
+def check_backend(backend):
+    if backend not in BACKENDS:
+        raise SystemExit("unknown backend '%s' (available: %s)" % (backend, ", ".join(BACKENDS)))
+    return backend
+
+
+def pc_sources(backend=DEFAULT_BACKEND):
+    check_backend(backend)
+    return sorted(glob.glob(os.path.join(ROOT, "pc/src/*.c")) + glob.glob(os.path.join(ROOT, "pc/src/vu/*.c")) +
+                  glob.glob(os.path.join(ROOT, "pc/src/gfx", backend, "*.c")))
 
 
 # PC platform files that never include game headers: they talk to Windows/SDL and keep the
@@ -62,13 +76,14 @@ NATIVE_LONG = {
     "pc/src/pc_os_win32.c", "pc/src/pc_platform.c", "pc/src/pc_audio.c", "pc/src/pc_kernel.c",
     "pc/src/pc_cdvd.c", "pc/src/pc_iop.c", "pc/src/pc_iop_tsnddrv.c", "pc/src/pc_sce_misc.c", "pc/src/pc_mpeg.c",
     "pc/src/pc_mc.c", "pc/src/pc_overlay.c",
-    "pc/src/pc_gl.c", "pc/src/pc_gfx_gl.c", "pc/src/pc_renderer.c", "pc/src/pc_texture.c", "pc/src/pc_uvtable.c", "pc/src/pc_texreplace.c", "pc/src/pc_hdtex.c",
+    "pc/src/pc_renderer.c", "pc/src/pc_texture.c", "pc/src/pc_uvtable.c", "pc/src/pc_texreplace.c", "pc/src/pc_hdtex.c",
 }
 
 
 def extra_flags(path):
     r = rel(path)
-    if r in NATIVE_LONG or r.startswith("pc/src/gs/"):
+    # backend files talk to a graphics API and never include game headers, so they keep the host's "long" too
+    if r in NATIVE_LONG or r.startswith("pc/src/gs/") or r.startswith("pc/src/gfx/"):
         return ["/DPC_NATIVE_LONG"]
     return []
 

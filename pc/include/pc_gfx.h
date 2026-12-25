@@ -4,7 +4,7 @@
  * that the GS had, burst capture, logging). A backend decides HOW it reaches the GPU. Exactly one backend is linked into each
  * executable (one exe per backend), so these are plain functions, not a function table:
  *
- *   pc_gfx_gl.c      OpenGL 3.3 core (the original renderer)
+ *   gfx/gl/pc_gfx_gl.c   OpenGL 3.3 core (the original renderer); one folder per backend under pc/src/gfx/
  *   (later)          SDL_GPU: Vulkan / Direct3D 12 / Metal
  *
  * Handles are opaque unsigned ints; 0 is never a valid handle. The core never includes a graphics API header.

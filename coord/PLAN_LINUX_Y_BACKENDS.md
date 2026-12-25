@@ -21,7 +21,7 @@ backend nuevo SDL_GPU, plataformas de prueba Windows y Linux.
 - El port es de 32 bits a proposito: los cargadores de datos parchean desplazamientos de archivo dentro de campos de puntero (`binfunc.c`, `door.c`...).
 
 ## Parte A: backends
-A1. Seleccion en compilacion: mover `pc_gl.c` y `pc_gfx_gl.c` a `pc/src/gfx/gl/`, quitarlos del glob de `pc_sources()` y elegir carpeta con
+A1. [HECHO 0.9.337] Seleccion en compilacion: mover `pc_gl.c` y `pc_gfx_gl.c` a `pc/src/gfx/gl/`, quitarlos del glob de `pc_sources()` y elegir carpeta con
     `build.py --backend=gl|sdlgpu` (mismo flag en la futura `build_linux.py`). Mecanico; el arnes `gfx_trace` sigue valiendo para GL.
 A2. SDL_GPU (Vulkan, D3D12, Metal), por fases:
     1. Dispositivo, swapchain, un triangulo, y la presentacion (`gfxPresent*`).
@@ -51,7 +51,11 @@ B4. Texto del overlay sin GDI: una fuente de mapa de bits propia (sin dependenci
 B5. CI en Ubuntu (contenedor con multilib) que compile y corra el arnes de trazas; no puede jugar, pero detecta roturas.
 B6. Distribucion: Flatpak con el runtime `org.freedesktop.Platform.Compat.i386` (la opcion mas limpia para usuarios) o AppImage con librerias de 32 bits.
     Alternativa que ya existe sin trabajo: el exe de Windows bajo Proton/Wine (sin probar).
-B7. Un port de 64 bits sustituiria los parches de puntero por desplazamientos. No esta medido y queda fuera de este plan.
+B7. Un build de 64 bits (Windows y Linux) sustituiria los parches de puntero por desplazamientos. El usuario lo quiere despues del de 32 bits; no
+    esta medido ni planificado todavia.
+
+## Decisiones del usuario (2026-12-24)
+Pruebas Linux en un PC Linux o dual boot; distribucion con Flatpak y runtime i386; empezar por A1 y B1; build de 64 bits mas adelante.
 
 ## Orden propuesto
 A1 -> B1 (con las 4 correcciones) -> B3 -> B2 -> B4 -> primer arranque en Linux con el backend GL -> A2 fase 1 en Linux y Windows -> A3.
