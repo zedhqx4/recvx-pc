@@ -1,4 +1,5 @@
-/* PC port: Windows implementation of pc_os.h */
+/* PC port: Windows implementation of pc_os.h (the POSIX one is pc_os_posix.c; each file is empty on the other OS) */
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <timeapi.h>
@@ -635,3 +636,5 @@ void pcOsLogStack(const char* why)
     RtlCaptureContext(&ctx);
     print_stack(GetCurrentThread(), &ctx, why);
 }
+
+#endif /* _WIN32 */

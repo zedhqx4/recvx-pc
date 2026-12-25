@@ -493,3 +493,10 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - `build_linux.py`: `-D_FILE_OFFSET_BITS=64`.
 - Resultado con gcc -m32: 223 de 225 archivos compilan (antes 220). Faltan `pc_os_win32.c` y `pc_overlay.c` (B2 y B4). No se ha enlazado ni ejecutado nada en Linux.
 - Sin verificar: la compilacion con MSVC de estos cambios (las rutas de Windows no cambian, pero no se ha compilado).
+
+### 0.9.340 - Linux B2: capa de sistema POSIX (`pc_os_posix.c`)
+- Nuevo `pc/src/pc_os_posix.c`: implementa `pc_os.h` fuera de Windows. Fibras con `ucontext` (pila por `mmap`, el puntero viaja en dos mitades de 32 bits para que sirva tambien en 64 bits), tiempo monotonico con `clock_gettime`, `pcOsSleep` con espera gruesa mas giro final igual que en Windows, `pcOsStartupLog` a `recvx_startup.log`, `pcOsProcMem` con `getrusage`.
+- Sin implementar todavia (no hacen nada o devuelven "desconocido"): manejador de fallos con trazas, watchdog de cuelgues, muestreador de esperas, fuente real de vblank (el juego usa el temporizador de 59.94 Hz), icono de ventana.
+- `pc_os_win32.c` queda envuelto en `#ifdef _WIN32`; cada archivo esta vacio en el otro sistema. El codigo de Windows no cambio.
+- Comprobado aqui: 225 de 226 archivos compilan con gcc -m32 (falta `pc_overlay.c`, B4). Un programa de prueba -m32 que usa solo este archivo cambia entre dos fibras en el orden esperado, duerme 10 ms en 10.00 ms y lee memoria. No se ha enlazado el juego ni corrido en Linux.
+- Sin verificar: la compilacion con MSVC de `pc_os_win32.c` envuelto.
