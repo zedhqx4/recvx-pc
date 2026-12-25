@@ -261,7 +261,7 @@ int pcRendererInit(int width, int height)
 
     if (!create_targets(width, height)) return 0;
     ready = 1;
-    pcLog("native renderer: OpenGL 3.3 initialized (%dx%d render target)", width, height);
+    pcLog("native renderer: %s initialized (%dx%d render target)", gfxApiName(), width, height);
     return 1;
 }
 

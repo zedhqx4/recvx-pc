@@ -104,8 +104,9 @@ void gfxSwap(void)
         target.texture = image;
         target.load_op = SDL_GPU_LOADOP_CLEAR;
         target.store_op = SDL_GPU_STOREOP_STORE;
+        /* by wall-clock time (not frame count) so the pulse looks the same at any refresh rate: green sweeps 0.05..0.60 every ~4 s */
         target.clear_color.r = 0.05f;
-        target.clear_color.g = 0.10f + 0.10f * (0.5f + 0.5f * sinf((float)frames * 0.02f));
+        target.clear_color.g = 0.05f + 0.55f * (0.5f + 0.5f * sinf((float)SDL_GetTicks() * (6.2831853f / 4000.0f)));
         target.clear_color.b = 0.30f;
         target.clear_color.a = 1.0f;
 
@@ -116,6 +117,7 @@ void gfxSwap(void)
     /* a minimised window gives no image, but the command buffer must still be submitted */
     SDL_SubmitGPUCommandBuffer(cmd);
     frames++;
+    if ((frames % 600u) == 0) pcLog("sdlgpu: %u frames presented", frames);
 }
 
 int gfxLoad(void) { return 1; }   /* nothing to load: the device already exists */
