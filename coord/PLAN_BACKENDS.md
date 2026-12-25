@@ -52,3 +52,10 @@ contra una referencia de git (por defecto `origin/optimizacion`) y contra la ram
 5 escenarios de fallo (framebuffer incompleto, shader o enlace que fallan). Hay que ejecutarlo tras CADA rebanada:
 `SDL3_INCLUDE=<carpeta con SDL3/SDL.h> pc/tools/gfx_trace/run.sh`. Un cambio deliberado de una sola llamada se detecta.
 Limite: comprueba QUE llamadas GL se hacen y en que orden, no que se vean bien; eso sigue siendo la comparacion de capturas F8.
+
+## SDL_GPU: lo comprobado antes de empezar (2026-12-25)
+- `SDL_gpu.h` de SDL 3.4.18 ofrece formatos de shader SPIR-V (Vulkan), DXBC/DXIL (D3D12) y MSL/metallib (Metal); textura RGBA16F; profundidad D16/D24/D32; factor de mezcla con color constante (`SDL_SetGPUBlendConstants`); modos de presentacion VSYNC/IMMEDIATE/MAILBOX.
+- SDL_shadercross existe como biblioteca aparte para convertir shaders (HLSL/SPIR-V a DXBC/DXIL/MSL/SPIR-V). No la he usado todavia.
+- `pc_platform.c` crea la ventana con `SDL_WINDOW_OPENGL`, el contexto GL y llama `SDL_GL_SwapWindow` en 4 sitios: con SDL_GPU esas rutas deben depender del backend (ventana sin OpenGL, swapchain propio).
+- D3D12 no es D3D11: con SDL_GPU quedan Vulkan, D3D12 y Metal; DirectX 11 y OpenGL ES necesitarian otro backend.
+- Sin verificar: SDL_GPU en un proceso x86 de 32 bits en Windows, y que el driver traiga Vulkan de 32 bits.
