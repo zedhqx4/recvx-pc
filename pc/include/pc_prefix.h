@@ -22,6 +22,10 @@
 #include <errno.h>
 #include <setjmp.h>
 
+#ifndef _WIN32
+#include "pc_compat.h"   /* MSVC CRT names (_stricmp, _mkdir, _stat, _findfirst...) over POSIX; before the macros below */
+#endif
+
 /* GCC/MWCC attributes (alignment, VU sections) are not needed on PC. */
 #define __attribute__(x)
 

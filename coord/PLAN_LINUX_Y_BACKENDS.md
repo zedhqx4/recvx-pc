@@ -72,3 +72,4 @@ exactamente los que usan la API de Windows: `pc_os_win32.c` y `pc_overlay.c` (`w
 (63) son los que definen esos cinco archivos mas `_stricmp`: `pcOs*` (fibras, sueño, tiempo, vblank, diagnostico), `pcVideo*`, `pcPad*`, `pcIni*`,
 `pcLog*`, `pcPerf*`, `pcPlatform*`, `sceMc*`, `sceCd*` y `pcOverlay*`. Esa es la lista de trabajo de B2 a B4. No se intento enlazar (no hay SDL3 de 32 bits aqui).
 
+- B3 hecho (0.9.339): `pc_compat.h` con los nombres de la CRT de Windows; 223/225 compilan con gcc -m32. Quedan B2 (`pc_os_win32.c`) y B4 (`pc_overlay.c`).

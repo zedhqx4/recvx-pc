@@ -486,3 +486,10 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Resultado con gcc 13 `-m32 -O2`: 220 de 225 archivos compilan; los otros 5 son los que usan la API de Windows (ver `coord/PLAN_LINUX_Y_BACKENDS.md`). No se
   enlazo ni se ejecuto nada. NO probado: que MSVC siga compilando igual (`sce_pc.h`, `pc_gl.h` y las 4 fuentes); hace falta correr el CI de Windows.
 
+
+### 0.9.339 - Linux B3: capa de compatibilidad con la CRT de Windows
+- Nuevo `pc/include/pc_compat.h` (solo fuera de Windows): `_stricmp`, `_strnicmp`, `_stat64`, `_access`, `_mkdir`, `_S_IFDIR` y `_findfirst/_findnext/_findclose` sobre POSIX (opendir/readdir, comodines `*` y `?` sin distinguir mayusculas).
+- `pc_prefix.h` lo incluye solo si no es `_WIN32`; `pc_mc.c` y `pc_platform.c` protegen `<direct.h>`/`<io.h>` con `#ifdef _WIN32`.
+- `build_linux.py`: `-D_FILE_OFFSET_BITS=64`.
+- Resultado con gcc -m32: 223 de 225 archivos compilan (antes 220). Faltan `pc_os_win32.c` y `pc_overlay.c` (B2 y B4). No se ha enlazado ni ejecutado nada en Linux.
+- Sin verificar: la compilacion con MSVC de estos cambios (las rutas de Windows no cambian, pero no se ha compilado).

@@ -27,7 +27,7 @@ CI_INC = os.path.join(OUT, "ci_inc")
 
 # What MSVC's CFLAGS give implicitly: signed overflow wraps and there is no type-based aliasing (the game relies on both), uninitialised
 # tentative definitions in headers are merged by the linker (-fcommon), SSE2 maths (/arch:SSE2). Warnings are off like the /W3 /wd list.
-BASE_FLAGS = ["-m32", "-std=gnu17", "-fno-strict-aliasing", "-fwrapv", "-fcommon", "-msse2", "-mfpmath=sse", "-w", "-DTARGET_PC", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0",
+BASE_FLAGS = ["-m32", "-std=gnu17", "-fno-strict-aliasing", "-fwrapv", "-fcommon", "-msse2", "-mfpmath=sse", "-w", "-DTARGET_PC", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0", "-D_FILE_OFFSET_BITS=64",
               "-include", "emmintrin.h", "-include", "xmmintrin.h", "-include", "mmintrin.h", "-include", "pc_prefix.h"]
 
 
