@@ -484,3 +484,12 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Crear el dispositivo D3D12 tardo unos 3 s al arrancar.
 - El color de prueba pulsaba con una amplitud demasiado pequena (verde 0.10 a 0.20): no se notaba. Ahora varia por reloj de pared entre 0.05 y 0.60 cada 4 s, y el log dice cada 600 cuadros cuantos se han presentado.
 - El mensaje del nucleo "OpenGL 3.3 initialized" usa ahora `gfxApiName()`; con OpenGL el texto es identico (el arnes lo confirma).
+
+### 0.9.343 - SDL_GPU rebanada 1: texturas, objetivos de la escena, limpiezas y copia final
+- Tabla de objetos (texturas y "objetivos", que son un par color+profundidad) con identificadores de 1 en adelante.
+- `gfxTextureCreate/Update/Delete/Configure`: texturas RGBA8 subidas con un buffer de transferencia por la lista de comandos del cuadro (sin reserva de memoria compartida todavia: una por subida).
+- `gfxTargetsCreate/Destroy`: color RGBA16F con reintento a RGBA8 (avisa al nucleo con `*color_bits`), mascara RGBA8 y profundidad D24 o D32F segun `z_float` y lo que ofrezca la GPU (la mascara comparte la profundidad). Se anota en el log el formato elegido.
+- `gfxFrameBegin`, `gfxClear`: pasadas que solo limpian. `gfxClearRect` sigue como stub (necesita scissor, llega con el dibujo).
+- Copia final: `gfxPresentBegin` limpia la ventana al gris del nucleo y `gfxPresentBlit` copia el color de la escena con filtro lineal, pasando del origen abajo-izquierda de OpenGL al arriba-izquierda del swapchain. `gfxPresentPost` sigue diciendo "no disponible" (el post-proceso es otra rebanada), asi que el nucleo usa esa copia.
+- `gfxSwap` ahora solo cierra y envia el cuadro; el color de prueba pulsante aparece solo si el nucleo no presento nada. Nuevo INI `gpu_selftest=1`: limpia la escena con ese color pulsante en lugar del color del juego, para comprobar que la escena llega a la ventana.
+- Comprobado aqui: sintaxis con gcc -m32 sin avisos. Sin compilar con MSVC ni ejecutar. Sin verificar: la orientacion vertical de la escena (hasta que haya dibujo no se puede ver) y que `SDL_BlitGPUTexture` acepte RGBA16F hacia el swapchain en D3D12 y Vulkan.

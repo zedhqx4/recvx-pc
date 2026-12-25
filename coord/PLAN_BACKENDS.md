@@ -75,3 +75,5 @@ Limite: comprueba QUE llamadas GL se hacen y en que orden, no que se vean bien; 
 - `glslangValidator` 15.1 y `spirv-val` se instalan con apt (GLSL a SPIR-V y validacion). `spirv-cross` figura en apt, sin instalar todavia. No hay `dxc`.
 - Camino propuesto: una sola fuente GLSL 450 por shader, compilada a SPIR-V con glslang; para D3D12, SPIR-V a HLSL con SPIRV-Cross y a DXBC (SM 5.1) con `fxc` en el runner de Windows. Sin verificar: que `fxc` este en el runner windows-2022 y que SPIRV-Cross traduzca nuestros 8 shaders (en especial `gl_FragDepth`).
 - Los binarios compilados se guardan en el repo para que compilar el juego no dependa de esas herramientas.
+
+- Rebanada 1 de la fase 2 hecha (0.9.343): texturas, objetivos, limpiezas, copia final. Siguientes: 2 shader principal y gfxDraw (en dos pasos: 2D/UI y luego 3D), 3 copias y lectura de pixeles (render texture, F8), 4 post-proceso y desenfoque.
