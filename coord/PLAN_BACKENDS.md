@@ -65,3 +65,13 @@ Limite: comprueba QUE llamadas GL se hacen y en que orden, no que se vean bien; 
 - Por resolver con el usuario: objetivo de DX9 (GPU muy antiguas sin OpenGL 3.3, o drivers de OpenGL problematicos en Windows).
 
 - Fase 1 de SDL_GPU hecha (0.9.341): ventana, dispositivo, swapchain, presentacion con color de prueba. Siguiente: texturas y objetivos de render, luego dibujo con shaders (SPIR-V/DXIL).
+
+## Resultado de la fase 1 (2026-12-25, GTX 1050 Ti, Windows, exe de 32 bits)
+- Direct3D 12: dispositivo y swapchain creados, juego en marcha (log: `driver=direct3d12`, driver 32.0.15.8266). Arranque: ~3 s para crear el dispositivo.
+- Vulkan (`gpu_driver=vulkan`): dispositivo y swapchain creados, juego en marcha, incluida la carga de una pelicula (log: `driver=vulkan`, NVIDIA 582.66). Arranque: ~2 s. Queda comprobado que el driver de NVIDIA ofrece Vulkan para procesos de 32 bits.
+- Ambos: 33.4 ms por cuadro, 0.2 a 0.5 ms esperando a la GPU, audio y mando sin cambios.
+
+## Herramienta de shaders para la fase 2 (comprobado en este contenedor)
+- `glslangValidator` 15.1 y `spirv-val` se instalan con apt (GLSL a SPIR-V y validacion). `spirv-cross` figura en apt, sin instalar todavia. No hay `dxc`.
+- Camino propuesto: una sola fuente GLSL 450 por shader, compilada a SPIR-V con glslang; para D3D12, SPIR-V a HLSL con SPIRV-Cross y a DXBC (SM 5.1) con `fxc` en el runner de Windows. Sin verificar: que `fxc` este en el runner windows-2022 y que SPIRV-Cross traduzca nuestros 8 shaders (en especial `gl_FragDepth`).
+- Los binarios compilados se guardan en el repo para que compilar el juego no dependa de esas herramientas.
