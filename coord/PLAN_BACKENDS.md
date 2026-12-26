@@ -77,3 +77,9 @@ Limite: comprueba QUE llamadas GL se hacen y en que orden, no que se vean bien; 
 - Los binarios compilados se guardan en el repo para que compilar el juego no dependa de esas herramientas.
 
 - Rebanada 1 de la fase 2 hecha (0.9.343): texturas, objetivos, limpiezas, copia final. Siguientes: 2 shader principal y gfxDraw (en dos pasos: 2D/UI y luego 3D), 3 copias y lectura de pixeles (render texture, F8), 4 post-proceso y desenfoque.
+
+## Resultado de la rebanada 2 (0.9.344, sin probar)
+- Hecho en codigo: shaders GLSL 450 -> SPIR-V, cola de dibujos con una subida de vertices por vaciado, pipelines en cache, muestreadores en cache, `gfxClearRect` como cuadrilatero.
+- Por comprobar con el exe (Vulkan, `gpu_driver=vulkan`): que dibuje algo; orientacion; caras (`cull_back`); mezcla con `blend_fix`; rendimiento (ver la linea de 600 cuadros).
+- Siguiente: rebanada 3 (texturas de render, copias, lectura de pixeles) y 4 (pase final y desenfoque); luego los shaders de D3D12 (SPIR-V -> HLSL con SPIRV-Cross -> DXBC con `fxc`).
+

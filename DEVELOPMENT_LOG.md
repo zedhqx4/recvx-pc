@@ -493,3 +493,32 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Copia final: `gfxPresentBegin` limpia la ventana al gris del nucleo y `gfxPresentBlit` copia el color de la escena con filtro lineal, pasando del origen abajo-izquierda de OpenGL al arriba-izquierda del swapchain. `gfxPresentPost` sigue diciendo "no disponible" (el post-proceso es otra rebanada), asi que el nucleo usa esa copia.
 - `gfxSwap` ahora solo cierra y envia el cuadro; el color de prueba pulsante aparece solo si el nucleo no presento nada. Nuevo INI `gpu_selftest=1`: limpia la escena con ese color pulsante en lugar del color del juego, para comprobar que la escena llega a la ventana.
 - Comprobado aqui: sintaxis con gcc -m32 sin avisos. Sin compilar con MSVC ni ejecutar. Sin verificar: la orientacion vertical de la escena (hasta que haya dibujo no se puede ver) y que `SDL_BlitGPUTexture` acepte RGBA16F hacia el swapchain en D3D12 y Vulkan.
+
+### 0.9.344 - SDL_GPU rebanada 2: el camino de dibujo (solo Vulkan)
+- Shaders portados a GLSL 450 en `pc/src/gfx/sdlgpu/shaders/main.vert` y `main.frag`. Mismas cuentas que el shader de OpenGL; solo cambia lo que las dos APIs
+  hacen distinto: la profundidad de clip va de [0,w] (no de [-w,w]), asi que cada `gl_Position.z` es el valor de OpenGL reescrito como `(z+w)/2` (modo 3:
+  `depth*w`, modo 4 y 1: `depth`, modo 2: `z*w`, modo 0: `k*(z-near)`); `gl_PointSize = 1` para listas de puntos. La profundidad que llega al buffer es el
+  mismo numero que guardaba OpenGL, de modo que `gl_FragDepth` y `z_quant` hacen lo mismo. Las uniformes van en dos bloques std140 hechos solo de
+  `vec4`/`ivec4` (80 y 112 bytes, comprobados en compilacion), en los grupos 1 (vertices) y 3 (fragmentos) que SDL_GPU exige para SPIR-V; la textura es el grupo 2.
+- `pc/tools/shaders/build_shaders.py` compila con `glslangValidator`, valida con `spirv-val` y escribe `pc/src/gfx/sdlgpu/shaders_spirv.c` (arreglos de bytes,
+  SE SUBE al repositorio: el CI de Windows no necesita compilador de shaders). `--check` solo valida. Tras tocar un `.vert`/`.frag`: correr el script y subir los dos.
+- `gfxDraw` no toca la GPU: copia los vertices a un arreglo de CPU y el paquete a una cola. `flush_draws()` sube TODOS los vertices en una sola pasada de copia
+  (se agregan tras lo ya escrito en el cuadro; el buffer crece si hace falta; el primer envio del cuadro usa `cycle`) y repite la cola en pasadas de render, una por
+  cada tramo con el mismo objetivo. Motivo: una pasada de copia no puede ir dentro de una de render, y subir por dibujo habria obligado a cerrarla en cada uno.
+  Se vacia antes de todo lo que debe ir despues de lo encolado (limpiezas, copia final, `gfxSwap`, inicio de cuadro) y antes de lo que cambia un objeto que la cola
+  pueda usar (`gfxTextureUpdate/Delete`, `gfxTargetsDestroy`, `gfxRenderTextureDestroy`). El muestreador (filtro y clamp) se copia en el comando al encolarlo, asi un
+  `gfxTextureConfigure` posterior no cambia un dibujo anterior (en OpenGL tampoco lo hacia).
+- Pipelines: se crean al primer uso y se guardan (hasta 512) con la clave formato de color, formato de profundidad, topologia, culling, prueba y escritura de
+  profundidad, mezcla (premultiplicada u operacion + factores). Detalles que en OpenGL eran implicitos: la profundidad solo se escribe con la prueba activa
+  (OpenGL nunca escribe sin prueba; Vulkan si); el factor `CONSTANT_ALPHA` del GS pasa a `CONSTANT_COLOR` con las cuatro constantes iguales a `blend_fix` (SDL_GPU solo
+  tiene constante de color), lo que da el mismo factor (fix,fix,fix) en RGB; el alfa se escribe de la fuente (ONE, ZERO) como antes. Prueba de profundidad:
+  mayor-o-igual con `z_float`, menor-o-igual si no.
+- Viewport y scissor se mandan solo si cambian; SDL_GPU cuenta desde ARRIBA a la izquierda como el paquete, asi que no hay la inversion que hacia OpenGL.
+  Textura, muestreador, uniformes y pipeline tambien se repiten solo al cambiar. Un dibujo sin textura deja enlazada la anterior (o una blanca de 1x1 si no hay ninguna).
+- `gfxClearRect` (mascara de sombras): un cuadrilatero sin mezcla ni profundidad con el color de limpieza como color de vertice, por el mismo camino (espacio de pantalla 1).
+- Con un driver sin SPIR-V (Direct3D 12) `gfxDrawInit` avisa y los dibujos se descartan, como en la fase 1; sus shaders tienen su propia rebanada.
+- La linea periodica ahora dice dibujos, vertices y pasadas del ultimo cuadro, variantes de pipeline y capacidad del buffer. Los INI nuevos no existen: se usa `gpu_driver=vulkan`.
+- Comprobado aqui: ambos shaders compilan y validan (`glslangValidator`, `spirv-val`); sintaxis del backend con gcc -m32 sin avisos con `-Wall -Wextra`. NO compilado con MSVC, NO ejecutado: nunca se ha visto un cuadro dibujado por este backend. Sin verificar y a mirar con F8 contra OpenGL:
+  orientacion vertical, sentido de las caras (`cull_back`: se asumio antihorario como OpenGL), mezcla de factor constante, y que Vulkan acepte un filtro de 16 bits en el color.
+- Sigue sin hacer: texturas de render, copias de la pantalla, lectura de pixeles (F8), pase de presentacion (NTSC, brillo, dither), desenfoque, y los shaders de Direct3D 12.
+
