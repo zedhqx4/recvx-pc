@@ -567,3 +567,15 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Comprobado aqui: los cinco shaders validan con glslangValidator y spirv-val; sintaxis con gcc -m32 y -Wall -Wextra sin avisos; el arnes de regresion de OpenGL da "TODO IGUAL contra origin/optimizacion".
   NO compilado con MSVC, NO ejecutado. A mirar con `backend=sdlgpu` y `gpu_driver=vulkan`: NTSC, rango RGB, brillo/contraste/gamma y dither contra OpenGL (sobre todo el patron del dither y que
   la imagen no salga volteada), y el desenfoque de movimiento (`motion_blur=1`): sin fantasmas al cambiar de camara.
+
+### 0.9.348 - SDL_GPU, rebanada 5: shaders de Direct3D 12 (HLSL compilado al arrancar)
+- El driver D3D12 de SDL_GPU no acepta SPIR-V (solo DXBC o DXIL), asi que hasta ahora ahi no se dibujaba nada. Ahora `build_shaders.py` traduce los mismos SPIR-V a HLSL (shader model 5.1) con SPIRV-Cross y
+  escribe `pc/src/gfx/sdlgpu/shaders_hlsl.c` (texto en arrays de bytes, se COMMITEA igual que `shaders_spirv.c`). Los espacios de registro que SDL_GPU pide para D3D12 (UBO de vertices en `space1`,
+  muestreadores de fragmentos en `space2`, UBO de fragmentos en `space3`) salen solos de los descriptor sets de los shaders. Sin `spirv-cross` el script solo reescribe el SPIR-V y avisa.
+- En ejecucion, con D3D12, `gfxDrawInit` elige DXBC y `make_shader_src` compila el HLSL con `D3DCompile` de `d3dcompiler_47.dll` (se carga con `SDL_LoadObject`; Windows 10 la trae). Asi ni la compilacion ni el CI
+  necesitan `fxc`. Perfiles `vs_5_1`/`ps_5_1`, punto de entrada `main`, optimizacion nivel 3. Los errores de compilacion se escriben en el log. Si el HLSL no compila, el backend sigue vivo con los dibujos
+  desactivados, como antes de esta rebanada.
+- Solo Windows (la rutina esta bajo `_WIN32`; en otros sistemas D3D12 no existe).
+- Comprobado aqui: los cinco shaders se traducen sin errores, `shaders_hlsl.c` compila, sintaxis con gcc -m32 y -Wall -Wextra sin avisos (tambien el bloque de Windows, en una copia de prueba), y el arnes de
+  regresion de OpenGL da "TODO IGUAL". NO compilado con MSVC, NO ejecutado y no pude pasar el HLSL por `fxc` ni por D3D12. Puede fallar la compilacion del HLSL o el enlace entre etapas; el log lo dira.
+  A mirar con `gpu_driver=direct3d12`: la linea `draw path ready (HLSL compiled to DXBC ...)`, algun `D3DCompile failed`, y luego la escena, la sombra, el pase final y el desenfoque contra Vulkan.

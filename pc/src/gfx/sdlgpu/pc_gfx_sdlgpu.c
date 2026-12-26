@@ -1,8 +1,8 @@
 /* PC port: SDL_GPU backend of pc_gfx.h (Vulkan, Direct3D 12 and, later, Metal through one code path).
  *
  * STATUS: phase 1 (device, swapchain, presenting), slice 1 of phase 2 (textures, scene targets, clears and the final copy of the scene to
- * the window), slice 2 (the draw path, Vulkan only), slice 3 (render texture, strip copies, read-back) and slice 4 (post pass and motion
- * blur, Vulkan only) are real. The functions marked "stub" succeed without doing anything and log once that
+ * the window), slice 2 (the draw path), slice 3 (render texture, strip copies, read-back) and slice 4 (post pass and motion blur) are real
+ * on Vulkan (SPIR-V). Direct3D 12 runs the same code with HLSL compiled to DXBC at start-up (slice 5, never run yet). The functions marked "stub" succeed without doing anything and log once that
  * they were called. They are replaced slice by slice (see coord/PLAN_BACKENDS.md), each one checked by comparing an F8
  * capture against the OpenGL build.
  *
@@ -219,7 +219,7 @@ int gfxContextCreate(void* sdl_window, int vsync)
     pcLog("sdlgpu: driver=%s device=\"%s\" driver_name=\"%s\" driver_version=\"%s\" present_mode=%s",
           SDL_GetGPUDeviceDriver(device), dev_name, drv_name, drv_ver,
           (mode == SDL_GPU_PRESENTMODE_IMMEDIATE) ? "immediate" : "vsync");
-    pcLog("sdlgpu: textures, scene targets, clears, the final copy and the draw path (Vulkan), render textures, copies, read-back, the post pass and the blur work (D3D12 has no shaders yet)%s", selftest ? " (gpu_selftest=1: the scene is cleared to a pulsing colour each frame, draws go on top of it)" : "");
+    pcLog("sdlgpu: textures, scene targets, clears, the final copy and the draw path (Vulkan), render textures, copies, read-back, the post pass and the blur work (Vulkan: SPIR-V; Direct3D 12: HLSL compiled at start-up, untested)%s", selftest ? " (gpu_selftest=1: the scene is cleared to a pulsing colour each frame, draws go on top of it)" : "");
     return 1;
 }
 
@@ -481,6 +481,17 @@ extern const unsigned char sdlgpu_post_frag_spv[];
 extern const unsigned int sdlgpu_post_frag_spv_size;
 extern const unsigned char sdlgpu_blur_frag_spv[];
 extern const unsigned int sdlgpu_blur_frag_spv_size;
+/* The same shaders as HLSL 5.1 text (shaders_hlsl.c), for Direct3D 12: compiled to DXBC at start-up, see dxbc_compile() */
+extern const char sdlgpu_main_vert_hlsl[];
+extern const unsigned int sdlgpu_main_vert_hlsl_size;
+extern const char sdlgpu_main_frag_hlsl[];
+extern const unsigned int sdlgpu_main_frag_hlsl_size;
+extern const char sdlgpu_fullscreen_vert_hlsl[];
+extern const unsigned int sdlgpu_fullscreen_vert_hlsl_size;
+extern const char sdlgpu_post_frag_hlsl[];
+extern const unsigned int sdlgpu_post_frag_hlsl_size;
+extern const char sdlgpu_blur_frag_hlsl[];
+extern const unsigned int sdlgpu_blur_frag_hlsl_size;
 
 /* Uniform blocks: only vec4 / ivec4 slots (std140), mirrored by the blocks in main.vert and main.frag. Keep them in step. */
 typedef struct VertUniforms { float p0[4], p1[4], p2[4], p3[4]; int i0[4]; } VertUniforms;
@@ -513,7 +524,7 @@ typedef struct DrawCmd
 enum { MAX_PIPES = 512, SAMPLERS = 8 };
 
 static GfxDrawInit dinit;
-static int draws_ok;                 /* shaders and pipelines can be built (SPIR-V available) */
+static int draws_ok;                 /* shaders and pipelines can be built (SPIR-V or DXBC available) */
 static SDL_GPUShader *vert_shader, *frag_shader;
 static Pipe pipes[MAX_PIPES];
 static SDL_GPUSampler* samplers[SAMPLERS];
@@ -526,23 +537,112 @@ static GfxVertex* stage;             /* CPU copy of the queued vertices */
 static unsigned int stage_count, stage_cap;
 static SDL_GPUBuffer* vbuf;          /* GPU vertex buffer, filled by append during a frame */
 
-static SDL_GPUShader* make_shader(const unsigned char* code, unsigned int size, SDL_GPUShaderStage stage_kind, Uint32 samplers_n, Uint32 ubos_n)
+/* ---- Shader source: SPIR-V (Vulkan) or HLSL compiled at start-up (Direct3D 12) -------------------------------------------------- */
+/* SDL_GPU's Direct3D 12 driver takes DXBC or DXIL, not SPIR-V. The HLSL is translated from the same SPIR-V by SPIRV-Cross when the shaders are built
+ * (pc/tools/shaders/build_shaders.py), and compiled here with the system's d3dcompiler_47.dll (Windows 10 has it), so neither the build nor the CI needs
+ * fxc. shader_format is chosen once, in gfxDrawInit. Windows only: on other systems Direct3D 12 does not exist. */
+
+static SDL_GPUShaderFormat shader_format;   /* SDL_GPU_SHADERFORMAT_SPIRV or SDL_GPU_SHADERFORMAT_DXBC; 0 = no shaders (draws disabled) */
+
+#ifdef _WIN32
+#define DX_CALL __stdcall
+typedef struct DxBlob DxBlob;
+typedef struct DxBlobVtbl   /* ID3DBlob: IUnknown (3 methods) then GetBufferPointer, GetBufferSize */
+{
+    void* query_interface;
+    void* add_ref;
+    unsigned long (DX_CALL *release)(DxBlob*);
+    void* (DX_CALL *get_buffer_pointer)(DxBlob*);
+    size_t (DX_CALL *get_buffer_size)(DxBlob*);
+} DxBlobVtbl;
+struct DxBlob { const DxBlobVtbl* v; };
+typedef long (DX_CALL *PFN_D3DCompile)(const void* src, size_t src_size, const char* name, const void* defines, void* include,
+                                       const char* entry, const char* target, unsigned flags1, unsigned flags2, DxBlob** code, DxBlob** errors);
+
+static SDL_SharedObject* d3dc_lib;
+static PFN_D3DCompile d3dc_compile;
+
+static int d3dc_load(void)
+{
+    static int tried;
+
+    if (!tried)
+    {
+        tried = 1;
+        d3dc_lib = SDL_LoadObject("d3dcompiler_47.dll");
+        if (d3dc_lib != NULL) d3dc_compile = (PFN_D3DCompile)SDL_LoadFunction(d3dc_lib, "D3DCompile");
+        if (d3dc_compile == NULL) pcLog("sdlgpu: d3dcompiler_47.dll or D3DCompile not found: %s", SDL_GetError());
+    }
+    return d3dc_compile != NULL;
+}
+
+/* HLSL text -> DXBC. On success *blob owns the code (release it with dxbc_release after SDL_CreateGPUShader, which copies it). */
+static int dxbc_compile(const char* hlsl, unsigned int size, SDL_GPUShaderStage stage_kind, const void** code, unsigned int* code_size, void** blob)
+{
+    DxBlob* out = NULL;
+    DxBlob* err = NULL;
+    long hr;
+
+    if (!d3dc_load()) return 0;
+    /* flags1: 1 << 15 = D3DCOMPILE_OPTIMIZATION_LEVEL3 */
+    hr = d3dc_compile(hlsl, size, "recvx.hlsl", NULL, NULL, "main", (stage_kind == SDL_GPU_SHADERSTAGE_VERTEX) ? "vs_5_1" : "ps_5_1", 1u << 15, 0, &out, &err);
+    if ((hr < 0) || (out == NULL))
+    {
+        const char* msg = (err != NULL) ? (const char*)err->v->get_buffer_pointer(err) : "";
+        pcLog("sdlgpu: D3DCompile failed (0x%08x) for the %s shader: %.900s", (unsigned)hr, (stage_kind == SDL_GPU_SHADERSTAGE_VERTEX) ? "vertex" : "fragment", msg);
+        if (err != NULL) err->v->release(err);
+        if (out != NULL) out->v->release(out);
+        return 0;
+    }
+    if (err != NULL) err->v->release(err);   /* warnings only */
+    *code = out->v->get_buffer_pointer(out);
+    *code_size = (unsigned int)out->v->get_buffer_size(out);
+    *blob = out;
+    return 1;
+}
+
+static void dxbc_release(void* blob)
+{
+    if (blob != NULL) ((DxBlob*)blob)->v->release((DxBlob*)blob);
+}
+#else
+static int dxbc_compile(const char* hlsl, unsigned int size, SDL_GPUShaderStage stage_kind, const void** code, unsigned int* code_size, void** blob)
+{
+    (void)hlsl; (void)size; (void)stage_kind; (void)code; (void)code_size; (void)blob;
+    return 0;   /* no Direct3D outside Windows */
+}
+static void dxbc_release(void* blob) { (void)blob; }
+#endif
+
+static SDL_GPUShader* make_shader_src(const unsigned char* spv, unsigned int spv_size, const char* hlsl, unsigned int hlsl_size,
+                                      SDL_GPUShaderStage stage_kind, Uint32 samplers_n, Uint32 ubos_n)
 {
     SDL_GPUShaderCreateInfo si;
     SDL_GPUShader* sh;
+    const void* code = spv;
+    unsigned int code_size = spv_size;
+    void* blob = NULL;
 
+    if (shader_format == SDL_GPU_SHADERFORMAT_DXBC)
+    {
+        if (!dxbc_compile(hlsl, hlsl_size, stage_kind, &code, &code_size, &blob)) return NULL;
+    }
     SDL_zero(si);
-    si.code = code;
-    si.code_size = size;
+    si.code = (const Uint8*)code;
+    si.code_size = code_size;
     si.entrypoint = "main";
-    si.format = SDL_GPU_SHADERFORMAT_SPIRV;
+    si.format = shader_format;
     si.stage = stage_kind;
     si.num_samplers = samplers_n;
     si.num_uniform_buffers = ubos_n;
     sh = SDL_CreateGPUShader(device, &si);
+    dxbc_release(blob);
     if (sh == NULL) pcLog("sdlgpu: cannot create the %s shader: %s", (stage_kind == SDL_GPU_SHADERSTAGE_VERTEX) ? "vertex" : "fragment", SDL_GetError());
     return sh;
 }
+
+/* make_shader(symbol prefix, stage, samplers, uniform buffers): picks the SPIR-V and the HLSL arrays of that shader */
+#define make_shader(sym, stage, samplers, ubos) make_shader_src(sym##_spv, sym##_spv_size, sym##_hlsl, sym##_hlsl_size, (stage), (samplers), (ubos))
 
 static SDL_GPUBlendFactor sdl_factor(int f)
 {
@@ -716,18 +816,31 @@ int gfxDrawInit(const GfxDrawInit* init)
 
     dinit = *init;
     draws_ok = 0;
-    if ((SDL_GetGPUShaderFormats(device) & SDL_GPU_SHADERFORMAT_SPIRV) == 0)
     {
-        pcLog("sdlgpu: this driver (%s) has no SPIR-V: draws are disabled until its own shaders exist (Direct3D 12 has its own slice)", SDL_GetGPUDeviceDriver(device));
+        SDL_GPUShaderFormat have = SDL_GetGPUShaderFormats(device);
+
+        shader_format = (have & SDL_GPU_SHADERFORMAT_SPIRV) ? SDL_GPU_SHADERFORMAT_SPIRV : ((have & SDL_GPU_SHADERFORMAT_DXBC) ? SDL_GPU_SHADERFORMAT_DXBC : 0);
+    }
+    if (shader_format == 0)
+    {
+        pcLog("sdlgpu: this driver (%s) takes neither SPIR-V nor DXBC: draws are disabled", SDL_GetGPUDeviceDriver(device));
         return 1;   /* the window, targets and presenting still work, so the selftest runs */
     }
-    vert_shader = make_shader(sdlgpu_main_vert_spv, sdlgpu_main_vert_spv_size, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-    frag_shader = make_shader(sdlgpu_main_frag_spv, sdlgpu_main_frag_spv_size, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-    if ((vert_shader == NULL) || (frag_shader == NULL)) return 0;
+    vert_shader = make_shader(sdlgpu_main_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
+    frag_shader = make_shader(sdlgpu_main_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+    if ((vert_shader == NULL) || (frag_shader == NULL))
+    {
+        if (vert_shader != NULL) { SDL_ReleaseGPUShader(device, vert_shader); vert_shader = NULL; }
+        if (frag_shader != NULL) { SDL_ReleaseGPUShader(device, frag_shader); frag_shader = NULL; }
+        if (shader_format != SDL_GPU_SHADERFORMAT_DXBC) return 0;
+        /* Direct3D 12: the HLSL could not be compiled (the log says why). Keep the window and the presenting alive with draws off, as before this slice. */
+        pcLog("sdlgpu: the Direct3D 12 shaders could not be built: draws are disabled");
+        return 1;
+    }
     white_tex = make_texture(1, 1, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
     if ((white_tex == 0) || !upload_rgba(obj_get(white_tex)->tex, white, 1, 1)) return 0;
     draws_ok = 1;
-    pcLog("sdlgpu: draw path ready (SPIR-V shaders, z_float=%d, z_quant=%d, model_precise=%d)", dinit.z_float, dinit.z_quant, dinit.model_precise);
+    pcLog("sdlgpu: draw path ready (%s shaders, z_float=%d, z_quant=%d, model_precise=%d)", (shader_format == SDL_GPU_SHADERFORMAT_SPIRV) ? "SPIR-V" : "HLSL compiled to DXBC", dinit.z_float, dinit.z_quant, dinit.model_precise);
     return 1;
 }
 
@@ -1480,7 +1593,7 @@ static int fs_ready(void)
     if (!draws_ok || fs_failed) return 0;
     if (fs_vert == NULL)
     {
-        fs_vert = make_shader(sdlgpu_fullscreen_vert_spv, sdlgpu_fullscreen_vert_spv_size, SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+        fs_vert = make_shader(sdlgpu_fullscreen_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
         if (fs_vert == NULL) { fs_failed = 1; return 0; }
     }
     return 1;
@@ -1546,7 +1659,7 @@ unsigned int gfxBlurApply(unsigned int scene_target, unsigned int scene_color, i
     if (!blur_prepare(w, h)) return scene_target;
     if (blur_frag == NULL)
     {
-        blur_frag = make_shader(sdlgpu_blur_frag_spv, sdlgpu_blur_frag_spv_size, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
+        blur_frag = make_shader(sdlgpu_blur_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
         if (blur_frag != NULL) blur_pipe = make_fs_pipeline(blur_frag, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM);
         if (blur_pipe == NULL) { fs_failed = 1; return scene_target; }
     }
@@ -1611,7 +1724,7 @@ int gfxPresentPost(unsigned int scene_color, int x, int y, int vw, int vh, const
     if (!acquire_swap()) return 0;
     if (post_frag == NULL)
     {
-        post_frag = make_shader(sdlgpu_post_frag_spv, sdlgpu_post_frag_spv_size, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+        post_frag = make_shader(sdlgpu_post_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
         if (post_frag != NULL) post_pipe = make_fs_pipeline(post_frag, SDL_GetGPUSwapchainTextureFormat(device, win));
         if (post_pipe == NULL) { fs_failed = 1; return 0; }
         pcLog("sdlgpu: post pass ready (swapchain format %d)", (int)SDL_GetGPUSwapchainTextureFormat(device, win));
