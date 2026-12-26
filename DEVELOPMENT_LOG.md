@@ -551,3 +551,19 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Comprobado aqui: sintaxis con gcc -m32 y -Wall -Wextra sin avisos. NO compilado con MSVC, NO ejecutado. A mirar: espejos verticales/horizontales (la logica del `flip` esta razonada, no probada), que
   las franjas copiadas no tengan una fila de diferencia (redondeo en los bordes), y el coste de la lectura (detiene la GPU, como en OpenGL).
 
+
+### 0.9.347 - SDL_GPU, rebanada 4: pase final (NTSC, brillo/contraste/gamma, dither) y desenfoque de movimiento
+- Tres shaders GLSL 450 nuevos en `pc/src/gfx/sdlgpu/shaders/`, compilados a SPIR-V por `pc/tools/shaders/build_shaders.py` (que tambien se ocupa del `shaders_spirv.c` generado):
+  `fullscreen.vert` (triangulo de pantalla completa desde `gl_VertexIndex`, sin buffer de vertices), `post.frag` y `blur.frag`. La cuenta es la misma, linea por linea, que la de los
+  shaders de OpenGL; solo cambia lo que impone la API.
+- `post.frag`: la textura de la escena tiene la fila 0 arriba y `gl_FragCoord.y` cuenta desde arriba, asi que la coordenada de origen se da desde la parte alta de la ventana. La matriz de
+  Bayer se indexa con `y` contada desde ABAJO (`alto de ventana - 1 - y`) para que el patron del dither sea el que dibujaba OpenGL.
+- `gfxPresentPost`: una pasada de render sobre la imagen de la ventana (carga lo que dejo `gfxPresentBegin`), viewport en el rectangulo de la imagen, un solo uniforme de 64 bytes
+  (origen y tamano, dither/NTSC/brillo/contraste, gamma y alto de ventana, modo de rango RGB). Si falta el SPIR-V (Direct3D 12) o algo no se puede crear, devuelve 0 y el nucleo usa la copia
+  lineal, como antes.
+- `gfxBlurApply`: dos imagenes RGBA8 de historia (se rehacen si cambia el tamano de la escena, y entonces el historial deja de ser valido), una se lee mientras la otra se escribe y luego
+  se intercambian. Devuelve un objetivo sobre la imagen escrita, que es lo que presenta el nucleo. Si no se puede, devuelve la escena sin desenfoque.
+- `make_shader` ahora recibe el numero de buffers de uniformes (el vertex shader de pantalla completa no tiene).
+- Comprobado aqui: los cinco shaders validan con glslangValidator y spirv-val; sintaxis con gcc -m32 y -Wall -Wextra sin avisos; el arnes de regresion de OpenGL da "TODO IGUAL contra origin/optimizacion".
+  NO compilado con MSVC, NO ejecutado. A mirar con `backend=sdlgpu` y `gpu_driver=vulkan`: NTSC, rango RGB, brillo/contraste/gamma y dither contra OpenGL (sobre todo el patron del dither y que
+  la imagen no salga volteada), y el desenfoque de movimiento (`motion_blur=1`): sin fantasmas al cambiar de camara.

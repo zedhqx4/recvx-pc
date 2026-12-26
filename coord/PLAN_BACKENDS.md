@@ -83,3 +83,4 @@ Limite: comprueba QUE llamadas GL se hacen y en que orden, no que se vean bien; 
 - Por comprobar con el exe (Vulkan, `gpu_driver=vulkan`): que dibuje algo; orientacion; caras (`cull_back`); mezcla con `blend_fix`; rendimiento (ver la linea de 600 cuadros).
 - Siguiente: rebanada 3 (texturas de render, copias, lectura de pixeles) y 4 (pase final y desenfoque); luego los shaders de D3D12 (SPIR-V -> HLSL con SPIRV-Cross -> DXBC con `fxc`).
 
+- [2026-12-26] R4 (0.9.347) escrita: pase final y desenfoque de movimiento en SDL_GPU (Vulkan). Sin probar en pantalla. Siguiente: shaders de D3D12 (SPIR-V -> HLSL -> DXBC), temporizadores de GPU, comprobar `cull_back`.

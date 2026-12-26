@@ -1,7 +1,8 @@
 /* PC port: SDL_GPU backend of pc_gfx.h (Vulkan, Direct3D 12 and, later, Metal through one code path).
  *
  * STATUS: phase 1 (device, swapchain, presenting), slice 1 of phase 2 (textures, scene targets, clears and the final copy of the scene to
- * the window), slice 2 (the draw path, Vulkan only) and slice 3 (render texture, strip copies, read-back) are real. The functions marked "stub" succeed without doing anything and log once that
+ * the window), slice 2 (the draw path, Vulkan only), slice 3 (render texture, strip copies, read-back) and slice 4 (post pass and motion
+ * blur, Vulkan only) are real. The functions marked "stub" succeed without doing anything and log once that
  * they were called. They are replaced slice by slice (see coord/PLAN_BACKENDS.md), each one checked by comparing an F8
  * capture against the OpenGL build.
  *
@@ -218,7 +219,7 @@ int gfxContextCreate(void* sdl_window, int vsync)
     pcLog("sdlgpu: driver=%s device=\"%s\" driver_name=\"%s\" driver_version=\"%s\" present_mode=%s",
           SDL_GetGPUDeviceDriver(device), dev_name, drv_name, drv_ver,
           (mode == SDL_GPU_PRESENTMODE_IMMEDIATE) ? "immediate" : "vsync");
-    pcLog("sdlgpu: textures, scene targets, clears, the final copy and the draw path (Vulkan), render textures, copies and read-back work; the post pass and the blur are still stubs%s", selftest ? " (gpu_selftest=1: the scene is cleared to a pulsing colour each frame, draws go on top of it)" : "");
+    pcLog("sdlgpu: textures, scene targets, clears, the final copy and the draw path (Vulkan), render textures, copies, read-back, the post pass and the blur work (D3D12 has no shaders yet)%s", selftest ? " (gpu_selftest=1: the scene is cleared to a pulsing colour each frame, draws go on top of it)" : "");
     return 1;
 }
 
@@ -474,6 +475,12 @@ extern const unsigned char sdlgpu_main_vert_spv[];
 extern const unsigned int sdlgpu_main_vert_spv_size;
 extern const unsigned char sdlgpu_main_frag_spv[];
 extern const unsigned int sdlgpu_main_frag_spv_size;
+extern const unsigned char sdlgpu_fullscreen_vert_spv[];
+extern const unsigned int sdlgpu_fullscreen_vert_spv_size;
+extern const unsigned char sdlgpu_post_frag_spv[];
+extern const unsigned int sdlgpu_post_frag_spv_size;
+extern const unsigned char sdlgpu_blur_frag_spv[];
+extern const unsigned int sdlgpu_blur_frag_spv_size;
 
 /* Uniform blocks: only vec4 / ivec4 slots (std140), mirrored by the blocks in main.vert and main.frag. Keep them in step. */
 typedef struct VertUniforms { float p0[4], p1[4], p2[4], p3[4]; int i0[4]; } VertUniforms;
@@ -519,7 +526,7 @@ static GfxVertex* stage;             /* CPU copy of the queued vertices */
 static unsigned int stage_count, stage_cap;
 static SDL_GPUBuffer* vbuf;          /* GPU vertex buffer, filled by append during a frame */
 
-static SDL_GPUShader* make_shader(const unsigned char* code, unsigned int size, SDL_GPUShaderStage stage_kind, Uint32 samplers_n)
+static SDL_GPUShader* make_shader(const unsigned char* code, unsigned int size, SDL_GPUShaderStage stage_kind, Uint32 samplers_n, Uint32 ubos_n)
 {
     SDL_GPUShaderCreateInfo si;
     SDL_GPUShader* sh;
@@ -531,7 +538,7 @@ static SDL_GPUShader* make_shader(const unsigned char* code, unsigned int size, 
     si.format = SDL_GPU_SHADERFORMAT_SPIRV;
     si.stage = stage_kind;
     si.num_samplers = samplers_n;
-    si.num_uniform_buffers = 1;
+    si.num_uniform_buffers = ubos_n;
     sh = SDL_CreateGPUShader(device, &si);
     if (sh == NULL) pcLog("sdlgpu: cannot create the %s shader: %s", (stage_kind == SDL_GPU_SHADERSTAGE_VERTEX) ? "vertex" : "fragment", SDL_GetError());
     return sh;
@@ -714,8 +721,8 @@ int gfxDrawInit(const GfxDrawInit* init)
         pcLog("sdlgpu: this driver (%s) has no SPIR-V: draws are disabled until its own shaders exist (Direct3D 12 has its own slice)", SDL_GetGPUDeviceDriver(device));
         return 1;   /* the window, targets and presenting still work, so the selftest runs */
     }
-    vert_shader = make_shader(sdlgpu_main_vert_spv, sdlgpu_main_vert_spv_size, SDL_GPU_SHADERSTAGE_VERTEX, 0);
-    frag_shader = make_shader(sdlgpu_main_frag_spv, sdlgpu_main_frag_spv_size, SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
+    vert_shader = make_shader(sdlgpu_main_vert_spv, sdlgpu_main_vert_spv_size, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
+    frag_shader = make_shader(sdlgpu_main_frag_spv, sdlgpu_main_frag_spv_size, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
     if ((vert_shader == NULL) || (frag_shader == NULL)) return 0;
     white_tex = make_texture(1, 1, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
     if ((white_tex == 0) || !upload_rgba(obj_get(white_tex)->tex, white, 1, 1)) return 0;
@@ -723,6 +730,8 @@ int gfxDrawInit(const GfxDrawInit* init)
     pcLog("sdlgpu: draw path ready (SPIR-V shaders, z_float=%d, z_quant=%d, model_precise=%d)", dinit.z_float, dinit.z_quant, dinit.model_precise);
     return 1;
 }
+
+static void post_shutdown(void);   /* slice 4, below */
 
 void gfxDrawShutdown(void)
 {
@@ -739,6 +748,7 @@ void gfxDrawShutdown(void)
     vert_shader = frag_shader = NULL;
     obj_free(white_tex);
     white_tex = 0;
+    post_shutdown();
     free(queue); free(stage);
     queue = NULL; stage = NULL; queue_count = queue_cap = stage_count = stage_cap = 0;
     draws_ok = 0;
@@ -1422,11 +1432,155 @@ void gfxReadRect(unsigned int src_target, int vw, int vh, int sx0, int sy0, int 
     download_rgba(s->tex, 0, 0, w, h, rgba);   /* row 0 of the strip is row 0 of the scratch: already top first */
 }
 
+/* ---- Post pass and motion blur (slice 4) ------------------------------------------------------------------------------------ */
+/* Both are one full-screen triangle drawn with a fragment shader that samples the scene colour (fullscreen.vert + post.frag / blur.frag, the
+ * same maths as the OpenGL shaders). Shaders and pipelines are made on first use; if one cannot be made the failure is logged once and the
+ * function reports "unavailable", so the core falls back to the plain copy (post) or to the unblurred scene (blur), as it does for OpenGL.
+ * Vulkan only: Direct3D 12 has no SPIR-V (draws_ok == 0), so both stay unavailable there until its shaders exist. */
+
+typedef struct PostUniforms { float a[4], b[4], c[4]; int i[4]; } PostUniforms;
+typedef struct BlurUniforms { float k[4]; } BlurUniforms;
+typedef char post_uniforms_size_check[(sizeof(PostUniforms) == 64) ? 1 : -1];
+
+static SDL_GPUShader *fs_vert, *post_frag, *blur_frag;
+static SDL_GPUGraphicsPipeline *post_pipe, *blur_pipe;
+static int fs_failed;                               /* a shader or pipeline of this slice could not be made: stop trying */
+static unsigned int blur_tex[2], blur_tgt[2];       /* the two history images and a target object over each (the core presents a target) */
+static int blur_w, blur_h, blur_history, blur_valid;
+
+/* No vertex buffer, no depth, no blend, no culling: the triangle's corners come from gl_VertexIndex in fullscreen.vert. */
+static SDL_GPUGraphicsPipeline* make_fs_pipeline(SDL_GPUShader* frag, SDL_GPUTextureFormat color_fmt)
+{
+    SDL_GPUGraphicsPipelineCreateInfo pi;
+    SDL_GPUColorTargetDescription ct;
+    SDL_GPUGraphicsPipeline* pipe;
+
+    SDL_zero(pi);
+    SDL_zero(ct);
+    pi.vertex_shader = fs_vert;
+    pi.fragment_shader = frag;
+    pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    pi.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+    pi.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    ct.format = color_fmt;
+    pi.target_info.color_target_descriptions = &ct;
+    pi.target_info.num_color_targets = 1;
+    pi.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_INVALID;
+    pi.target_info.has_depth_stencil_target = false;
+    pipe = SDL_CreateGPUGraphicsPipeline(device, &pi);
+    if (pipe == NULL) pcLog("sdlgpu: cannot create a post pipeline: %s", SDL_GetError());
+    return pipe;
+}
+
+/* The vertex shader every pass of this slice shares. */
+static int fs_ready(void)
+{
+    if (!draws_ok || fs_failed) return 0;
+    if (fs_vert == NULL)
+    {
+        fs_vert = make_shader(sdlgpu_fullscreen_vert_spv, sdlgpu_fullscreen_vert_spv_size, SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+        if (fs_vert == NULL) { fs_failed = 1; return 0; }
+    }
+    return 1;
+}
+
+static void blur_release(void)
+{
+    obj_free(blur_tgt[0]); obj_free(blur_tgt[1]);
+    obj_free(blur_tex[0]); obj_free(blur_tex[1]);
+    blur_tgt[0] = blur_tgt[1] = blur_tex[0] = blur_tex[1] = 0;
+}
+
+/* (Re)creates the history images when the scene size changes; a fresh history is "not valid yet" so the first frame is not mixed. */
+static int blur_prepare(int w, int h)
+{
+    int i;
+
+    if ((blur_tex[0] != 0) && (blur_w == w) && (blur_h == h)) return 1;
+    blur_release();
+    for (i = 0; i < 2; i++)
+    {
+        blur_tex[i] = make_texture(w, h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+        if (blur_tex[i] != 0) blur_tgt[i] = make_target(blur_tex[i], 0);
+        if ((blur_tex[i] == 0) || (blur_tgt[i] == 0)) { blur_release(); fs_failed = 1; pcLog("sdlgpu: cannot create the motion blur history images"); return 0; }
+    }
+    blur_w = w; blur_h = h;
+    blur_history = 0;
+    blur_valid = 0;
+    return 1;
+}
+
+static void post_shutdown(void)
+{
+    blur_release();
+    if (post_pipe != NULL) SDL_ReleaseGPUGraphicsPipeline(device, post_pipe);
+    if (blur_pipe != NULL) SDL_ReleaseGPUGraphicsPipeline(device, blur_pipe);
+    if (fs_vert != NULL) SDL_ReleaseGPUShader(device, fs_vert);
+    if (post_frag != NULL) SDL_ReleaseGPUShader(device, post_frag);
+    if (blur_frag != NULL) SDL_ReleaseGPUShader(device, blur_frag);
+    post_pipe = blur_pipe = NULL;
+    fs_vert = post_frag = blur_frag = NULL;
+    fs_failed = 0;
+    blur_w = blur_h = 0;
+}
+
+/* Mixes the scene with the previous mixed image and returns the target to present. Same idea as the OpenGL version: two images, one is
+ * read as history while the other is written, then they swap. */
 unsigned int gfxBlurApply(unsigned int scene_target, unsigned int scene_color, int w, int h, int strength)
-{ (void)scene_color; (void)w; (void)h; (void)strength; return scene_target; }
-/* ---- Final copy of the scene to the window (slice 1) ------------------------------------------------------------------------- */
-/* The post shader (NTSC colours, brightness, dither) is a later slice: gfxPresentPost reports "unavailable", so the core falls back to the
- * plain linear copy below. Rectangles come with the origin at the bottom-left, as OpenGL had them. */
+{
+    SDL_GPUColorTargetInfo ci;
+    SDL_GPUTextureSamplerBinding tb[2];
+    SDL_GPURenderPass* pass;
+    BlurUniforms u;
+    const Obj* cur;
+    const Obj* hist;
+    const Obj* dst;
+    int out;
+
+    if (!fs_ready() || (w <= 0) || (h <= 0)) return scene_target;
+    cur = obj_get(scene_color);
+    if ((cur == NULL) || (cur->tex == NULL)) return scene_target;
+    flush_draws();   /* the scene must be complete before it is read */
+    if (!blur_prepare(w, h)) return scene_target;
+    if (blur_frag == NULL)
+    {
+        blur_frag = make_shader(sdlgpu_blur_frag_spv, sdlgpu_blur_frag_spv_size, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
+        if (blur_frag != NULL) blur_pipe = make_fs_pipeline(blur_frag, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM);
+        if (blur_pipe == NULL) { fs_failed = 1; return scene_target; }
+    }
+    cur = obj_get(scene_color);   /* the object table may have grown while the images were made */
+    out = 1 - blur_history;
+    hist = obj_get(blur_tex[blur_history]);
+    dst = obj_get(blur_tex[out]);
+
+    SDL_zero(ci);
+    ci.texture = dst->tex;
+    ci.load_op = SDL_GPU_LOADOP_DONT_CARE;   /* the triangle covers every pixel */
+    ci.store_op = SDL_GPU_STOREOP_STORE;
+    pass = SDL_BeginGPURenderPass(cmd(), &ci, 1, NULL);
+    if (pass == NULL) return scene_target;
+    SDL_BindGPUGraphicsPipeline(pass, blur_pipe);
+    SDL_zero(tb);
+    tb[0].texture = cur->tex;  tb[0].sampler = get_sampler(7);   /* 7 = linear, clamp u and v */
+    tb[1].texture = hist->tex; tb[1].sampler = get_sampler(7);
+    SDL_BindGPUFragmentSamplers(pass, 0, tb, 2);
+    SDL_zero(u);
+    u.k[0] = blur_valid ? (float)strength / 100.0f : 0.0f;
+    SDL_PushGPUFragmentUniformData(cmd(), 0, &u, (Uint32)sizeof(u));
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+
+    blur_history = out;
+    blur_valid = 1;
+    return blur_tgt[out];
+}
+
+/* ---- Final copy of the scene to the window (slice 1) and the post pass (slice 4) ---------------------------------------------- */
+/* Rectangles come with the origin at the bottom-left, as OpenGL had them. gfxPresentPost draws the scene colour into the window rectangle
+ * through post.frag (NTSC colours, RGB range, brightness / contrast / gamma, Bayer dither); when it reports "unavailable" the core uses the
+ * plain linear copy of gfxPresentBlit instead. */
 
 static unsigned int present_source;
 
@@ -1441,8 +1595,54 @@ void gfxPresentBegin(unsigned int source_target, float black)
     clear_pass(swap_image, NULL, c, 0.0f);
 }
 
+
 int gfxPresentPost(unsigned int scene_color, int x, int y, int vw, int vh, const GfxPostParams* p)
-{ (void)scene_color; (void)x; (void)y; (void)vw; (void)vh; (void)p; return 0; }
+{
+    SDL_GPUColorTargetInfo ci;
+    SDL_GPUTextureSamplerBinding tb;
+    SDL_GPURenderPass* pass;
+    SDL_GPUViewport vp;
+    PostUniforms u;
+    const Obj* c = obj_get(scene_color);
+    int top;
+
+    if (!fs_ready() || (p == NULL) || (c == NULL) || (c->tex == NULL) || (vw <= 0) || (vh <= 0)) return 0;
+    flush_draws();
+    if (!acquire_swap()) return 0;
+    if (post_frag == NULL)
+    {
+        post_frag = make_shader(sdlgpu_post_frag_spv, sdlgpu_post_frag_spv_size, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+        if (post_frag != NULL) post_pipe = make_fs_pipeline(post_frag, SDL_GetGPUSwapchainTextureFormat(device, win));
+        if (post_pipe == NULL) { fs_failed = 1; return 0; }
+        pcLog("sdlgpu: post pass ready (swapchain format %d)", (int)SDL_GetGPUSwapchainTextureFormat(device, win));
+    }
+
+    top = (int)swap_h - (y + vh);   /* bottom-left origin -> top-left */
+    SDL_zero(ci);
+    ci.texture = swap_image;
+    ci.load_op = SDL_GPU_LOADOP_LOAD;   /* gfxPresentBegin already cleared the window to grey */
+    ci.store_op = SDL_GPU_STOREOP_STORE;
+    pass = SDL_BeginGPURenderPass(cmd(), &ci, 1, NULL);
+    if (pass == NULL) return 0;
+    SDL_BindGPUGraphicsPipeline(pass, post_pipe);
+    SDL_zero(vp);
+    vp.x = (float)x; vp.y = (float)top; vp.w = (float)vw; vp.h = (float)vh; vp.min_depth = 0.0f; vp.max_depth = 1.0f;
+    SDL_SetGPUViewport(pass, &vp);
+    SDL_zero(tb);
+    tb.texture = c->tex; tb.sampler = get_sampler(7);
+    SDL_BindGPUFragmentSamplers(pass, 0, &tb, 1);
+
+    SDL_zero(u);
+    u.a[0] = (float)x; u.a[1] = (float)top; u.a[2] = (float)vw; u.a[3] = (float)vh;
+    u.b[0] = p->dither_amp; u.b[1] = p->ntsc_mix; u.b[2] = p->brightness; u.b[3] = p->contrast;
+    u.c[0] = p->gamma; u.c[1] = (float)swap_h;
+    u.i[0] = p->rgb_mode;
+    SDL_PushGPUFragmentUniformData(cmd(), 0, &u, (Uint32)sizeof(u));
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+    frame_presented = 1;
+    return 1;
+}
 
 void gfxPresentBlit(int src_w, int src_h, int x, int y, int vw, int vh)
 {
