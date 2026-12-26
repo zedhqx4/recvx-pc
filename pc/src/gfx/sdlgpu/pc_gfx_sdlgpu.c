@@ -1,7 +1,7 @@
 /* PC port: SDL_GPU backend of pc_gfx.h (Vulkan, Direct3D 12 and, later, Metal through one code path).
  *
  * STATUS: phase 1 (device, swapchain, presenting), slice 1 of phase 2 (textures, scene targets, clears and the final copy of the scene to
- * the window) and slice 2 (the draw path, Vulkan only) are real. The functions marked "stub" succeed without doing anything and log once that
+ * the window), slice 2 (the draw path, Vulkan only) and slice 3 (render texture, strip copies, read-back) are real. The functions marked "stub" succeed without doing anything and log once that
  * they were called. They are replaced slice by slice (see coord/PLAN_BACKENDS.md), each one checked by comparing an F8
  * capture against the OpenGL build.
  *
@@ -36,6 +36,7 @@ typedef struct Obj
     int w, h;
     int linear, wrap_u, wrap_v;     /* sampler parameters, copied into each queued draw (so a later gfxTextureConfigure cannot change an earlier draw) */
     int fmt;                        /* SDL_GPUTextureFormat of tex */
+    int rt;                         /* created with colour-target usage (a blit or a draw can write to it) */
     unsigned int color, depth;      /* OBJ_TARGET: texture handles */
 } Obj;
 static Obj* objs;
@@ -217,7 +218,7 @@ int gfxContextCreate(void* sdl_window, int vsync)
     pcLog("sdlgpu: driver=%s device=\"%s\" driver_name=\"%s\" driver_version=\"%s\" present_mode=%s",
           SDL_GetGPUDeviceDriver(device), dev_name, drv_name, drv_ver,
           (mode == SDL_GPU_PRESENTMODE_IMMEDIATE) ? "immediate" : "vsync");
-    pcLog("sdlgpu: textures, scene targets, clears, the final copy and the draw path (Vulkan) work; render textures, copies, read-back and the post pass are still stubs%s", selftest ? " (gpu_selftest=1: the scene is cleared to a pulsing colour each frame, draws go on top of it)" : "");
+    pcLog("sdlgpu: textures, scene targets, clears, the final copy and the draw path (Vulkan), render textures, copies and read-back work; the post pass and the blur are still stubs%s", selftest ? " (gpu_selftest=1: the scene is cleared to a pulsing colour each frame, draws go on top of it)" : "");
     return 1;
 }
 
@@ -291,6 +292,7 @@ static unsigned int make_texture(int w, int h, SDL_GPUTextureFormat fmt, SDL_GPU
         return 0;
     }
     o->w = w; o->h = h; o->linear = 1; o->wrap_u = o->wrap_v = 0; o->fmt = (int)fmt;
+    o->rt = (usage & SDL_GPU_TEXTUREUSAGE_COLOR_TARGET) != 0;
     tex_alive++;
     return handle;
 }
@@ -483,6 +485,7 @@ typedef char frag_uniforms_size_check[(sizeof(FragUniforms) == 112) ? 1 : -1];
 typedef struct PipeKey
 {
     int color_fmt, depth_fmt, topology, cull, depth_test, depth_write, blend, premult, op, src, dst;
+    int alpha_only;   /* colour mask = alpha only (gfxCopyAlpha); depth_fmt 0 = the target has no depth buffer */
 } PipeKey;
 
 typedef struct Pipe
@@ -497,6 +500,7 @@ typedef struct DrawCmd
     unsigned int first, count;   /* range inside the CPU vertex array */
     int topology;
     int sampler;                 /* sampler_index() of the texture, taken when the draw was queued */
+    int alpha_only;
 } DrawCmd;
 
 enum { MAX_PIPES = 512, SAMPLERS = 8 };
@@ -507,6 +511,7 @@ static SDL_GPUShader *vert_shader, *frag_shader;
 static Pipe pipes[MAX_PIPES];
 static SDL_GPUSampler* samplers[SAMPLERS];
 static unsigned int white_tex;       /* 1x1 white texture bound when a draw samples nothing */
+static int next_alpha_only;          /* set around the gfxDraw of gfxCopyAlpha: the packet has no colour-mask field */
 
 static DrawCmd* queue;
 static unsigned int queue_count, queue_cap;
@@ -604,8 +609,8 @@ static SDL_GPUGraphicsPipeline* make_pipeline(const PipeKey* k)
 
     /* Z test: GEQUAL when z_float (clear 0), LEQUAL otherwise (clear 1). OpenGL never writes depth with the test off, Vulkan would. */
     pi.depth_stencil_state.compare_op = dinit.z_float ? SDL_GPU_COMPAREOP_GREATER_OR_EQUAL : SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
-    pi.depth_stencil_state.enable_depth_test = k->depth_test != 0;
-    pi.depth_stencil_state.enable_depth_write = (k->depth_test != 0) && (k->depth_write != 0);
+    pi.depth_stencil_state.enable_depth_test = (k->depth_fmt != 0) && (k->depth_test != 0);
+    pi.depth_stencil_state.enable_depth_write = (k->depth_fmt != 0) && (k->depth_test != 0) && (k->depth_write != 0);
 
     SDL_zero(ct);
     ct.format = (SDL_GPUTextureFormat)k->color_fmt;
@@ -633,10 +638,15 @@ static SDL_GPUGraphicsPipeline* make_pipeline(const PipeKey* k)
         ct.blend_state.enable_color_write_mask = true;
         ct.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B | SDL_GPU_COLORCOMPONENT_A;
     }
+    if (k->alpha_only)
+    {
+        ct.blend_state.enable_color_write_mask = true;
+        ct.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_A;
+    }
     pi.target_info.color_target_descriptions = &ct;
     pi.target_info.num_color_targets = 1;
-    pi.target_info.depth_stencil_format = (SDL_GPUTextureFormat)k->depth_fmt;
-    pi.target_info.has_depth_stencil_target = true;
+    pi.target_info.depth_stencil_format = (k->depth_fmt != 0) ? (SDL_GPUTextureFormat)k->depth_fmt : SDL_GPU_TEXTUREFORMAT_INVALID;
+    pi.target_info.has_depth_stencil_target = k->depth_fmt != 0;
 
     return SDL_CreateGPUGraphicsPipeline(device, &pi);
 }
@@ -774,6 +784,7 @@ void gfxDraw(const GfxDrawPacket* packet, const GfxVertex* vertices, int count, 
     c->topology = (int)topology;
     tex = obj_get(packet->texture);
     c->sampler = (tex != NULL) ? sampler_index(tex) : 1;
+    c->alpha_only = next_alpha_only;
     stage_count += (unsigned int)count;
 }
 
@@ -878,7 +889,8 @@ static void replay_queue(void)
         const GfxDrawPacket* p = &d->p;
         const Obj* t = obj_get(p->target);
         const Obj* co = (t != NULL) ? obj_get(t->color) : NULL;
-        const Obj* dobj = (t != NULL) ? obj_get(t->depth) : NULL;
+        const Obj* dobj = ((t != NULL) && (t->depth != 0)) ? obj_get(t->depth) : NULL;
+        const int has_depth = (t != NULL) && (t->depth != 0);   /* copy and render-texture targets have colour only */
         const Obj* tex;
         SDL_GPUTexture* want_tex;
         SDL_GPUSampler* want_smp;
@@ -888,9 +900,9 @@ static void replay_queue(void)
         FragUniforms fu;
         int rect[4];
 
-        if ((t == NULL) || (t->kind != OBJ_TARGET) || (co == NULL) || (co->tex == NULL) || (dobj == NULL) || (dobj->tex == NULL))
+        if ((t == NULL) || (t->kind != OBJ_TARGET) || (co == NULL) || (co->tex == NULL) || (has_depth && ((dobj == NULL) || (dobj->tex == NULL))))
         {
-            if (!warned_target) { warned_target = 1; pcLog("sdlgpu: a draw targets an object without textures (a render texture or copy that is not implemented yet); draws to it are skipped"); }
+            if (!warned_target) { warned_target = 1; pcLog("sdlgpu: a draw targets an object without textures; draws to it are skipped"); }
             continue;
         }
 
@@ -906,12 +918,15 @@ static void replay_queue(void)
             ci.load_op = SDL_GPU_LOADOP_LOAD;
             ci.store_op = SDL_GPU_STOREOP_STORE;
             SDL_zero(di);
-            di.texture = dobj->tex;
-            di.load_op = SDL_GPU_LOADOP_LOAD;
-            di.store_op = SDL_GPU_STOREOP_STORE;
-            di.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
-            di.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-            pass = SDL_BeginGPURenderPass(cmd(), &ci, 1, &di);
+            if (has_depth)
+            {
+                di.texture = dobj->tex;
+                di.load_op = SDL_GPU_LOADOP_LOAD;
+                di.store_op = SDL_GPU_STOREOP_STORE;
+                di.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+                di.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+            }
+            pass = SDL_BeginGPURenderPass(cmd(), &ci, 1, has_depth ? &di : NULL);
             if (pass == NULL) { pcLog("sdlgpu: cannot begin a render pass: %s", SDL_GetError()); return; }
             pass_target = p->target;
             stat_passes++;
@@ -954,7 +969,8 @@ static void replay_queue(void)
 
         SDL_zero(key);
         key.color_fmt = co->fmt;
-        key.depth_fmt = dobj->fmt;
+        key.depth_fmt = has_depth ? dobj->fmt : 0;
+        key.alpha_only = d->alpha_only;
         key.topology = d->topology;
         key.cull = p->cull_back != 0;
         key.depth_test = p->depth_test != 0;
@@ -1093,32 +1109,318 @@ void gfxClear(unsigned int target, int width, int height, const float clear_rgba
 void gfxTargetBind(unsigned int target) { (void)target; }
 void gfxTargetBindViewport(unsigned int target, int w, int h) { (void)target; (void)w; (void)h; }
 
+/* ---- Render texture, copies and read-back (slice 3) -------------------------------------------------------------------------- */
+/* Row convention. The core still talks in OpenGL terms: the SCENE target counts y from the BOTTOM, while textures (the render texture and the
+ * persistent copies) are addressed by memory row, row 0 first. In SDL_GPU every texture, targets included, has row 0 on top. So a scene y becomes
+ * (height - y) and a texture row stays as it is; a rectangle given as two corners may be "inverted" (that is how the core asks for a mirror), and
+ * the mirror survives the conversion because it is recomputed from the two rectangles (see blit_rects). */
+
+/* Clips one axis of a scaled blit the way glBlitFramebuffer does: both ranges are cut to their texture and the other one is cut in proportion.
+ * Returns 0 when nothing is left. s0,s1 / d0,d1 are the two corners of the source / destination range. */
+static int clip_axis(double* s0, double* s1, int smax, double* d0, double* d1, int dmax)
+{
+    double lo = 0.0, hi = 1.0, ds = *s1 - *s0, dd = *d1 - *d0, a[4], b[4], t0, t1;
+    int i;
+
+    if ((ds == 0.0) || (dd == 0.0)) return 0;
+    a[0] = *s0; b[0] = ds; a[1] = *d0; b[1] = dd;   /* position(t) = a + t*b, must stay inside [0, max] */
+    for (i = 0; i < 2; i++)
+    {
+        double max = (i == 0) ? (double)smax : (double)dmax;
+
+        t0 = (0.0 - a[i]) / b[i];
+        t1 = (max - a[i]) / b[i];
+        if (t0 > t1) { double s = t0; t0 = t1; t1 = s; }
+        if (t0 > lo) lo = t0;
+        if (t1 < hi) hi = t1;
+    }
+    if (lo >= hi) return 0;
+    {
+        double ns0 = *s0 + lo * ds, ns1 = *s0 + hi * ds, nd0 = *d0 + lo * dd, nd1 = *d0 + hi * dd;
+
+        *s0 = ns0; *s1 = ns1; *d0 = nd0; *d1 = nd1;
+    }
+    return 1;
+}
+
+/* Scaled blit with GL semantics: source and destination are given by two corners each (x0,y0)-(x1,y1) in the texture's own row order (top row 0).
+ * A corner order that differs between the two rectangles mirrors the image on that axis. Linear or nearest filter. */
+static void blit_rects(SDL_GPUTexture* src, int sw, int sh, double sx0, double sy0, double sx1, double sy1,
+                       SDL_GPUTexture* dst, int dw, int dh, double dx0, double dy0, double dx1, double dy1, int linear)
+{
+    SDL_GPUBlitInfo bi;
+    int flip_x = ((sx1 - sx0) * (dx1 - dx0)) < 0.0, flip_y = ((sy1 - sy0) * (dy1 - dy0)) < 0.0;
+    double sxa, sxb, sya, syb, dxa, dxb, dya, dyb;
+    int srx, sry, srw, srh, drx, dry, drw, drh;
+
+    if ((src == NULL) || (dst == NULL)) return;
+    if (!clip_axis(&sx0, &sx1, sw, &dx0, &dx1, dw)) return;
+    if (!clip_axis(&sy0, &sy1, sh, &dy0, &dy1, dh)) return;
+    sxa = (sx0 < sx1) ? sx0 : sx1; sxb = (sx0 < sx1) ? sx1 : sx0;
+    sya = (sy0 < sy1) ? sy0 : sy1; syb = (sy0 < sy1) ? sy1 : sy0;
+    dxa = (dx0 < dx1) ? dx0 : dx1; dxb = (dx0 < dx1) ? dx1 : dx0;
+    dya = (dy0 < dy1) ? dy0 : dy1; dyb = (dy0 < dy1) ? dy1 : dy0;
+    srx = (int)floor(sxa + 0.5); srw = (int)floor(sxb + 0.5) - srx;
+    sry = (int)floor(sya + 0.5); srh = (int)floor(syb + 0.5) - sry;
+    drx = (int)floor(dxa + 0.5); drw = (int)floor(dxb + 0.5) - drx;
+    dry = (int)floor(dya + 0.5); drh = (int)floor(dyb + 0.5) - dry;
+    if ((srw <= 0) || (srh <= 0) || (drw <= 0) || (drh <= 0)) return;
+
+    SDL_zero(bi);
+    bi.source.texture = src;
+    bi.source.x = (Uint32)srx; bi.source.y = (Uint32)sry; bi.source.w = (Uint32)srw; bi.source.h = (Uint32)srh;
+    bi.destination.texture = dst;
+    bi.destination.x = (Uint32)drx; bi.destination.y = (Uint32)dry; bi.destination.w = (Uint32)drw; bi.destination.h = (Uint32)drh;
+    bi.load_op = SDL_GPU_LOADOP_LOAD;
+    bi.flip_mode = (SDL_FlipMode)((flip_x ? SDL_FLIP_HORIZONTAL : 0) | (flip_y ? SDL_FLIP_VERTICAL : 0));
+    bi.filter = linear ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
+    SDL_BlitGPUTexture(cmd(), &bi);
+}
+
+/* Blit between two objects with the core's coordinates: the SOURCE is a scene target (y from the bottom), the destination a texture (memory rows) */
+static void blit_scene_to_texture(const Obj* scene_color, double sx0, double sy0, double sx1, double sy1,
+                                  const Obj* dst, double dx0, double dy0, double dx1, double dy1)
+{
+    if ((scene_color == NULL) || (scene_color->tex == NULL) || (dst == NULL) || (dst->tex == NULL)) return;
+    blit_rects(scene_color->tex, scene_color->w, scene_color->h, sx0, (double)scene_color->h - sy0, sx1, (double)scene_color->h - sy1,
+               dst->tex, dst->w, dst->h, dx0, dy0, dx1, dy1, 1);
+}
+
+static const Obj* target_color(unsigned int target)
+{
+    const Obj* t = obj_get(target);
+
+    return (t != NULL) ? obj_get(t->color) : NULL;
+}
+
+static unsigned int copy_dst;      /* the texture the strip copies write to (set by gfxCopyBegin) */
+static unsigned int copy_target;   /* a depth-less target over copy_dst, for the alpha pass */
+
 int gfxRenderTextureCreate(unsigned int* texture, unsigned int* target, int size)
-{ (void)size; TODO_ONCE("gfxRenderTextureCreate"); *texture = obj_new(OBJ_TEX); *target = obj_new(OBJ_TARGET); return 1; }   /* stub: empty objects, nothing behind them */
-void gfxRenderTextureDestroy(unsigned int texture, unsigned int target) { flush_draws(); obj_free(texture); obj_free(target); }
+{
+    static const float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    unsigned int h, tg;
+
+    flush_draws();
+    h = make_texture(size, size, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+    tg = (h != 0) ? make_target(h, 0) : 0;
+    if ((h == 0) || (tg == 0))
+    {
+        obj_free(h);
+        *texture = *target = 0;
+        return 0;
+    }
+    clear_pass(obj_get(h)->tex, NULL, clear, 0.0f);   /* transparent black, like the GL version */
+    *texture = h;
+    *target = tg;
+    return 1;
+}
+
+void gfxRenderTextureDestroy(unsigned int texture, unsigned int target)
+{
+    flush_draws();
+    obj_free(target);
+    obj_free(texture);
+    obj_free(copy_target);
+    copy_target = 0;
+    copy_dst = 0;
+}
+
+/* Every pass here is explicit, so there is no "current target" to put back */
 void gfxSceneRestore(unsigned int target, int width, int height, int scissor_on, const int scissor[4])
 { (void)target; (void)width; (void)height; (void)scissor_on; (void)scissor; }
+
 void gfxRenderTextureBlit(unsigned int src_target, unsigned int dst_target, int sx0, int sy0, int sx1, int sy1,
                           int dx0, int dy0, int dx1, int dy1)
-{ (void)src_target; (void)dst_target; (void)sx0; (void)sy0; (void)sx1; (void)sy1; (void)dx0; (void)dy0; (void)dx1; (void)dy1; }
+{
+    flush_draws();   /* what is queued has to be in the scene before it is copied */
+    blit_scene_to_texture(target_color(src_target), sx0, sy0, sx1, sy1, target_color(dst_target), dx0, dy0, dx1, dy1);
+}
 
 int gfxCopyBegin(unsigned int* texture, int alloc_mode, int alloc_w, int alloc_h, unsigned int src_target)
 {
-    (void)alloc_mode; (void)alloc_w; (void)alloc_h; (void)src_target;
-    TODO_ONCE("gfxCopyBegin");
-    if (*texture == 0) *texture = obj_new(OBJ_TEX);   /* stub: an empty object */
+    const SDL_GPUTextureUsageFlags use = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    Obj* o;
+
+    (void)src_target;   /* the source is named again in gfxCopyBlit */
+    flush_draws();      /* queued draws may still sample the old storage, and a new allocation replaces it */
+    o = obj_get(*texture);
+    if ((o == NULL) || (o->kind != OBJ_TEX))
+    {
+        unsigned int h = make_texture(alloc_w, alloc_h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, use);
+
+        if (h == 0) return 0;
+        *texture = h;
+        o = obj_get(h);
+    }
+    else if ((alloc_mode == 1) || (o->tex == NULL) || !o->rt)
+    {
+        /* (re)allocate; a texture first made by an upload has no colour-target usage, so it also has to be remade */
+        if ((o->tex == NULL) || !o->rt || (o->w != alloc_w) || (o->h != alloc_h))
+        {
+            SDL_GPUTextureCreateInfo ci;
+            SDL_GPUTexture* fresh;
+
+            SDL_zero(ci);
+            ci.type = SDL_GPU_TEXTURETYPE_2D;
+            ci.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+            ci.usage = use;
+            ci.width = (Uint32)alloc_w; ci.height = (Uint32)alloc_h;
+            ci.layer_count_or_depth = 1; ci.num_levels = 1; ci.sample_count = SDL_GPU_SAMPLECOUNT_1;
+            fresh = SDL_CreateGPUTexture(device, &ci);
+            if (fresh == NULL) { pcLog("sdlgpu: cannot allocate a %dx%d copy texture: %s", alloc_w, alloc_h, SDL_GetError()); return 0; }
+            if (o->tex != NULL) SDL_ReleaseGPUTexture(device, o->tex); else tex_alive++;
+            o->tex = fresh;
+            o->w = alloc_w; o->h = alloc_h; o->fmt = (int)SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM; o->rt = 1;
+        }
+        o->linear = 1; o->wrap_u = o->wrap_v = 0;   /* "linear filtering and repeat" */
+    }
+    /* alloc_mode 2 (orphan) and 0 (keep): the same storage is reused; the clear that follows overwrites it */
+
+    copy_dst = *texture;
+    if (copy_target == 0) copy_target = make_target(0, 0);
+    if (copy_target == 0) return 0;
+    obj_get(copy_target)->color = copy_dst;
+    obj_get(copy_target)->depth = 0;
     return 1;
 }
-void gfxCopyClear(void) { }
+
+void gfxCopyClear(void)
+{
+    static const float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    Obj* d = obj_get(copy_dst);
+
+    if ((d != NULL) && (d->tex != NULL)) clear_pass(d->tex, NULL, black, 0.0f);   /* each capture starts opaque black */
+}
+
 void gfxCopyBlit(unsigned int scene_color, unsigned int src_target, int scene_w, int scene_h,
                  int dx, int dy, int dw, int dh, int sx0, int sy0, int sx1, int sy1)
-{ (void)scene_color; (void)src_target; (void)scene_w; (void)scene_h; (void)dx; (void)dy; (void)dw; (void)dh; (void)sx0; (void)sy0; (void)sx1; (void)sy1; }
-void gfxCopyAlpha(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
+{
+    (void)src_target; (void)scene_w; (void)scene_h;
+    flush_draws();
+    blit_scene_to_texture(obj_get(scene_color), sx0, sy0, sx1, sy1, obj_get(copy_dst), dx, dy, dx + dw, dy + dh);
+}
+
+/* Alpha = 1 inside the rectangle, colour untouched (the PS2 hands over RGB32 texels with A = 0x80): a quad that writes only the alpha channel */
+void gfxCopyAlpha(int x, int y, int w, int h)
+{
+    const Obj* d = obj_get(copy_dst);
+    GfxDrawPacket p;
+    GfxVertex v[4];
+    int k;
+    const float xs[4] = { (float)x, (float)(x + w), (float)x, (float)(x + w) };
+    const float ys[4] = { (float)y, (float)y, (float)(y + h), (float)(y + h) };
+
+    if ((d == NULL) || (d->tex == NULL) || (copy_target == 0)) return;
+    memset(&p, 0, sizeof(p));
+    p.target = copy_target;
+    p.viewport_w = d->w; p.viewport_h = d->h;
+    p.target_size[0] = (float)d->w; p.target_size[1] = (float)d->h;
+    p.screen_space = 1;
+    memset(v, 0, sizeof(v));
+    for (k = 0; k < 4; k++) { v[k].x = xs[k]; v[k].y = ys[k]; v[k].z = 0.5f; v[k].a = 1.0f; v[k].q = 1.0f; }
+    next_alpha_only = 1;
+    gfxDraw(&p, v, 4, GFX_TRIANGLE_STRIP);
+    next_alpha_only = 0;
+}
+
+/* ---- Read-back ---------------------------------------------------------------------------------------------------------------
+ * The GPU has to finish before the CPU can read, so the frame's command buffer is submitted early and waited for (glReadPixels stalled the same
+ * way). That is only possible while the swapchain image has not been acquired in this command buffer; the core reads before presenting. */
+
+static int download_rgba(SDL_GPUTexture* tex, int x, int y, int w, int h, unsigned char* out)
+{
+    SDL_GPUTransferBufferCreateInfo tci;
+    SDL_GPUTransferBuffer* tb;
+    SDL_GPUTextureRegion reg;
+    SDL_GPUTextureTransferInfo dst;
+    SDL_GPUCopyPass* copy;
+    SDL_GPUFence* fence;
+    void* map;
+    Uint32 bytes = (Uint32)w * (Uint32)h * 4u;
+
+    if (swap_tried)
+    {
+        static int warned;
+
+        if (!warned) { warned = 1; pcLog("sdlgpu: a read-back came after the swapchain image was acquired; it returns black"); }
+        return 0;
+    }
+    SDL_zero(tci);
+    tci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+    tci.size = bytes;
+    tb = SDL_CreateGPUTransferBuffer(device, &tci);
+    if (tb == NULL) return 0;
+    SDL_zero(reg);
+    reg.texture = tex; reg.x = (Uint32)x; reg.y = (Uint32)y; reg.w = (Uint32)w; reg.h = (Uint32)h; reg.d = 1;
+    SDL_zero(dst);
+    dst.transfer_buffer = tb; dst.pixels_per_row = (Uint32)w; dst.rows_per_layer = (Uint32)h;
+    copy = SDL_BeginGPUCopyPass(cmd());
+    if (copy == NULL) { SDL_ReleaseGPUTransferBuffer(device, tb); return 0; }
+    SDL_DownloadFromGPUTexture(copy, &reg, &dst);
+    SDL_EndGPUCopyPass(copy);
+    fence = SDL_SubmitGPUCommandBufferAndAcquireFence(frame_cmd);
+    frame_cmd = NULL;
+    if (fence == NULL) { SDL_ReleaseGPUTransferBuffer(device, tb); return 0; }
+    SDL_WaitForGPUFences(device, true, &fence, 1);
+    SDL_ReleaseGPUFence(device, fence);
+    map = SDL_MapGPUTransferBuffer(device, tb, false);
+    if (map != NULL)
+    {
+        memcpy(out, map, bytes);
+        SDL_UnmapGPUTransferBuffer(device, tb);
+    }
+    SDL_ReleaseGPUTransferBuffer(device, tb);
+    return map != NULL;
+}
 
 void gfxReadPixels(unsigned int target, int width, int height, unsigned char* rgba)
-{ (void)target; TODO_ONCE("gfxReadPixels"); memset(rgba, 0, (size_t)width * (size_t)height * 4u); }
+{
+    const Obj* c = target_color(target);
+    unsigned int tmp;
+    size_t row = (size_t)width * 4u, i;
+    unsigned char* top_first;
+    int ok = 0;
+
+    memset(rgba, 0, row * (size_t)height);
+    flush_draws();
+    if ((c == NULL) || (c->tex == NULL)) return;
+    /* the scene may be RGBA16F: a blit into an RGBA8 texture converts it */
+    tmp = make_texture(width, height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+    top_first = (unsigned char*)malloc(row * (size_t)height);
+    if ((tmp != 0) && (top_first != NULL))
+    {
+        blit_rects(c->tex, c->w, c->h, 0, 0, c->w, c->h, obj_get(tmp)->tex, width, height, 0, 0, width, height, 0);
+        ok = download_rgba(obj_get(tmp)->tex, 0, 0, width, height, top_first);
+    }
+    if (ok)
+    {
+        for (i = 0; i < (size_t)height; i++) memcpy(rgba + i * row, top_first + ((size_t)height - 1u - i) * row, row);   /* the API returns the bottom row first */
+    }
+    free(top_first);
+    obj_free(tmp);
+}
+
 void gfxReadRect(unsigned int src_target, int vw, int vh, int sx0, int sy0, int sx1, int sy1, int w, int h, unsigned char* rgba)
-{ (void)src_target; (void)vw; (void)vh; (void)sx0; (void)sy0; (void)sx1; (void)sy1; memset(rgba, 0, (size_t)w * (size_t)h * 4u); }
+{
+    static const float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    static unsigned int store;   /* 512x512 scratch the strip is scaled into */
+    const Obj* c = target_color(src_target);
+    Obj* s;
+
+    memset(rgba, 0, (size_t)w * (size_t)h * 4u);
+    flush_draws();
+    if ((c == NULL) || (c->tex == NULL) || (w <= 0) || (h <= 0) || (w > 512) || (h > 512)) return;
+    if (obj_get(store) == NULL)
+    {
+        store = make_texture(512, 512, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+        if (store == 0) return;
+    }
+    s = obj_get(store);
+    clear_pass(s->tex, NULL, black, 0.0f);
+    if ((vw > 0) && (vh > 0)) blit_scene_to_texture(c, sx0, sy0, sx1, sy1, s, 0, 0, vw, vh);
+    download_rgba(s->tex, 0, 0, w, h, rgba);   /* row 0 of the strip is row 0 of the scratch: already top first */
+}
 
 unsigned int gfxBlurApply(unsigned int scene_target, unsigned int scene_color, int w, int h, int strength)
 { (void)scene_color; (void)w; (void)h; (void)strength; return scene_target; }

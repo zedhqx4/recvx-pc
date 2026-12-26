@@ -534,3 +534,20 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
   las copias (rebanada 3) vuelven a plantear lo mismo y se resolveran dentro del backend.
 - Sin verificar: el sentido de las caras (`cull_back`): en esta escena ningun pipeline lo uso (todos `cull 0`), asi que el log no lo prueba.
 
+### 0.9.346 - SDL_GPU rebanada 3: textura de render, copias de pantalla y lectura de pixeles
+- Convenio de filas. El nucleo sigue hablando como OpenGL: la ESCENA cuenta y desde ABAJO; las texturas (de render y copias persistentes) se direccionan por fila de
+  memoria, fila 0 primero. En SDL_GPU todo, objetivos incluidos, tiene la fila 0 arriba: una y de la escena pasa a `alto - y`; una fila de textura no cambia. Un rectangulo
+  dado como dos esquinas puede ir "invertido" (asi pide el nucleo un espejo); el espejo se recalcula con los dos rectangulos (`blit_rects`: si el producto de los sentidos de
+  origen y destino es negativo, `flip_mode` de SDL), y las esquinas se recortan como hace `glBlitFramebuffer` (el otro rango se recorta en proporcion). Asi el contenido en memoria de la
+  textura destino es el mismo que dejaba OpenGL y las UV del juego siguen valiendo.
+- `gfxRenderTextureCreate/Destroy/Blit`: textura RGBA8 con uso muestreo + color, objetivo sin profundidad, limpia a negro transparente. `gfxSceneRestore` queda vacia (no hay "objetivo actual").
+- `gfxCopyBegin/Clear/Blit/Alpha`: asigna o reasigna el destino (si venia de una subida normal, sin uso de color, se rehace), limpia a negro opaco, copia cada franja con `SDL_BlitGPUTexture`
+  (equivale al blit de GL y a su shader de copia, que usaba el mismo mapeo) y pone alfa = 1 con un cuadrilatero que escribe solo el canal alfa. Para eso los objetivos pueden no tener profundidad
+  (clave de pipeline con formato de profundidad 0) y la clave gana `alpha_only` (mascara de color solo A).
+- Lectura de pixeles (`gfxReadPixels` para la rafaga F8, `gfxReadRect` para las capturas de 512x512 que usa el juego): se convierte a RGBA8 con un blit, se descarga con un buffer de transferencia
+  y el cuadro se envia antes de tiempo y se espera con una valla (glReadPixels tambien detenia la GPU). Solo es posible mientras no se haya pedido la imagen de la ventana en ese cuadro; el nucleo
+  lee antes de presentar. Si no, devuelve negro y lo avisa una vez.
+- Con esto deberian dejar de verse en blanco la pantalla del agua y las copias, y las rafagas F8 deberian guardar imagen.
+- Comprobado aqui: sintaxis con gcc -m32 y -Wall -Wextra sin avisos. NO compilado con MSVC, NO ejecutado. A mirar: espejos verticales/horizontales (la logica del `flip` esta razonada, no probada), que
+  las franjas copiadas no tengan una fila de diferencia (redondeo en los bordes), y el coste de la lectura (detiene la GPU, como en OpenGL).
+
