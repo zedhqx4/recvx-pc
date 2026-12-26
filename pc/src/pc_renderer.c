@@ -1378,7 +1378,7 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
             v[i].r = v[i].g = v[i].b = (float)shade / 255.0f;
             v[i].a = 1.0f;
             v[i].u = x;                                  /* texels de una mascara de 640x480 ... */
-            v[i].v = (float)output_height - y;           /* ... con el origen de GL abajo */
+            v[i].v = gfxTargetTexturesFlipped() ? (float)output_height - y : y;   /* ... GL guarda las filas de un FBO de abajo arriba, SDL_GPU de arriba abajo */
             v[i].q = 1.0f;
         }
         memset(&st, 0, sizeof(st));

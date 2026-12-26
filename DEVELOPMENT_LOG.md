@@ -522,3 +522,15 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
   orientacion vertical, sentido de las caras (`cull_back`: se asumio antihorario como OpenGL), mezcla de factor constante, y que Vulkan acepte un filtro de 16 bits en el color.
 - Sigue sin hacer: texturas de render, copias de la pantalla, lectura de pixeles (F8), pase de presentacion (NTSC, brillo, dither), desenfoque, y los shaders de Direct3D 12.
 
+### 0.9.345 - SDL_GPU: la sombra salia reflejada en vertical
+- Primera prueba real del camino de dibujo (0.9.344, Vulkan, GTX 1050 Ti): dibuja la escena completa, sin errores en el log, 16-24 variantes de pipeline, buffer de
+  vertices de 65536 (suficiente), 5-9 pasadas por cuadro y 58-420 dibujos. Fallos vistos: la sombra, la pantalla de agua en blanco (copias de pantalla, rebanada 3) y las rafagas F8
+  en negro (lectura de pixeles, rebanada 3): estos dos ultimos son stubs conocidos.
+- Causa de la sombra: `shadow_compose_impl` vuelve a dibujar la mascara como textura y calculaba `v = alto - y` porque OpenGL guarda las filas de la textura de un FBO de
+  abajo arriba. En SDL_GPU esa textura es como cualquier otra (fila 0 arriba), asi que la mascara se leia reflejada respecto al centro de la pantalla: la sombra se movia en sentido
+  contrario a la geometria.
+- Arreglo: `gfxTargetTexturesFlipped()` en `pc_gfx.h` (GL devuelve 1, SDL_GPU 0) y el nucleo pregunta en vez de suponer: `v = flipped ? alto - y : y`. Con OpenGL el resultado es
+  identico (el arnes `gfx_trace` sigue dando "TODO IGUAL contra origin/optimizacion"). Es el unico sitio del nucleo que muestrea un objetivo como textura; las texturas de render y
+  las copias (rebanada 3) vuelven a plantear lo mismo y se resolveran dentro del backend.
+- Sin verificar: el sentido de las caras (`cull_back`): en esta escena ningun pipeline lo uso (todos `cull 0`), asi que el log no lo prueba.
+

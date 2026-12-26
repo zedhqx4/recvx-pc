@@ -564,6 +564,8 @@ void gfxDraw(const GfxDrawPacket* packet, const GfxVertex* vertices, int count, 
     glBindVertexArray(0);
 }
 
+int gfxTargetTexturesFlipped(void) { return 1; }   /* GL framebuffer textures are stored bottom-first */
+
 /* ---- Frame start and clears (slice 4) --------------------------------------------------------------------------------- */
 
 void gfxFrameBegin(unsigned int target, int width, int height, int z_float, const float clear_rgba[4])

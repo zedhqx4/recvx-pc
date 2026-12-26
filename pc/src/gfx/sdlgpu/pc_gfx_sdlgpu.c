@@ -1054,6 +1054,8 @@ void gfxClearRect(unsigned int target, int width, int height, int x, int y, int 
     gfxDraw(&p, v, 4, GFX_TRIANGLE_STRIP);
 }
 
+int gfxTargetTexturesFlipped(void) { return 0; }   /* targets are textures like any other here: row 0 on top */
+
 /* ---- Frame start and clears (slice 1) --------------------------------------------------------------------------------------- */
 
 static void clear_target(unsigned int target, const float rgba[4], int clear_depth, int z_float)

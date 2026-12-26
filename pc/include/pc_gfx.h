@@ -141,6 +141,11 @@ void gfxClearRect(unsigned int target, int width, int height, int x, int y, int 
 /* Makes `target` the current one for the parts of the renderer that have not been moved to the backend yet. */
 void gfxTargetBind(unsigned int target);
 
+/* Row order of a render target when it is SAMPLED as a texture. OpenGL keeps the rows of a framebuffer's texture bottom-first, so a core that
+ * draws a target back as a texture counts v from the bottom (v = height - y). SDL_GPU, Direct3D and Metal keep them top-first, like every other
+ * texture, so v = y. Returns 1 for the first case, 0 for the second. The core asks instead of assuming (the shadow mask was mirrored in SDL_GPU). */
+int gfxTargetTexturesFlipped(void);
+
 /* ---- Render texture, copies and read-back (slice 5) ------------------------------------------------------------------- */
 
 /* The game uses a reduced copy of the screen as a texture (the "render texture") and, separately, copies screen strips into
