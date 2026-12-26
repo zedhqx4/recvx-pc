@@ -10,6 +10,7 @@
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include "pc_gfx.h"
 
 #include "pc_platform.h"
 #include "pc_os.h"
@@ -69,7 +70,6 @@ static int pc_sdl_show_cursor(int toggle)
 }
 #define SDL_ShowCursor(toggle) pc_sdl_show_cursor(toggle)
 
-static SDL_GLContext gl_context;
 static FILE* log_file;
 
 /* ------------------------------------------------------------------------------------------- */
@@ -774,7 +774,7 @@ static void save_window(void)
 
 void pcVideoInit(void)
 {
-    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL;
+    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | (SDL_WindowFlags)gfxWindowFlags();
     int x = SDL_WINDOWPOS_CENTERED, y = SDL_WINDOWPOS_CENTERED;
 
     if (window != NULL)
@@ -803,12 +803,9 @@ void pcVideoInit(void)
     }
     pcOsStartupLog("pcVideoInit: SDL_Init succeeded");
 
-    pcOsStartupLog("pcVideoInit: setting OpenGL attributes");
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    pcOsStartupLog("pcVideoInit: OpenGL attributes set");
+    pcOsStartupLog("pcVideoInit: setting graphics API attributes");
+    gfxWindowPrepare();
+    pcOsStartupLog("pcVideoInit: graphics API attributes set");
 
     pcOsStartupLog("pcVideoInit: loading video settings");
     video_settings();
@@ -854,33 +851,13 @@ void pcVideoInit(void)
     atexit(save_window);
     if (video_cfg.fullscreen) set_fullscreen(1);
 
-    pcOsStartupLog("pcVideoInit: creating OpenGL context");
-    gl_context = SDL_GL_CreateContext(window);
-
-    if (gl_context == NULL)
+    pcOsStartupLog("pcVideoInit: creating graphics context");
+    if (!gfxContextCreate(window, video_cfg.vsync))
     {
-        pcOsStartupLog("pcVideoInit: OpenGL context creation failed");
-        pcPlatformFatal("Could not create an OpenGL 3.3 context: %s", SDL_GetError());
+        pcOsStartupLog("pcVideoInit: graphics context creation failed");
+        pcPlatformFatal("Could not create the graphics context (%s): %s", gfxApiName(), SDL_GetError());
     }
-    pcOsStartupLog("pcVideoInit: OpenGL context created");
-
-    {
-        int swap_interval = video_cfg.vsync ? 1 : 0;
-        bool swap_result = SDL_GL_SetSwapInterval(swap_interval);
-        int active_interval = 0;
-        SDL_GL_GetSwapInterval(&active_interval);
-
-        if (swap_result)
-        {
-            pcLog("video: VSync %s (active swap interval=%d)",
-                  (active_interval != 0) ? "enabled" : "disabled", active_interval);
-        }
-        else
-        {
-            pcLog("video: SDL_GL_SetSwapInterval(%d) failed: %s (active swap interval=%d)",
-                  swap_interval, SDL_GetError(), active_interval);
-        }
-    }
+    pcOsStartupLog("pcVideoInit: graphics context created");
 
     /* INI vsync_lock=1 (opt-in, needs vsync=1): the game's virtual VBLANK follows the monitor's real refresh instead of a free-running 59.94 Hz timer */
     perf.lock_k = 0;
@@ -902,7 +879,7 @@ void pcVideoInit(void)
         }
     }
 
-    pcOsStartupLog("pcVideoInit: initializing native OpenGL renderer");
+    pcOsStartupLog("pcVideoInit: initializing native renderer");
     if (!pcRendererInit(PS2_WIDTH, PS2_HEIGHT))
     {
         pcPlatformFatal("Could not initialize the native OpenGL renderer.");
@@ -967,7 +944,7 @@ static int pause_until_active(void)
             {
                 pcRendererFlushTransparent();
                 pcRendererPresent();   /* redraw the frozen picture */
-                SDL_GL_SwapWindow(window);
+                gfxSwap();
             }
         }
 
@@ -1256,7 +1233,7 @@ void pcVideoPresent(void)
     {
         double t0 = pcOsTime();
 
-        SDL_GL_SwapWindow(window);
+        gfxSwap();
         pcRendererBeginFrame();
         frame_time.swap += pcOsTime() - t0;
         perf.swap_ms = (pcOsTime() - t0) * 1000.0;
@@ -1512,7 +1489,7 @@ static int title_event(const SDL_Event* ev)
     {
         pcOsHeartbeat();   /* paused on purpose, not hung */
         pcRendererPresent();
-        SDL_GL_SwapWindow(window);
+        gfxSwap();
 
         if (!SDL_WaitEventTimeout(&e, 100))
         {

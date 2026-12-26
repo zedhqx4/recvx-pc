@@ -383,3 +383,228 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 (reescribe los textos de tarjeta/ranura y puede necesitar revision con dos tarjetas).
 - `memory_cards=1`: solo hay puerto 0 y las pantallas de cargar/guardar saltan la eleccion de tarjeta, como en 0.9.327 y antes.
 - Cada tarjeta tiene 15 ranuras (`SAVEDATA-00`..`14`), como en la consola; 30 en total con las dos. Ampliar las ranuras por tarjeta se descarto.
+
+### 0.9.330 - refactor: interfaz de backend grafico (rebanada 1: texturas)
+- Sin cambios visibles ni claves nuevas. Se crea `pc/include/pc_gfx.h` y `pc/src/pc_gfx_gl.c` (backend OpenGL 3.3).
+- `pcRendererLoadTextureRGBA`, `pcRendererUpdateTextureRGBA`, `pcRendererDeleteTexture`/borrados diferidos y
+  `pcRendererConfigureTexture` llaman a `gfxTextureCreate/Update/Delete/Configure`; el codigo GL de esas operaciones se movio
+  tal cual al backend. Plan completo y orden de rebanadas en `coord/PLAN_BACKENDS.md`.
+- Verificado: sintaxis de `pc_renderer.c` y `pc_gfx_gl.c` (mismos 5 warnings previos, ninguno nuevo). NO probado: compilacion
+  en Windows ni ejecucion; comparar capturas F8 antes/despues. Una diferencia menor: al actualizar una textura desconocida ya
+  no se hace bind ni pixelstore antes de buscarla (no tiene efecto visible).
+
+### 0.9.331 - refactor: backend grafico, rebanada 2 (targets de la escena)
+- Sin cambios visibles ni claves nuevas. `create_targets()` y el borrado en `pcRendererShutdown()` ahora llaman a
+  `gfxTargetsCreate/Destroy` (`pc_gfx.h`); el codigo GL (color RGBA16F/RGBA8, profundidad 24/float32, mascara de sombras que
+  comparte la profundidad, comprobacion de framebuffer completo) se movio tal cual a `pc_gfx_gl.c`.
+- El reintento con RGBA8 cuando la GPU no admite RGBA16F ahora vive en el backend y devuelve `color_buffer_bits` real al nucleo.
+- Verificado: sintaxis de `pc_renderer.c` y `pc_gfx_gl.c`, mismos 5 avisos previos y ninguno nuevo. NO probado: compilacion
+  en Windows ni ejecucion; comparar capturas F8 antes/despues, y probar un cambio de resolucion interna (`render=`) que
+  recrea los targets.
+
+### 0.9.332 - refactor: backend grafico, rebanada 3 (paquete de dibujo)
+- Sin cambios visibles ni claves nuevas. `apply_state()` se divide en `build_packet()` (nucleo: decide destino, profundidad, mezcla,
+  culling, scissor y uniformes) y `gfxDraw()` (backend: cache de estado GL, subida de uniformes, flujo circular de vertices, dibujo).
+- Pasan al backend (`pc_gfx_gl.c`): los shaders GLSL del programa principal, su compilacion y enlace, los `u_*`, el VAO/VBO, la cache
+  de estado (`GlShadow`) y la de uniformes. El nucleo ya no tiene `program`, `vertex_array`, `vertex_buffer` ni `stream_cursor`.
+- `GsBlend`, la topologia y el vertice usan tipos del backend (`GfxBlendOp`, `GfxBlendFactor`, `GfxTopology`, `GfxVertex`). Sus valores
+  numericos son los historicos de OpenGL a proposito, para que el log de la rafaga F8 imprima los mismos numeros que antes.
+- El scissor llega al backend con origen arriba-izquierda y es el backend quien lo voltea (GL cuenta desde abajo).
+- Duplicado temporal: `compile_shader` existe en el nucleo (lo usan la copia RTT, el desenfoque y la presentacion) y en el backend;
+  desaparece del nucleo en las rebanadas 4 a 6.
+- Verificado con `pc/tools/gfx_trace/run.sh`: trazas de llamadas GL identicas a `optimizacion` en 25 combinaciones (5 INI x 5 escenarios
+  de fallo). Unico cambio observable: el orden de dos lineas de log de arranque (`z_float=...` y `gs_int_mod=...`) respecto a las
+  llamadas GL de compilar shaders. NO probado: compilacion en Windows ni ejecucion real; comparar capturas F8 antes/despues.
+
+### 0.9.333 - refactor: backend grafico, rebanada 4 (inicio de frame y limpiezas)
+- Sin cambios visibles ni claves nuevas. `pcRendererBeginFrame`, `pcRendererClear`, `pcRendererShadowBegin/End` y la limpieza del
+  rectangulo de la mascara en `shadow_compose_impl` llaman a `gfxFrameBegin`, `gfxClear`, `gfxClearRect` y `gfxTargetBind`.
+  El codigo GL se movio tal cual a `pc_gfx_gl.c`. El color magenta de `RECVX_CLEAR_DEBUG` lo sigue eligiendo el nucleo.
+- El rectangulo de `gfxClearRect` llega con origen arriba-izquierda y el backend lo voltea para GL.
+- Verificado con `pc/tools/gfx_trace/run.sh`: trazas GL identicas a `optimizacion` en las 25 combinaciones. NO probado: Windows ni
+  ejecucion real; comparar capturas F8 y activar sombras (hay sombras en varias salas) antes/despues.
+
+### 0.9.334 - refactor: backend grafico, rebanada 5 (textura de render, copias y lectura)
+- Sin cambios visibles ni claves nuevas. Pasan al backend (`pc_gfx_gl.c`): creacion y borrado de la textura de render, el blit
+  escena->textura de render, la copia de rectangulos de pantalla a textura (fases `gfxCopyBegin/Clear/Blit/Alpha`), el programa
+  y VAO de copia (`rtt_*`), el FBO de copia y la lectura de pixeles (`gfxReadPixels`, `gfxReadRect`, usadas por
+  `pcRendererReadScreenRect` y el volcado de depuracion). Las marcas de timer GPU (`gpu_mark`) siguen en el nucleo.
+- Diferencia minima: en la copia de rectangulos la busqueda de la textura ya conocida ocurre antes de generar un handle nuevo;
+  un handle recien generado no puede coincidir con uno viejo, asi que no cambia el resultado.
+- Se conserva a proposito una rareza previa: `gfxSceneRestore` pasa el scissor guardado sin voltearlo, igual que el codigo anterior.
+  Es inocua porque el siguiente dibujo reescribe el estado.
+- Verificado con `pc/tools/gfx_trace/run.sh` (ahora con mas INI y escenarios de fallo de framebuffer/enlace): trazas GL identicas a
+  `optimizacion` en todas las combinaciones. Cobertura de `pc_gfx_gl.c` con el arnes: 98.4 % de las lineas; las que faltan son solo
+  los logs de error de compilacion/enlace de shaders y el fallo de la mascara de sombra. NO probado: compilacion en Windows ni
+  ejecucion real; comparar capturas F8 antes/despues en salas con textura de render, mapa e inventario.
+
+### 0.9.335 - refactor: backend grafico, rebanada 6 (desenfoque y presentacion)
+- Sin cambios visibles ni claves nuevas. Pasan al backend: el desenfoque de movimiento (programa, texturas de historia y FBOs;
+  `gfxBlurApply`) y el pase final de presentacion (NTSC, dither Bayer, rango RGB, brillo/contraste/gamma; `gfxPresentBegin`,
+  `gfxPresentPost`, `gfxPresentBlit`, `gfxPresentEnd`). El nucleo conserva la lectura del INI y decide cuando usar el pase de shader
+  o el blit. Los shaders se movieron sin cambios y `compile_shader` ya solo existe en el backend.
+- Correccion del arnes: `SDL_GL_GetCurrentWindow` devolvia NULL en `stubs.c`, asi que `pcRendererPresent` salia antes de dibujar y NINGUNA
+  rebanada anterior habia ejercitado el desenfoque ni la presentacion. Ahora devuelve una ventana falsa. Se agregaron INI con
+  `motion_blur`, NTSC, dither, rango RGB y brillo/contraste/gamma, y escenarios de fallo de enlace y de framebuffer del desenfoque.
+  Con eso las rebanadas 1 a 6 se volvieron a comparar contra `optimizacion`: trazas GL identicas en las 170 combinaciones.
+- Cobertura con el arnes: el codigo nuevo del backend se ejecuta salvo el fallo del framebuffer de desenfoque, que se cubre con
+  `FAKE_FBO_AT=14`. NO probado: Windows ni ejecucion real; comparar capturas F8 y la ventana con `present_ntsc`, `present_dither`,
+  `RGBRange`, brillo/contraste/gamma y, si lo usas, `motion_blur=1`.
+
+### 0.9.336 - refactor: backend grafico, rebanada 7 (timers, driver y cierre): el nucleo ya no usa OpenGL
+- Sin cambios visibles ni claves nuevas. Pasan al backend: las consultas de tiempo de GPU de `perf_log`/`profile_game`
+  (`gfxTimerEnsureSlots/EnsureStamps/Begin/Stamp/End/Available/ElapsedMs/StampNs`; el anillo de frames, las categorias y las estadisticas
+  siguen en el nucleo), las cadenas del driver de `pcRendererPerfInfo` (`gfxDriverStrings`), el enlace del target de escena para los
+  overlays de `pcRendererPresent` (`gfxTargetBindViewport`) y la carga de las funciones del API (`gfxLoad`, con su mensaje fatal).
+- `pc_renderer.c` ya no incluye `pc_gl.h`, no usa `GLuint` (ahora `unsigned int`) y no tiene ninguna llamada `gl*`. Compila con solo
+  `pc_gfx.h`: asi un backend nuevo no necesita ningun encabezado de OpenGL.
+- El arnes ahora tambien ejercita los timers (`FAKE_PERF=1`, `FAKE_PROFILE=1`) y `pcRendererPerfInfo`. Ignora el orden de `glGetString`,
+  porque el codigo anterior las pedia como argumentos de un `snprintf` (orden sin definir en C) y el nuevo las pide en orden fijo.
+  Resultado: trazas GL identicas a `optimizacion` en las 190 combinaciones. NO probado: Windows ni ejecucion real; comparar capturas y,
+  con `perf_log=1`, que el log siga mostrando fabricante/renderer/version y los tiempos de GPU.
+
+### 0.9.337 - build: el backend grafico vive en su carpeta y se elige al compilar
+- Sin cambios en el juego. `pc_gl.c`, `pc_gfx_gl.c` y `pc_gl.h` pasaron a `pc/src/gfx/gl/`. `common.pc_sources(backend)` compila solo la carpeta del
+  backend elegido y todos los archivos de `pc/src/gfx/` usan el `long` del host. `build.py --backend <nombre>` (por defecto `gl`, que conserva
+  `recvx.exe` y `obj/`); otro backend generara `recvx_<nombre>.exe` con su propio directorio de objetos. Hoy solo existe `gl`; un nombre
+  desconocido se rechaza con un mensaje.
+- Verificado aqui: la lista de fuentes (31, igual que antes), los flags, que un backend desconocido falla, la sintaxis de los tres archivos movidos y
+  el arnes `gfx_trace` (190 combinaciones iguales a `optimizacion`). NO probado: la compilacion con MSVC ni el CI de Windows.
+
+
+### 0.9.341 - SDL_GPU fase 1: ventana, dispositivo y swapchain (Vulkan / Direct3D 12)
+- `pc_gfx.h` gana la parte de ventana y presentacion: `gfxWindowFlags`, `gfxWindowPrepare`, `gfxContextCreate`, `gfxSwap`, `gfxWindow`, `gfxApiName`. El codigo de contexto OpenGL, vsync y `SDL_GL_SwapWindow` que estaba en `pc_platform.c` y `SDL_GL_GetCurrentWindow` del nucleo pasaron al backend GL, con el mismo comportamiento y los mismos mensajes.
+- Nuevo backend `pc/src/gfx/sdlgpu/pc_gfx_sdlgpu.c`: crea el dispositivo SDL_GPU (SPIR-V, DXIL, DXBC), reclama la ventana, elige vsync o inmediato y presenta con un color de prueba que pulsa lentamente. Todo lo demas son funciones que devuelven exito sin dibujar y dejan en el log una linea la primera vez que se llaman. El juego arranca y corre, pero la ventana solo muestra ese color.
+- INI propios del backend: `gpu_driver=vulkan|direct3d12|metal` fuerza el driver, `gpu_debug=1` activa las capas de validacion.
+- Compilar: `python pc/tools/build.py --backend sdlgpu` genera `recvx_sdlgpu.exe`; `build.ps1 -Backend sdlgpu` hace lo mismo con el SDL3 propio. El workflow "Build recvx-pc for Windows" (build-windows.yml) gana la opcion manual `backend` (gl por defecto, sdlgpu). El boton "Run workflow" solo existe para los workflows que estan en la rama por defecto (pc-port), que hoy son este y el informe de progreso; el "compile only" no esta ahi, por eso no sirve. Con sdlgpu se omiten el smoke test y la verificacion de recvx.exe (el runner no tiene GPU). El smoke test de OpenGL busca ahora "graphics context created".
+- Comprobado aqui: el arnes de llamadas GL da lo mismo que `origin/optimizacion` en todas las combinaciones tras mover el codigo; el backend nuevo pasa la comprobacion de sintaxis con gcc -m32. No se ha compilado con MSVC ni ejecutado: queda por ver si SDL_GPU funciona en un proceso de 32 bits y si el driver trae Vulkan de 32 bits.
+
+### 0.9.342 - SDL_GPU fase 1: resultado de la primera prueba y ajustes
+- Primera prueba (GTX 1050 Ti, Windows, exe de 32 bits): SDL eligio `direct3d12`, reconocio la tarjeta (driver 32.0.15.8266), creo el swapchain (1280x960) y el juego arranco y corrio con las funciones vacias. Queda comprobado que SDL_GPU funciona en un proceso x86 de 32 bits con D3D12. Vulkan no se probo (SDL eligio D3D12 por defecto): falta `gpu_driver=vulkan`.
+- Crear el dispositivo D3D12 tardo unos 3 s al arrancar.
+- El color de prueba pulsaba con una amplitud demasiado pequena (verde 0.10 a 0.20): no se notaba. Ahora varia por reloj de pared entre 0.05 y 0.60 cada 4 s, y el log dice cada 600 cuadros cuantos se han presentado.
+- El mensaje del nucleo "OpenGL 3.3 initialized" usa ahora `gfxApiName()`; con OpenGL el texto es identico (el arnes lo confirma).
+
+### 0.9.343 - SDL_GPU rebanada 1: texturas, objetivos de la escena, limpiezas y copia final
+- Tabla de objetos (texturas y "objetivos", que son un par color+profundidad) con identificadores de 1 en adelante.
+- `gfxTextureCreate/Update/Delete/Configure`: texturas RGBA8 subidas con un buffer de transferencia por la lista de comandos del cuadro (sin reserva de memoria compartida todavia: una por subida).
+- `gfxTargetsCreate/Destroy`: color RGBA16F con reintento a RGBA8 (avisa al nucleo con `*color_bits`), mascara RGBA8 y profundidad D24 o D32F segun `z_float` y lo que ofrezca la GPU (la mascara comparte la profundidad). Se anota en el log el formato elegido.
+- `gfxFrameBegin`, `gfxClear`: pasadas que solo limpian. `gfxClearRect` sigue como stub (necesita scissor, llega con el dibujo).
+- Copia final: `gfxPresentBegin` limpia la ventana al gris del nucleo y `gfxPresentBlit` copia el color de la escena con filtro lineal, pasando del origen abajo-izquierda de OpenGL al arriba-izquierda del swapchain. `gfxPresentPost` sigue diciendo "no disponible" (el post-proceso es otra rebanada), asi que el nucleo usa esa copia.
+- `gfxSwap` ahora solo cierra y envia el cuadro; el color de prueba pulsante aparece solo si el nucleo no presento nada. Nuevo INI `gpu_selftest=1`: limpia la escena con ese color pulsante en lugar del color del juego, para comprobar que la escena llega a la ventana.
+- Comprobado aqui: sintaxis con gcc -m32 sin avisos. Sin compilar con MSVC ni ejecutar. Sin verificar: la orientacion vertical de la escena (hasta que haya dibujo no se puede ver) y que `SDL_BlitGPUTexture` acepte RGBA16F hacia el swapchain en D3D12 y Vulkan.
+
+### 0.9.344 - SDL_GPU rebanada 2: el camino de dibujo (solo Vulkan)
+- Shaders portados a GLSL 450 en `pc/src/gfx/sdlgpu/shaders/main.vert` y `main.frag`. Mismas cuentas que el shader de OpenGL; solo cambia lo que las dos APIs
+  hacen distinto: la profundidad de clip va de [0,w] (no de [-w,w]), asi que cada `gl_Position.z` es el valor de OpenGL reescrito como `(z+w)/2` (modo 3:
+  `depth*w`, modo 4 y 1: `depth`, modo 2: `z*w`, modo 0: `k*(z-near)`); `gl_PointSize = 1` para listas de puntos. La profundidad que llega al buffer es el
+  mismo numero que guardaba OpenGL, de modo que `gl_FragDepth` y `z_quant` hacen lo mismo. Las uniformes van en dos bloques std140 hechos solo de
+  `vec4`/`ivec4` (80 y 112 bytes, comprobados en compilacion), en los grupos 1 (vertices) y 3 (fragmentos) que SDL_GPU exige para SPIR-V; la textura es el grupo 2.
+- `pc/tools/shaders/build_shaders.py` compila con `glslangValidator`, valida con `spirv-val` y escribe `pc/src/gfx/sdlgpu/shaders_spirv.c` (arreglos de bytes,
+  SE SUBE al repositorio: el CI de Windows no necesita compilador de shaders). `--check` solo valida. Tras tocar un `.vert`/`.frag`: correr el script y subir los dos.
+- `gfxDraw` no toca la GPU: copia los vertices a un arreglo de CPU y el paquete a una cola. `flush_draws()` sube TODOS los vertices en una sola pasada de copia
+  (se agregan tras lo ya escrito en el cuadro; el buffer crece si hace falta; el primer envio del cuadro usa `cycle`) y repite la cola en pasadas de render, una por
+  cada tramo con el mismo objetivo. Motivo: una pasada de copia no puede ir dentro de una de render, y subir por dibujo habria obligado a cerrarla en cada uno.
+  Se vacia antes de todo lo que debe ir despues de lo encolado (limpiezas, copia final, `gfxSwap`, inicio de cuadro) y antes de lo que cambia un objeto que la cola
+  pueda usar (`gfxTextureUpdate/Delete`, `gfxTargetsDestroy`, `gfxRenderTextureDestroy`). El muestreador (filtro y clamp) se copia en el comando al encolarlo, asi un
+  `gfxTextureConfigure` posterior no cambia un dibujo anterior (en OpenGL tampoco lo hacia).
+- Pipelines: se crean al primer uso y se guardan (hasta 512) con la clave formato de color, formato de profundidad, topologia, culling, prueba y escritura de
+  profundidad, mezcla (premultiplicada u operacion + factores). Detalles que en OpenGL eran implicitos: la profundidad solo se escribe con la prueba activa
+  (OpenGL nunca escribe sin prueba; Vulkan si); el factor `CONSTANT_ALPHA` del GS pasa a `CONSTANT_COLOR` con las cuatro constantes iguales a `blend_fix` (SDL_GPU solo
+  tiene constante de color), lo que da el mismo factor (fix,fix,fix) en RGB; el alfa se escribe de la fuente (ONE, ZERO) como antes. Prueba de profundidad:
+  mayor-o-igual con `z_float`, menor-o-igual si no.
+- Viewport y scissor se mandan solo si cambian; SDL_GPU cuenta desde ARRIBA a la izquierda como el paquete, asi que no hay la inversion que hacia OpenGL.
+  Textura, muestreador, uniformes y pipeline tambien se repiten solo al cambiar. Un dibujo sin textura deja enlazada la anterior (o una blanca de 1x1 si no hay ninguna).
+- `gfxClearRect` (mascara de sombras): un cuadrilatero sin mezcla ni profundidad con el color de limpieza como color de vertice, por el mismo camino (espacio de pantalla 1).
+- Con un driver sin SPIR-V (Direct3D 12) `gfxDrawInit` avisa y los dibujos se descartan, como en la fase 1; sus shaders tienen su propia rebanada.
+- La linea periodica ahora dice dibujos, vertices y pasadas del ultimo cuadro, variantes de pipeline y capacidad del buffer. Los INI nuevos no existen: se usa `gpu_driver=vulkan`.
+- Comprobado aqui: ambos shaders compilan y validan (`glslangValidator`, `spirv-val`); sintaxis del backend con gcc -m32 sin avisos con `-Wall -Wextra`. NO compilado con MSVC, NO ejecutado: nunca se ha visto un cuadro dibujado por este backend. Sin verificar y a mirar con F8 contra OpenGL:
+  orientacion vertical, sentido de las caras (`cull_back`: se asumio antihorario como OpenGL), mezcla de factor constante, y que Vulkan acepte un filtro de 16 bits en el color.
+- Sigue sin hacer: texturas de render, copias de la pantalla, lectura de pixeles (F8), pase de presentacion (NTSC, brillo, dither), desenfoque, y los shaders de Direct3D 12.
+
+### 0.9.345 - SDL_GPU: la sombra salia reflejada en vertical
+- Primera prueba real del camino de dibujo (0.9.344, Vulkan, GTX 1050 Ti): dibuja la escena completa, sin errores en el log, 16-24 variantes de pipeline, buffer de
+  vertices de 65536 (suficiente), 5-9 pasadas por cuadro y 58-420 dibujos. Fallos vistos: la sombra, la pantalla de agua en blanco (copias de pantalla, rebanada 3) y las rafagas F8
+  en negro (lectura de pixeles, rebanada 3): estos dos ultimos son stubs conocidos.
+- Causa de la sombra: `shadow_compose_impl` vuelve a dibujar la mascara como textura y calculaba `v = alto - y` porque OpenGL guarda las filas de la textura de un FBO de
+  abajo arriba. En SDL_GPU esa textura es como cualquier otra (fila 0 arriba), asi que la mascara se leia reflejada respecto al centro de la pantalla: la sombra se movia en sentido
+  contrario a la geometria.
+- Arreglo: `gfxTargetTexturesFlipped()` en `pc_gfx.h` (GL devuelve 1, SDL_GPU 0) y el nucleo pregunta en vez de suponer: `v = flipped ? alto - y : y`. Con OpenGL el resultado es
+  identico (el arnes `gfx_trace` sigue dando "TODO IGUAL contra origin/optimizacion"). Es el unico sitio del nucleo que muestrea un objetivo como textura; las texturas de render y
+  las copias (rebanada 3) vuelven a plantear lo mismo y se resolveran dentro del backend.
+- Sin verificar: el sentido de las caras (`cull_back`): en esta escena ningun pipeline lo uso (todos `cull 0`), asi que el log no lo prueba.
+
+### 0.9.346 - SDL_GPU rebanada 3: textura de render, copias de pantalla y lectura de pixeles
+- Convenio de filas. El nucleo sigue hablando como OpenGL: la ESCENA cuenta y desde ABAJO; las texturas (de render y copias persistentes) se direccionan por fila de
+  memoria, fila 0 primero. En SDL_GPU todo, objetivos incluidos, tiene la fila 0 arriba: una y de la escena pasa a `alto - y`; una fila de textura no cambia. Un rectangulo
+  dado como dos esquinas puede ir "invertido" (asi pide el nucleo un espejo); el espejo se recalcula con los dos rectangulos (`blit_rects`: si el producto de los sentidos de
+  origen y destino es negativo, `flip_mode` de SDL), y las esquinas se recortan como hace `glBlitFramebuffer` (el otro rango se recorta en proporcion). Asi el contenido en memoria de la
+  textura destino es el mismo que dejaba OpenGL y las UV del juego siguen valiendo.
+- `gfxRenderTextureCreate/Destroy/Blit`: textura RGBA8 con uso muestreo + color, objetivo sin profundidad, limpia a negro transparente. `gfxSceneRestore` queda vacia (no hay "objetivo actual").
+- `gfxCopyBegin/Clear/Blit/Alpha`: asigna o reasigna el destino (si venia de una subida normal, sin uso de color, se rehace), limpia a negro opaco, copia cada franja con `SDL_BlitGPUTexture`
+  (equivale al blit de GL y a su shader de copia, que usaba el mismo mapeo) y pone alfa = 1 con un cuadrilatero que escribe solo el canal alfa. Para eso los objetivos pueden no tener profundidad
+  (clave de pipeline con formato de profundidad 0) y la clave gana `alpha_only` (mascara de color solo A).
+- Lectura de pixeles (`gfxReadPixels` para la rafaga F8, `gfxReadRect` para las capturas de 512x512 que usa el juego): se convierte a RGBA8 con un blit, se descarga con un buffer de transferencia
+  y el cuadro se envia antes de tiempo y se espera con una valla (glReadPixels tambien detenia la GPU). Solo es posible mientras no se haya pedido la imagen de la ventana en ese cuadro; el nucleo
+  lee antes de presentar. Si no, devuelve negro y lo avisa una vez.
+- Con esto deberian dejar de verse en blanco la pantalla del agua y las copias, y las rafagas F8 deberian guardar imagen.
+- Comprobado aqui: sintaxis con gcc -m32 y -Wall -Wextra sin avisos. NO compilado con MSVC, NO ejecutado. A mirar: espejos verticales/horizontales (la logica del `flip` esta razonada, no probada), que
+  las franjas copiadas no tengan una fila de diferencia (redondeo en los bordes), y el coste de la lectura (detiene la GPU, como en OpenGL).
+
+
+### 0.9.347 - SDL_GPU, rebanada 4: pase final (NTSC, brillo/contraste/gamma, dither) y desenfoque de movimiento
+- Tres shaders GLSL 450 nuevos en `pc/src/gfx/sdlgpu/shaders/`, compilados a SPIR-V por `pc/tools/shaders/build_shaders.py` (que tambien se ocupa del `shaders_spirv.c` generado):
+  `fullscreen.vert` (triangulo de pantalla completa desde `gl_VertexIndex`, sin buffer de vertices), `post.frag` y `blur.frag`. La cuenta es la misma, linea por linea, que la de los
+  shaders de OpenGL; solo cambia lo que impone la API.
+- `post.frag`: la textura de la escena tiene la fila 0 arriba y `gl_FragCoord.y` cuenta desde arriba, asi que la coordenada de origen se da desde la parte alta de la ventana. La matriz de
+  Bayer se indexa con `y` contada desde ABAJO (`alto de ventana - 1 - y`) para que el patron del dither sea el que dibujaba OpenGL.
+- `gfxPresentPost`: una pasada de render sobre la imagen de la ventana (carga lo que dejo `gfxPresentBegin`), viewport en el rectangulo de la imagen, un solo uniforme de 64 bytes
+  (origen y tamano, dither/NTSC/brillo/contraste, gamma y alto de ventana, modo de rango RGB). Si falta el SPIR-V (Direct3D 12) o algo no se puede crear, devuelve 0 y el nucleo usa la copia
+  lineal, como antes.
+- `gfxBlurApply`: dos imagenes RGBA8 de historia (se rehacen si cambia el tamano de la escena, y entonces el historial deja de ser valido), una se lee mientras la otra se escribe y luego
+  se intercambian. Devuelve un objetivo sobre la imagen escrita, que es lo que presenta el nucleo. Si no se puede, devuelve la escena sin desenfoque.
+- `make_shader` ahora recibe el numero de buffers de uniformes (el vertex shader de pantalla completa no tiene).
+- Comprobado aqui: los cinco shaders validan con glslangValidator y spirv-val; sintaxis con gcc -m32 y -Wall -Wextra sin avisos; el arnes de regresion de OpenGL da "TODO IGUAL contra origin/optimizacion".
+  NO compilado con MSVC, NO ejecutado. A mirar con `backend=sdlgpu` y `gpu_driver=vulkan`: NTSC, rango RGB, brillo/contraste/gamma y dither contra OpenGL (sobre todo el patron del dither y que
+  la imagen no salga volteada), y el desenfoque de movimiento (`motion_blur=1`): sin fantasmas al cambiar de camara.
+
+### 0.9.348 - SDL_GPU, rebanada 5: shaders de Direct3D 12 (HLSL compilado al arrancar)
+- El driver D3D12 de SDL_GPU no acepta SPIR-V (solo DXBC o DXIL), asi que hasta ahora ahi no se dibujaba nada. Ahora `build_shaders.py` traduce los mismos SPIR-V a HLSL (shader model 5.1) con SPIRV-Cross y
+  escribe `pc/src/gfx/sdlgpu/shaders_hlsl.c` (texto en arrays de bytes, se COMMITEA igual que `shaders_spirv.c`). Los espacios de registro que SDL_GPU pide para D3D12 (UBO de vertices en `space1`,
+  muestreadores de fragmentos en `space2`, UBO de fragmentos en `space3`) salen solos de los descriptor sets de los shaders. Sin `spirv-cross` el script solo reescribe el SPIR-V y avisa.
+- En ejecucion, con D3D12, `gfxDrawInit` elige DXBC y `make_shader_src` compila el HLSL con `D3DCompile` de `d3dcompiler_47.dll` (se carga con `SDL_LoadObject`; Windows 10 la trae). Asi ni la compilacion ni el CI
+  necesitan `fxc`. Perfiles `vs_5_1`/`ps_5_1`, punto de entrada `main`, optimizacion nivel 3. Los errores de compilacion se escriben en el log. Si el HLSL no compila, el backend sigue vivo con los dibujos
+  desactivados, como antes de esta rebanada.
+- Solo Windows (la rutina esta bajo `_WIN32`; en otros sistemas D3D12 no existe).
+- Comprobado aqui: los cinco shaders se traducen sin errores, `shaders_hlsl.c` compila, sintaxis con gcc -m32 y -Wall -Wextra sin avisos (tambien el bloque de Windows, en una copia de prueba), y el arnes de
+  regresion de OpenGL da "TODO IGUAL". NO compilado con MSVC, NO ejecutado y no pude pasar el HLSL por `fxc` ni por D3D12. Puede fallar la compilacion del HLSL o el enlace entre etapas; el log lo dira.
+  A mirar con `gpu_driver=direct3d12`: la linea `draw path ready (HLSL compiled to DXBC ...)`, algun `D3DCompile failed`, y luego la escena, la sombra, el pase final y el desenfoque contra Vulkan.
+
+### 0.9.349 - SDL_GPU / Direct3D 12: diagnostico del pase final (el pipeline de post fue rechazado)
+- Primera prueba real en D3D12 (GTX 1050 Ti, `gpu_driver=direct3d12`): el HLSL compila a DXBC, la ruta de dibujo funciona (16 pipelines, hasta 355 dibujos y 5 pasadas por cuadro, texturas, sombra, copias),
+  pero el pipeline del pase final fue rechazado: `Could not create graphics pipeline state ... 0x80070057` (E_INVALIDARG). Por eso no se aplicaban NTSC, rango RGB, brillo/contraste/gamma ni dither (todos
+  son el mismo pase): el nucleo cae a la copia lineal. En Vulkan funciona; no hace falta otra rebanada, es un solo fallo.
+- No encontre la causa leyendo el codigo de SDL (las conversiones de estado con ceros son validas, el formato del swapchain es B8G8R8A8_UNORM). Lo que distingue a este pipeline de los que si se crean: sin vertex
+  buffer (el triangulo sale de SV_VertexID), `enable_depth_clip` apagado, campos de profundidad/stencil en cero, y shaders propios (`fullscreen.vert`, `post.frag`).
+- Este cambio no arregla nada por si mismo, hace que el log lo diga: `fs_pipeline()` prueba la descripcion normal y tres variantes (bit 1 depth clip, bit 2 profundidad/stencil rellenos, bit 4 vertex buffer
+  que el shader no lee) y registra cada rechazo con el mensaje del driver; si alguna funciona se usa y se anota cual. Si ninguna funciona, crea tambien el pipeline del desenfoque (mismo vertex shader) y
+  anota si funciona, que separa "culpa de post.frag" de "culpa del vertex shader o de la descripcion". Nota: si hiciera falta la variante 7, habria que enlazar un vertex buffer al dibujar.
+- Comprobado aqui: sintaxis gcc -m32 sin avisos y arnes de OpenGL "TODO IGUAL". No ejecutado en D3D12.
+
+### 0.9.350 - SDL_GPU / Direct3D 12: el pase final ya no lee SV_Position
+- El log de 0.9.349 en D3D12 lo aclaro: las cuatro variantes del pipeline de post fueron rechazadas con E_INVALIDARG, pero el pipeline del desenfoque (mismo vertex shader, mismo tipo de pipeline) SE CREA.
+  Entonces la culpa es de `post.frag`, no de la descripcion del pipeline ni del vertex shader.
+- Lo que distingue a `post.frag` de `blur.frag`: su unica entrada era `SV_Position` (de `gl_FragCoord`), mientras el vertex shader escribe `TEXCOORD0` y `SV_Position`; `blur.frag` lee solo `TEXCOORD0`.
+  Mi hipotesis es que D3D12 no acepta esa union (un pixel shader que lee solo SV_Position junto a un vertex shader con una salida mas). No esta comprobado.
+- Cambio: `post.frag` ahora lee solo `vUv` (la misma `TEXCOORD0` que escribe `fullscreen.vert`). La coordenada de la textura es `vUv` (0..1 por el viewport) y el pixel de ventana para el dither se reconstruye
+  como `floor(origen + vUv * tamano)`, con la fila contada desde arriba y luego invertida como antes, asi que el patron Bayer es el mismo. En Vulkan el resultado debe ser identico; hay que mirarlo igualmente.
+- Comprobado aqui: el HLSL generado ya solo tiene `float2 vUv : TEXCOORD0` como entrada. Sintaxis sin avisos. No ejecutado ni en Vulkan ni en D3D12.
+
+### 0.9.351 - SDL_GPU: temporizadores de GPU y `cull_back` (cierre de pendientes)
+- Temporizadores de GPU: NO son posibles con SDL_GPU 3.4.18. Su API tiene vallas (`SDL_QueryGPUFence`) pero ninguna consulta de marcas de tiempo, asi que no hay de donde leer tiempo de GPU. Una aproximacion con vallas
+  dependeria de cuando la CPU las lee (una vez por cuadro, ~33 ms de resolucion) y no valdria nada, asi que no se hizo. `gfxTimerAvailable` sigue devolviendo 0 y el nucleo no registra tiempos de GPU. Cambio:
+  con el perfilado activado (`profile_game` / `perf_log`) el backend lo dice una vez en el log para que las columnas de GPU vacias no confundan. Para tiempos de GPU, usar el backend OpenGL. Los otros backends no cambian.
+- `cull_back`: en esta rama el juego nunca lo activa (`ps2_dummy.c` pone `cull_backfaces = 0`; solo el arnes de OpenGL lo prueba con `s.cull_backfaces = i == 4`). Los experimentos de backface culling estan en otras ramas
+  (`fix/jail-bars`, `experiment/backface-culling`) y no se han fusionado. Sentido de las caras: el backend GL nunca llama a `glFrontFace` (antihorario por defecto) y el de SDL_GPU usa `COUNTER_CLOCKWISE`; en el codigo de
+  SDL la vista de Vulkan se voltea "for consistency with other backends", asi que la NDC es y-arriba y antihorario significa lo mismo que en GL; D3D12 mapea a `FrontCounterClockwise = TRUE`. Es una comprobacion
+  por lectura del codigo, no con una imagen: si algun dia se activa el culling, mirar una captura.

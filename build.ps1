@@ -18,7 +18,8 @@ param(
     [string]$Version = "v0.9.93",
     [string]$Dir = (Join-Path $PSScriptRoot "recvx-pc"),
     [switch]$NoRando,
-    [switch]$Yes
+    [switch]$Yes,
+    [string]$Backend = "gl"   # graphics backend (pc/src/gfx/<name>); "gl" builds recvx.exe as always, another one builds recvx_<name>.exe
 )
 $ErrorActionPreference = "Stop"
 $Repo = "https://github.com/ViolentlyVia/recvx-pc.git"
@@ -114,6 +115,7 @@ try {
 
     Step "Building the game (recvx.exe, recvx-config.exe)"
     $pyArgs = @($Py | Select-Object -Skip 1) + @("pc\tools\build.py")
+    if ($Backend -ne "gl") { $pyArgs += @("--backend", $Backend) }
     & $Py[0] @pyArgs
     if ($LASTEXITCODE -ne 0) { Fail "The game's build failed (see above)." }
 
