@@ -1,14 +1,16 @@
 // PC port: final presentation pass of the SDL_GPU backend (NTSC colours, RGB range, brightness / contrast / gamma, Bayer dither). Port of the OpenGL shader in
 // pc/src/gfx/gl/pc_gfx_sdlgpu.c's sibling pc_gfx_gl.c (post_prepare): the maths is the same line for line.
-// Differences forced by the API: the scene texture has row 0 on top and gl_FragCoord.y counts from the top, so the source coordinate is
-// (fragcoord - origin) / size with the origin given from the top of the window; and the Bayer matrix is indexed with y counted from the BOTTOM
-// (window height - 1 - y) so the dither pattern is the same one OpenGL drew.
+// Differences forced by the API: the scene texture has row 0 on top, so the source coordinate is vUv from fullscreen.vert (0..1 across the viewport, v
+// down); and the Bayer matrix is indexed with y counted from the BOTTOM (window height - 1 - y) so the dither pattern is the same one OpenGL drew.
+// The window pixel is rebuilt from vUv (origin + floor(vUv * size)) instead of reading gl_FragCoord: the only input of this shader is then the same
+// TEXCOORD0 the vertex shader writes, as in blur.frag. Direct3D 12 refused a pipeline whose pixel shader read only SV_Position (E_INVALIDARG).
 #version 450
 
+layout(location = 0) in vec2 vUv;
 layout(set = 2, binding = 0) uniform sampler2D uSrc;
 layout(set = 3, binding = 0, std140) uniform PostUniforms
 {
-    vec4 a;    // origin.xy (top-left, window pixels), size.xy of the picture
+    vec4 a;    // origin.xy (top-left of the picture, window pixels), size.xy of the picture
     vec4 b;    // dither amplitude, ntsc mix, brightness, contrast
     vec4 c;    // gamma, window height, 0, 0
     ivec4 i;   // rgb mode, 0, 0, 0
@@ -43,14 +45,14 @@ void main()
 {
     float amp = u.b.x, ntsc = u.b.y, bri = u.b.z, con = u.b.w, gam = u.c.x;
     int mode = u.i.x;
-    vec2 uv = (gl_FragCoord.xy - u.a.xy) / u.a.zw;
-    vec3 c = texture(uSrc, uv).rgb;
+    vec3 c = texture(uSrc, vUv).rgb;
     if (ntsc > 0.0) c = mix(c, ntscToSrgb(c), ntsc);
     if (mode == 1) c = clamp((c * 255.0 - 16.0) / 219.0, 0.0, 1.0);
     else if (mode == 2) c = c * (219.0 / 255.0) + (16.0 / 255.0);
     c = clamp((c - vec3(0.5)) * con + vec3(0.5 + bri), 0.0, 1.0);
     c = pow(c, vec3(1.0 / max(gam, 0.01)));
-    ivec2 px = ivec2(int(gl_FragCoord.x), int(u.c.y) - 1 - int(gl_FragCoord.y));
+    ivec2 win = ivec2(floor(u.a.xy + vUv * u.a.zw));   // window pixel, y from the top
+    ivec2 px = ivec2(win.x, int(u.c.y) - 1 - win.y);
     c += (bayer8(px) - 0.5) * amp / 255.0;
     o = vec4(c, 1.0);
 }

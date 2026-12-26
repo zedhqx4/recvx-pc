@@ -590,3 +590,12 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
   que el shader no lee) y registra cada rechazo con el mensaje del driver; si alguna funciona se usa y se anota cual. Si ninguna funciona, crea tambien el pipeline del desenfoque (mismo vertex shader) y
   anota si funciona, que separa "culpa de post.frag" de "culpa del vertex shader o de la descripcion". Nota: si hiciera falta la variante 7, habria que enlazar un vertex buffer al dibujar.
 - Comprobado aqui: sintaxis gcc -m32 sin avisos y arnes de OpenGL "TODO IGUAL". No ejecutado en D3D12.
+
+### 0.9.350 - SDL_GPU / Direct3D 12: el pase final ya no lee SV_Position
+- El log de 0.9.349 en D3D12 lo aclaro: las cuatro variantes del pipeline de post fueron rechazadas con E_INVALIDARG, pero el pipeline del desenfoque (mismo vertex shader, mismo tipo de pipeline) SE CREA.
+  Entonces la culpa es de `post.frag`, no de la descripcion del pipeline ni del vertex shader.
+- Lo que distingue a `post.frag` de `blur.frag`: su unica entrada era `SV_Position` (de `gl_FragCoord`), mientras el vertex shader escribe `TEXCOORD0` y `SV_Position`; `blur.frag` lee solo `TEXCOORD0`.
+  Mi hipotesis es que D3D12 no acepta esa union (un pixel shader que lee solo SV_Position junto a un vertex shader con una salida mas). No esta comprobado.
+- Cambio: `post.frag` ahora lee solo `vUv` (la misma `TEXCOORD0` que escribe `fullscreen.vert`). La coordenada de la textura es `vUv` (0..1 por el viewport) y el pixel de ventana para el dither se reconstruye
+  como `floor(origen + vUv * tamano)`, con la fila contada desde arriba y luego invertida como antes, asi que el patron Bayer es el mismo. En Vulkan el resultado debe ser identico; hay que mirarlo igualmente.
+- Comprobado aqui: el HLSL generado ya solo tiene `float2 vUv : TEXCOORD0` como entrada. Sintaxis sin avisos. No ejecutado ni en Vulkan ni en D3D12.
