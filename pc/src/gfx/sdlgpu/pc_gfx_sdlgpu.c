@@ -1561,12 +1561,16 @@ static int fs_failed;                               /* a shader or pipeline of t
 static unsigned int blur_tex[2], blur_tgt[2];       /* the two history images and a target object over each (the core presents a target) */
 static int blur_w, blur_h, blur_history, blur_valid;
 
-/* No vertex buffer, no depth, no blend, no culling: the triangle's corners come from gl_VertexIndex in fullscreen.vert. */
-static SDL_GPUGraphicsPipeline* make_fs_pipeline(SDL_GPUShader* frag, SDL_GPUTextureFormat color_fmt)
+/* No vertex buffer, no depth, no blend, no culling: the triangle's corners come from gl_VertexIndex in fullscreen.vert.
+ * `variant` is a set of bits that make the description look more like the draw pipelines (which Direct3D 12 accepts):
+ *   1 = depth clip on, 2 = depth/stencil fields filled in instead of zero, 4 = a vertex buffer and attribute the shader does not read.
+ * Variant 0 works on Vulkan. Direct3D 12 refused it once (E_INVALIDARG, never understood), so fs_pipeline() below tries the others in turn. */
+static SDL_GPUGraphicsPipeline* make_fs_pipeline(SDL_GPUShader* frag, SDL_GPUTextureFormat color_fmt, int variant)
 {
     SDL_GPUGraphicsPipelineCreateInfo pi;
     SDL_GPUColorTargetDescription ct;
-    SDL_GPUGraphicsPipeline* pipe;
+    SDL_GPUVertexBufferDescription vb;
+    SDL_GPUVertexAttribute attr;
 
     SDL_zero(pi);
     SDL_zero(ct);
@@ -1576,15 +1580,54 @@ static SDL_GPUGraphicsPipeline* make_fs_pipeline(SDL_GPUShader* frag, SDL_GPUTex
     pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
     pi.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+    pi.rasterizer_state.enable_depth_clip = (variant & 1) != 0;
     pi.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    if (variant & 2)
+    {
+        pi.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_ALWAYS;
+        pi.depth_stencil_state.front_stencil_state.fail_op = pi.depth_stencil_state.back_stencil_state.fail_op = SDL_GPU_STENCILOP_KEEP;
+        pi.depth_stencil_state.front_stencil_state.pass_op = pi.depth_stencil_state.back_stencil_state.pass_op = SDL_GPU_STENCILOP_KEEP;
+        pi.depth_stencil_state.front_stencil_state.depth_fail_op = pi.depth_stencil_state.back_stencil_state.depth_fail_op = SDL_GPU_STENCILOP_KEEP;
+        pi.depth_stencil_state.front_stencil_state.compare_op = pi.depth_stencil_state.back_stencil_state.compare_op = SDL_GPU_COMPAREOP_ALWAYS;
+    }
+    if (variant & 4)
+    {
+        SDL_zero(vb);
+        SDL_zero(attr);
+        vb.slot = 0; vb.pitch = 8; vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+        attr.location = 0; attr.format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2; attr.offset = 0;
+        pi.vertex_input_state.vertex_buffer_descriptions = &vb;
+        pi.vertex_input_state.num_vertex_buffers = 1;
+        pi.vertex_input_state.vertex_attributes = &attr;
+        pi.vertex_input_state.num_vertex_attributes = 1;
+    }
     ct.format = color_fmt;
     pi.target_info.color_target_descriptions = &ct;
     pi.target_info.num_color_targets = 1;
     pi.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_INVALID;
     pi.target_info.has_depth_stencil_target = false;
-    pipe = SDL_CreateGPUGraphicsPipeline(device, &pi);
-    if (pipe == NULL) pcLog("sdlgpu: cannot create a post pipeline: %s", SDL_GetError());
-    return pipe;
+    return SDL_CreateGPUGraphicsPipeline(device, &pi);
+}
+
+/* Tries the plain description first and, if the driver refuses it, the variants above, logging each refusal with the driver's own message so the
+ * log says what Direct3D 12 does and does not accept. Returns the first pipeline that was made (NULL if none). */
+static SDL_GPUGraphicsPipeline* fs_pipeline(SDL_GPUShader* frag, SDL_GPUTextureFormat color_fmt, const char* what)
+{
+    static const int variants[] = { 0, 1, 3, 7 };
+    int i;
+
+    for (i = 0; i < (int)(sizeof(variants) / sizeof(variants[0])); i++)
+    {
+        SDL_GPUGraphicsPipeline* pipe = make_fs_pipeline(frag, color_fmt, variants[i]);
+
+        if (pipe != NULL)
+        {
+            if (i > 0) pcLog("sdlgpu: the %s pipeline needed variant %d (bits: 1 depth clip, 2 depth/stencil filled, 4 dummy vertex input)", what, variants[i]);
+            return pipe;
+        }
+        pcLog("sdlgpu: the %s pipeline (colour format %d, variant %d) was refused: %s", what, (int)color_fmt, variants[i], SDL_GetError());
+    }
+    return NULL;
 }
 
 /* The vertex shader every pass of this slice shares. */
@@ -1639,6 +1682,15 @@ static void post_shutdown(void)
     blur_w = blur_h = 0;
 }
 
+/* The blur shader and pipeline, made on first use. */
+static int blur_pipeline_ready(void)
+{
+    if (blur_pipe != NULL) return 1;
+    if (blur_frag == NULL) blur_frag = make_shader(sdlgpu_blur_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
+    if (blur_frag != NULL) blur_pipe = fs_pipeline(blur_frag, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, "blur");
+    return blur_pipe != NULL;
+}
+
 /* Mixes the scene with the previous mixed image and returns the target to present. Same idea as the OpenGL version: two images, one is
  * read as history while the other is written, then they swap. */
 unsigned int gfxBlurApply(unsigned int scene_target, unsigned int scene_color, int w, int h, int strength)
@@ -1657,12 +1709,7 @@ unsigned int gfxBlurApply(unsigned int scene_target, unsigned int scene_color, i
     if ((cur == NULL) || (cur->tex == NULL)) return scene_target;
     flush_draws();   /* the scene must be complete before it is read */
     if (!blur_prepare(w, h)) return scene_target;
-    if (blur_frag == NULL)
-    {
-        blur_frag = make_shader(sdlgpu_blur_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
-        if (blur_frag != NULL) blur_pipe = make_fs_pipeline(blur_frag, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM);
-        if (blur_pipe == NULL) { fs_failed = 1; return scene_target; }
-    }
+    if (!blur_pipeline_ready()) { fs_failed = 1; return scene_target; }
     cur = obj_get(scene_color);   /* the object table may have grown while the images were made */
     out = 1 - blur_history;
     hist = obj_get(blur_tex[blur_history]);
@@ -1725,8 +1772,16 @@ int gfxPresentPost(unsigned int scene_color, int x, int y, int vw, int vh, const
     if (post_frag == NULL)
     {
         post_frag = make_shader(sdlgpu_post_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-        if (post_frag != NULL) post_pipe = make_fs_pipeline(post_frag, SDL_GetGPUSwapchainTextureFormat(device, win));
-        if (post_pipe == NULL) { fs_failed = 1; return 0; }
+        if (post_frag != NULL) post_pipe = fs_pipeline(post_frag, SDL_GetGPUSwapchainTextureFormat(device, win), "post");
+        if (post_pipe == NULL)
+        {
+            /* Diagnosis for the log: the blur pipeline shares the full-screen vertex shader with this one. If it can be made, the problem is in post.frag;
+             * if not, it is in the vertex shader or in how the pipeline is described. */
+            pcLog("sdlgpu: the post pipeline could not be made; trying the blur pipeline (same vertex shader) to see which shader the driver dislikes: %s",
+                  blur_pipeline_ready() ? "the blur pipeline WORKS, so post.frag is the problem" : "the blur pipeline fails too, so the full-screen vertex shader or the pipeline description is the problem");
+            fs_failed = 1;
+            return 0;
+        }
         pcLog("sdlgpu: post pass ready (swapchain format %d)", (int)SDL_GetGPUSwapchainTextureFormat(device, win));
     }
 

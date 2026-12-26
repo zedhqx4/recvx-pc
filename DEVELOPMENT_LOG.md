@@ -579,3 +579,14 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Comprobado aqui: los cinco shaders se traducen sin errores, `shaders_hlsl.c` compila, sintaxis con gcc -m32 y -Wall -Wextra sin avisos (tambien el bloque de Windows, en una copia de prueba), y el arnes de
   regresion de OpenGL da "TODO IGUAL". NO compilado con MSVC, NO ejecutado y no pude pasar el HLSL por `fxc` ni por D3D12. Puede fallar la compilacion del HLSL o el enlace entre etapas; el log lo dira.
   A mirar con `gpu_driver=direct3d12`: la linea `draw path ready (HLSL compiled to DXBC ...)`, algun `D3DCompile failed`, y luego la escena, la sombra, el pase final y el desenfoque contra Vulkan.
+
+### 0.9.349 - SDL_GPU / Direct3D 12: diagnostico del pase final (el pipeline de post fue rechazado)
+- Primera prueba real en D3D12 (GTX 1050 Ti, `gpu_driver=direct3d12`): el HLSL compila a DXBC, la ruta de dibujo funciona (16 pipelines, hasta 355 dibujos y 5 pasadas por cuadro, texturas, sombra, copias),
+  pero el pipeline del pase final fue rechazado: `Could not create graphics pipeline state ... 0x80070057` (E_INVALIDARG). Por eso no se aplicaban NTSC, rango RGB, brillo/contraste/gamma ni dither (todos
+  son el mismo pase): el nucleo cae a la copia lineal. En Vulkan funciona; no hace falta otra rebanada, es un solo fallo.
+- No encontre la causa leyendo el codigo de SDL (las conversiones de estado con ceros son validas, el formato del swapchain es B8G8R8A8_UNORM). Lo que distingue a este pipeline de los que si se crean: sin vertex
+  buffer (el triangulo sale de SV_VertexID), `enable_depth_clip` apagado, campos de profundidad/stencil en cero, y shaders propios (`fullscreen.vert`, `post.frag`).
+- Este cambio no arregla nada por si mismo, hace que el log lo diga: `fs_pipeline()` prueba la descripcion normal y tres variantes (bit 1 depth clip, bit 2 profundidad/stencil rellenos, bit 4 vertex buffer
+  que el shader no lee) y registra cada rechazo con el mensaje del driver; si alguna funciona se usa y se anota cual. Si ninguna funciona, crea tambien el pipeline del desenfoque (mismo vertex shader) y
+  anota si funciona, que separa "culpa de post.frag" de "culpa del vertex shader o de la descripcion". Nota: si hiciera falta la variante 7, habria que enlazar un vertex buffer al dibujar.
+- Comprobado aqui: sintaxis gcc -m32 sin avisos y arnes de OpenGL "TODO IGUAL". No ejecutado en D3D12.
