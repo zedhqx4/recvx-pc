@@ -87,3 +87,4 @@ Limite: comprueba QUE llamadas GL se hacen y en que orden, no que se vean bien; 
 - [2026-12-26] R5 (0.9.348) escrita: D3D12 con HLSL (SPIRV-Cross) compilado al arrancar con d3dcompiler_47. Sin probar. Siguiente: temporizadores de GPU y comprobar `cull_back`; despues DX9.
 - [2026-12-26] R5 probada en D3D12 por el usuario: dibuja todo, pero el pipeline del pase final es rechazado (E_INVALIDARG). 0.9.349 agrega variantes y diagnostico; pendiente de otro log.
 - [2026-12-26] D3D12: el pipeline del blur se crea y el de post no => culpa de post.frag. 0.9.350 le quita la lectura de SV_Position (hipotesis). Probar en D3D12 y confirmar que Vulkan se ve igual.
+- [2026-12-26] Cerrados: temporizadores de GPU (no hay consultas de tiempo en SDL_GPU; el backend lo avisa en el log) y `cull_back` (sentido de caras verificado en el codigo de SDL; el juego no lo usa en esta rama). Siguiente: DX9.

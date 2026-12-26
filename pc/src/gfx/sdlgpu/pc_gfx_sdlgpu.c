@@ -709,7 +709,8 @@ static SDL_GPUGraphicsPipeline* make_pipeline(const PipeKey* k)
 
     pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     pi.rasterizer_state.cull_mode = k->cull ? SDL_GPU_CULLMODE_BACK : SDL_GPU_CULLMODE_NONE;
-    pi.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;   /* OpenGL's default; to be confirmed against an F8 with cull_back */
+    pi.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;   /* OpenGL's default (the GL backend never calls glFrontFace). SDL flips the Vulkan viewport "for consistency with other
+                                                           backends", so NDC is y-up and CCW means the same thing as in GL. Checked in SDL's source; the game never turns culling on in this branch */
     pi.rasterizer_state.enable_depth_clip = true;                          /* OpenGL clips against near and far by default */
 
     pi.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
@@ -1837,8 +1838,19 @@ void gfxPresentBlit(int src_w, int src_h, int x, int y, int vw, int vh)
 
 void gfxPresentEnd(void) { }
 
-/* No GPU timers in this backend: gfxTimerAvailable never reports a ready frame, so the core records no GPU times */
-void gfxTimerEnsureSlots(void) { }
+/* No GPU timers in this backend: SDL_GPU (3.4.18) has fences but no timestamp queries, so there is nothing to read GPU time from. gfxTimerAvailable never
+ * reports a ready frame and the core records no GPU times. The core only calls gfxTimerEnsureSlots when GPU profiling is on (profile_game / perf_log),
+ * so that is the moment to say so once in the log instead of leaving the user with empty GPU columns. */
+void gfxTimerEnsureSlots(void)
+{
+    static int said;
+
+    if (!said)
+    {
+        said = 1;
+        pcLog("sdlgpu: GPU profiling was asked for, but SDL_GPU has no timestamp queries: GPU times are not recorded in this backend (use the OpenGL build for them)");
+    }
+}
 void gfxTimerEnsureStamps(void) { }
 void gfxTimerBegin(int slot) { (void)slot; }
 void gfxTimerStamp(int slot, int index) { (void)slot; (void)index; }

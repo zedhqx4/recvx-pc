@@ -599,3 +599,12 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Cambio: `post.frag` ahora lee solo `vUv` (la misma `TEXCOORD0` que escribe `fullscreen.vert`). La coordenada de la textura es `vUv` (0..1 por el viewport) y el pixel de ventana para el dither se reconstruye
   como `floor(origen + vUv * tamano)`, con la fila contada desde arriba y luego invertida como antes, asi que el patron Bayer es el mismo. En Vulkan el resultado debe ser identico; hay que mirarlo igualmente.
 - Comprobado aqui: el HLSL generado ya solo tiene `float2 vUv : TEXCOORD0` como entrada. Sintaxis sin avisos. No ejecutado ni en Vulkan ni en D3D12.
+
+### 0.9.351 - SDL_GPU: temporizadores de GPU y `cull_back` (cierre de pendientes)
+- Temporizadores de GPU: NO son posibles con SDL_GPU 3.4.18. Su API tiene vallas (`SDL_QueryGPUFence`) pero ninguna consulta de marcas de tiempo, asi que no hay de donde leer tiempo de GPU. Una aproximacion con vallas
+  dependeria de cuando la CPU las lee (una vez por cuadro, ~33 ms de resolucion) y no valdria nada, asi que no se hizo. `gfxTimerAvailable` sigue devolviendo 0 y el nucleo no registra tiempos de GPU. Cambio:
+  con el perfilado activado (`profile_game` / `perf_log`) el backend lo dice una vez en el log para que las columnas de GPU vacias no confundan. Para tiempos de GPU, usar el backend OpenGL. Los otros backends no cambian.
+- `cull_back`: en esta rama el juego nunca lo activa (`ps2_dummy.c` pone `cull_backfaces = 0`; solo el arnes de OpenGL lo prueba con `s.cull_backfaces = i == 4`). Los experimentos de backface culling estan en otras ramas
+  (`fix/jail-bars`, `experiment/backface-culling`) y no se han fusionado. Sentido de las caras: el backend GL nunca llama a `glFrontFace` (antihorario por defecto) y el de SDL_GPU usa `COUNTER_CLOCKWISE`; en el codigo de
+  SDL la vista de Vulkan se voltea "for consistency with other backends", asi que la NDC es y-arriba y antihorario significa lo mismo que en GL; D3D12 mapea a `FrontCounterClockwise = TRUE`. Es una comprobacion
+  por lectura del codigo, no con una imagen: si algun dia se activa el culling, mirar una captura.
