@@ -150,7 +150,7 @@ jobs:
             -DSDL_LIBUDEV=ON \
             -DSDL_DBUS=ON \
             -DSDL_IBUS=ON \
-            -DSDL_LIBURING=OFF \
+            -DSDL_LIBURING=OFF
 
           SDL_CONFIG="$(find "$BUILD" -name SDL_build_config.h -print -quit)"
           if [[ -z "$SDL_CONFIG" ]]; then
