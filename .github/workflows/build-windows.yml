@@ -105,8 +105,10 @@ jobs:
         run: |
           $dir = Join-Path $env:GITHUB_WORKSPACE 'build_pc'
           $exe = Join-Path $dir 'recvx.exe'
+          $ini = Join-Path $dir 'recvx.ini'
           $log = Join-Path $dir 'recvx.log'
-          Remove-Item $log -Force -ErrorAction SilentlyContinue
+          Remove-Item $ini, $log -Force -ErrorAction SilentlyContinue
+          Set-Content -Path $ini -Value 'log=1' -Encoding ascii
 
           # The runner has no game disc, so the app may stop at the setup prompt.
           # Verify startup reaches SDL, creates an OpenGL context, and record any earlier failure.
