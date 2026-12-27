@@ -256,94 +256,6 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
 
         snprintf(read_f_name, sizeof(read_f_name), "\\%s;1", normalized_file_name);
         pcOsStartupLog("gdFsInit: calling sceCdSearchFile");
-
-        while (sceCdSearchFile(&file_data, read_f_name) == 0)
-        {
-            pcOsStartupLog("gdFsInit: sceCdSearchFile returned 0; retrying");
-            int loop;
-
-            for (loop = 0; loop < 20; loop++)
-            {
-                /* PC: no delay padding */
-                /* PC: no delay padding */
-                /* PC: no delay padding */
-                /* PC: no delay padding */
-            }
-
-            printf("found_serach %s\\n", read_f_name);
-        }
-
-        if (dvd_image_data[i].link_file != 0) 
-            {
-                __gdfs_dir_ent[file_count].fad = file_data.lsn;
-                
-                __gdfs_dir_ent[file_count].fsize = file_data.size;
-                
-                __gdfs_dir_ent[file_count].flag = 0;
-                
-                __gdfs_dir_ent[file_count].sid = 0;
-                
-                sprintf((char*)__gdfs_dir_ent[file_count].fname, "%s", normalized_file_name);
-                
-                file_count++;
-                
-                do 
-                {
-                    while (sceCdRead(file_data.lsn, 1, &local_sector_buffer, &file_read_mode) == 0) 
-                    {
-                        int loop;
-                        
-                        for (loop = 0; loop < 20; loop++) 
-                        {
-                            /* PC: no delay padding */
-                            /* PC: no delay padding */
-                            /* PC: no delay padding */
-                            /* PC: no delay padding */
-                        }
-                    }
-                    
-                    sceCdSync(0);
-                } while (sceCdGetError() != 0);
-                
-                link_file_max = ((int*)local_sector_buffer)[1];
-                
-                sector_top = ((int*)local_sector_buffer)[2] / 2048; 
-                
-                for (j = 0; j < link_file_max; j++) 
-                {
-                    file_size = ((int*)local_sector_buffer)[(j * 2) + 3]; // fuck knows
-                    sector_size = (file_size + 2047) / 2048;
-                    
-                    __gdfs_dir_ent[file_count].fad = file_data.lsn + sector_top;
-                    
-                    __gdfs_dir_ent[file_count].fsize = file_size;
-                    
-                    __gdfs_dir_ent[file_count].flag = 0;
-                    
-                    __gdfs_dir_ent[file_count].sid = i;
-                    
-                    sprintf((char*)__gdfs_dir_ent[file_count].fname, "%s", dvd_image_data[i].link_file[j]);
-                    
-                    sector_top += sector_size;
-                    
-                    file_count++;
-                }
-            }
-            else
-            {
-                __gdfs_dir_ent[file_count].fad = file_data.lsn;
-                
-                __gdfs_dir_ent[file_count].fsize = file_data.size;
-                
-                __gdfs_dir_ent[file_count].flag = 0;
-                
-                __gdfs_dir_ent[file_count].sid = 0; 
-                
-                sprintf((char*)__gdfs_dir_ent[file_count].fname, "%s", normalized_file_name);
-                
-                file_count++;
-            }
-        }
         
         while (sceCdSearchFile(&file_data, read_f_name) == 0)
         {
@@ -427,7 +339,7 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
             
             __gdfs_dir_ent[file_count].sid = 0; 
             
-            sprintf((char*)__gdfs_dir_ent[file_count].fname, "%s", dvd_image_data[i].file_name);
+            sprintf((char*)__gdfs_dir_ent[file_count].fname, "%s", normalized_file_name);
             
             file_count++;
         }
