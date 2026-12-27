@@ -3,6 +3,7 @@
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_errs.h"
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_fcch.h"
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_fini.h"
+#include <stdint.h>
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_stmc.h"
 
 //#include <string.h>
@@ -106,9 +107,9 @@ Sint32 ADXF_LoadPartitionNw(Sint32 ptid, Char8 *fname, void *dir, void *ptinfo)
         
         ((ADXF_PTINFO*)ptinfo)->curdir = dir;
         
-        wrk32 = (Sint8*)(((Uint32)work + ADXF_DEF_DMA_ALIGN) & ~0x3F);
+        wrk32 = (Sint8*)(((uintptr_t)work + ADXF_DEF_DMA_ALIGN) & ~(uintptr_t)0x3F);
 
-        buf = (Sint32*)(((Uint32)work + ADXF_DEF_DMA_ALIGN) & ~0x3F);
+        buf = (Sint32*)(((uintptr_t)work + ADXF_DEF_DMA_ALIGN) & ~(uintptr_t)0x3F);
         
         rqsct = ADXF_ReadNw32(adxf_ldptnw_hn, 1, buf);
         
@@ -332,7 +333,7 @@ ADXF ADXF_Open(Char8 *fname, void *atr)
 {
     ADXF adxf;
 
-    adxf_SetCmdHstry(1, 0, (Sint32)fname, (Sint32)atr, -1);
+    adxf_SetCmdHstry(1, 0, (Sint32)(uintptr_t)fname, (Sint32)(uintptr_t)atr, -1);
     
     ADXCRS_Lock();
     
@@ -347,7 +348,7 @@ ADXF ADXF_Open(Char8 *fname, void *atr)
     
     ADXCRS_Unlock();
     
-    adxf_SetCmdHstry(1, 1, (Sint32)fname, (Sint32)atr, -1);
+    adxf_SetCmdHstry(1, 1, (Sint32)(uintptr_t)fname, (Sint32)(uintptr_t)atr, -1);
     
     return adxf;
 }
@@ -427,7 +428,7 @@ void adxf_CloseSjStm(ADXF adxf)
 // 100% matching!
 void ADXF_Close(ADXF adxf)
 {
-    adxf_SetCmdHstry(3, 0, (Sint32)adxf, -1, -1);
+    adxf_SetCmdHstry(3, 0, (Sint32)(uintptr_t)adxf, -1, -1);
     
     if (adxf != NULL) 
     {
@@ -447,7 +448,7 @@ void ADXF_Close(ADXF adxf)
         
         ADXCRS_Unlock();
         
-        adxf_SetCmdHstry(3, 1, (Sint32)adxf, -1, -1);
+        adxf_SetCmdHstry(3, 1, (Sint32)(uintptr_t)adxf, -1, -1);
     }
 }
 
@@ -516,7 +517,7 @@ Sint32 ADXF_ReadNw32(ADXF adxf, Sint32 nsct, void *buf)
 
     adxf_tcnt[0] = getRcnt0CountShort();
     
-    adxf_SetCmdHstry(4, 0, (Sint32)adxf, nsct, (Sint32)buf);
+    adxf_SetCmdHstry(4, 0, (Sint32)(uintptr_t)adxf, nsct, (Sint32)(uintptr_t)buf);
     
     adxf_tcnt[1] = getRcnt0CountShort();
     
@@ -607,7 +608,7 @@ Sint32 ADXF_ReadNw32(ADXF adxf, Sint32 nsct, void *buf)
             
             ADXCRS_Unlock(); 
             
-            adxf_SetCmdHstry(4, 1, (Sint32)adxf, nsct, (Sint32)buf); 
+            adxf_SetCmdHstry(4, 1, (Sint32)(uintptr_t)adxf, nsct, (Sint32)(uintptr_t)buf); 
             
             adxf_tcnt[7] = getRcnt0CountShort();
             
@@ -624,7 +625,7 @@ Sint32 ADXF_Stop(ADXF adxf)
 {
     Sint32 rdsct;
     
-    adxf_SetCmdHstry(5, 0, (Sint32)adxf, -1, -1);
+    adxf_SetCmdHstry(5, 0, (Sint32)(uintptr_t)adxf, -1, -1);
     
     if (adxf == NULL)
     {
@@ -662,7 +663,7 @@ Sint32 ADXF_Stop(ADXF adxf)
             
             ADXCRS_Unlock();
             
-            adxf_SetCmdHstry(5, 1, (Sint32)adxf, -1, -1);
+            adxf_SetCmdHstry(5, 1, (Sint32)(uintptr_t)adxf, -1, -1);
             
             return adxf->skpos;
         }
