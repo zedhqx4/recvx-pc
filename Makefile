@@ -71,7 +71,7 @@ ifeq ($(ARCH),i386)
 CFLAGS += -w
 else
 # Surface the ABI conversion diagnostics that matter during the 64-bit port.
-CFLAGS += -DPC_NATIVE_LONG \
+CFLAGS += -DPC_NATIVE_LONG -fno-pie \
 	-Werror=pointer-to-int-cast \
 	-Werror=int-to-pointer-cast \
 	-Wno-error=implicit-function-declaration \
@@ -80,6 +80,9 @@ CFLAGS += -DPC_NATIVE_LONG \
 	-Wno-error=return-type
 endif
 LDFLAGS += $(ARCH_FLAG)
+ifeq ($(ARCH),x86_64)
+LDFLAGS += -no-pie
+endif
 
 GAME_SOURCES := $(sort \
 	$(wildcard src/ps2/veronica/prog/*.c) \

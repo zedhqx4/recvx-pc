@@ -202,6 +202,7 @@ jobs:
           test -x build_pc/linux/x86_64/recvx
           file build_pc/linux/x86_64/recvx
           readelf -h build_pc/linux/x86_64/recvx | grep -q 'Advanced Micro Devices X86-64'
+          readelf -h build_pc/linux/x86_64/recvx | grep -q 'Type:.*EXEC'
 
       - name: Package OpenGL executable with SDL3 runtime
         shell: bash
@@ -232,6 +233,7 @@ jobs:
           test -x build_pc/linux/x86_64/recvx_sdlgpu
           file build_pc/linux/x86_64/recvx_sdlgpu
           readelf -h build_pc/linux/x86_64/recvx_sdlgpu | grep -q 'Advanced Micro Devices X86-64'
+          readelf -h build_pc/linux/x86_64/recvx_sdlgpu | grep -q 'Type:.*EXEC'
 
       - name: Package SDL_GPU executable with SDL3 runtime
         shell: bash
