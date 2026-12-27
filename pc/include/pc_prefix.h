@@ -21,6 +21,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <setjmp.h>
+#include <wchar.h>  /* glibc's extern-inline wchar functions need __gnu_inline before legacy attribute shims */
 
 #ifndef _WIN32
 #include "pc_compat.h"   /* MSVC CRT names (_stricmp, _mkdir, _stat, _findfirst...) over POSIX; before the macros below */
