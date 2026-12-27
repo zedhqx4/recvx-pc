@@ -47,7 +47,7 @@ jobs:
             libgl-dev:i386 libegl-dev:i386 libgles-dev:i386 libvulkan-dev:i386 \
             libwayland-dev:i386 libxkbcommon-dev:i386 libdecor-0-dev:i386 wayland-protocols libwayland-bin \
             libdrm-dev:i386 libgbm-dev:i386 \
-            libasound2-dev:i386 libpulse-dev:i386 libpipewire-0.3-dev:i386 libjack-jackd2-dev:i386 libsndio-dev:i386 \
+            libasound2-dev:i386 libpulse0:i386 libpulse-dev:amd64 libpipewire-0.3-dev:i386 libjack-jackd2-dev:i386 libsndio-dev:i386 \
             libdbus-1-dev:i386 \
             libudev-dev:i386 libusb-1.0-0-dev:i386 libfribidi-dev:i386 libthai-dev:i386
 
@@ -75,7 +75,7 @@ jobs:
           test -n "$SDL_HEADER"
           SDL_SOURCE="${SDL_HEADER%/include/SDL3/SDL.h}"
           test -f "$SDL_SOURCE/CMakeLists.txt"
-          export PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig
+          export PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig
           cmake -S "$SDL_SOURCE" -B "$BUILD" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_FLAGS=-m32 \
