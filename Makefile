@@ -1,7 +1,7 @@
 # Native Linux build of the PC port.
 # ARCH=i386 preserves the existing 32-bit build; ARCH=x86_64 enables the native LP64 build.
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
-ARCH ?= i386  # Preserve existing callers; x86-64 branch builds pass ARCH=x86_64 explicitly.
+ARCH ?= x86_64
 BACKEND ?= gl
 ifeq ($(origin CC),default)
 CC := gcc
