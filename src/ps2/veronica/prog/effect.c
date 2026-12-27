@@ -87,7 +87,7 @@ void bhInitEffect()
     
     sys->ef_tlist.nbTexture = 0;
     
-    sys->ef_ct = bhSetMemPvpTexture(&sys->ef_tlist, (unsigned char*)(((int)dp + 31) & ~0x1F), 0);
+    sys->ef_ct = bhSetMemPvpTexture(&sys->ef_tlist, (unsigned char*)(((uintptr_t)dp + 31u) & ~(uintptr_t)0x1F), 0);
     
     sys->ef_tlist.nbTexture = sys->ef_ct;
     
@@ -105,7 +105,7 @@ void bhInitEffect()
     
     for (i = 0; i < 30; i++) 
     {
-        sys->ef_pbkb[i] = *(unsigned char*)(sys->ef_tlist.textures[sys->ef_tn[i]].texaddr + 4);
+        sys->ef_pbkb[i] = PC_GUEST_PTR(unsigned char, sys->ef_tlist.textures[sys->ef_tn[i]].texaddr)[4];
     } 
     
     sys->ss_flg |= 0x40;
@@ -136,7 +136,7 @@ void bhSetFontTexture(void* datp)
             }                          
         }                              
         
-        dp = (unsigned char*)(((int)dp + 31) & ~0x1F);
+        dp = (unsigned char*)(((uintptr_t)dp + 31u) & ~(uintptr_t)0x1F);
         
         sys->ef_tlist.textures = sys->ef_tex;                  
         sys->ef_tlist.nbTexture = 0;                                        
@@ -210,11 +210,11 @@ int bhPushEffectWork()
     unsigned int pssz;
     int nb; // not from the debugging symbols
 
-    pssz = ((int)&sys->ob_nlgn - (int)&sys->ef_poln) + 0x9C000; 
+    pssz = (unsigned int)((unsigned char*)&sys->ob_nlgn - (unsigned char*)&sys->ef_poln) + 0x9C000u;
     
-    sys->ef_psp = (unsigned char*)((unsigned int)(sys->memp + 3) & ~0x3);
+    sys->ef_psp = (unsigned char*)(((uintptr_t)sys->memp + 3u) & ~(uintptr_t)0x3);
 
-    if ((unsigned int)&sys->ef_psp[pssz] >= (unsigned int)sys->endp)
+    if ((uintptr_t)&sys->ef_psp[pssz] >= (uintptr_t)sys->endp)
     {
         sys->ef_psp = NULL;
         
@@ -223,7 +223,7 @@ int bhPushEffectWork()
     
     njMemCopy4(sys->ef_psp, eff, 0x27000);
     
-    nb = (int)&sys->ob_nlgn - (int)&sys->ef_poln;
+    nb = (int)((unsigned char*)&sys->ob_nlgn - (unsigned char*)&sys->ef_poln);
     
     njMemCopy4(sys->ef_psp + 0x9C000, &sys->ef_poln, (unsigned int)nb / 4);
     
@@ -239,7 +239,7 @@ void bhPopEffectWork()
     {
         njMemCopy4(eff, sys->ef_psp, 0x27000);
         
-        nb = (int)&sys->ob_nlgn - (int)&sys->ef_poln;
+        nb = (int)((unsigned char*)&sys->ob_nlgn - (unsigned char*)&sys->ef_poln);
         
         njMemCopy4(&sys->ef_poln, sys->ef_psp + 0x9C000, (unsigned int)nb / 4);
     }
@@ -264,7 +264,7 @@ unsigned int bhGetGidx(O_WRK* op)
         tnp = &tlp->textures[op->tex_id + op->ani_ct];
     }
     
-    return ((NJS_TEXMEMLIST*)tnp->texaddr)->globalIndex;
+    return PC_GUEST_PTR(NJS_TEXMEMLIST, tnp->texaddr)->globalIndex;
 }
 
 // 100% matching! 
@@ -960,7 +960,7 @@ void bhDrawPolEffect(unsigned int* owp, int ct)
     { 
         njPushMatrixEx();
         
-        op = (O_WRK*)*owp++;
+        op = PC_GUEST_PTR(O_WRK, *owp++);
         
         if (((op->flg & 0x1000000)) || ((op->stflg & 0x1000000)) || (((sys->gm_flg & 0x4000)) && ((op->mdflg & 0x40))))
         {
@@ -1042,7 +1042,7 @@ void bhDrawMdfEffect(unsigned int* owp, int ct)
     { 
         njPushMatrixEx();
         
-        op = (O_WRK*)*owp++;
+        op = PC_GUEST_PTR(O_WRK, *owp++);
         
         if (((op->flg & 0x1000000)) || ((op->stflg & 0x1000000)) || (((sys->gm_flg & 0x4000)) && ((op->mdflg & 0x40))))
         {
@@ -1109,7 +1109,7 @@ void bhDrawLinEffect(unsigned int* owp, int ct)
     {
         njPushMatrixEx();
         
-        op = (O_WRK*)*owp++;
+        op = PC_GUEST_PTR(O_WRK, *owp++);
         
         if (((op->flg & 0x1000000)) || ((op->stflg & 0x1000000)) || (((sys->gm_flg & 0x4000)) && ((op->mdflg & 0x40))))
         {
@@ -1176,7 +1176,7 @@ void bhDrawNtxEffect3D(unsigned int* owp, int ct)
     {
         njPushMatrixEx();
         
-        op = (O_WRK*)*owp++;
+        op = PC_GUEST_PTR(O_WRK, *owp++);
         
         if (((op->flg & 0x1000000)) || ((op->stflg & 0x1000000)) || (((sys->gm_flg & 0x4000)) && ((op->mdflg & 0x40))))
         {
@@ -1296,7 +1296,7 @@ void bhDrawTrsEffect3D(unsigned int* owp, int ct)
     {
         njPushMatrixEx();
         
-        op = (O_WRK*)*owp++;
+        op = PC_GUEST_PTR(O_WRK, *owp++);
         
         if ((((op->flg & 0x1000000)) || ((op->stflg & 0x1000000)) || (op->tex_id < 0)) || (((sys->gm_flg & 0x4000)) && ((op->mdflg & 0x40)))
         || ((!(sys->sp_flg & 0x8)) && ((op->id == 9) && (op->type == 2)) && ((plp->stflg & 0x1000000)))
@@ -1439,7 +1439,7 @@ void bhDrawOpqEffect3D(unsigned int* owp, int ct)
     {
         njPushMatrixEx();
         
-        op = (O_WRK*)*owp++;
+        op = PC_GUEST_PTR(O_WRK, *owp++);
         
         if ((((op->flg & 0x1000000)) || ((op->stflg & 0x1000000)) || (op->tex_id < 0)) || (((sys->gm_flg & 0x4000)) && ((op->mdflg & 0x40)))) 
         {
@@ -1576,7 +1576,7 @@ void bhDrawThlEffect3D(unsigned int* owp, int ct)
     {
         njPushMatrixEx();
         
-        op = (O_WRK*)*owp++;
+        op = PC_GUEST_PTR(O_WRK, *owp++);
         
         if ((((op->flg & 0x1000000)) || ((op->stflg & 0x1000000)) || (op->tex_id < 0)) || (((sys->gm_flg & 0x4000)) && ((op->mdflg & 0x40)))) 
         {
@@ -1731,7 +1731,7 @@ void bhDrawNtxEffect2D(unsigned int* owp, int ct)
     
     while (ct--) 
     {
-        op = (O_WRK*)*owp++;
+        op = PC_GUEST_PTR(O_WRK, *owp++);
         
         if (((!(op->flg & 0x1000000)) && (!(op->stflg & 0x1000000))) && ((!(sys->gm_flg & 0x4000)) || (!(op->mdflg & 0x40)))) 
         {
@@ -1747,7 +1747,7 @@ void bhDrawTrsEffect2D(unsigned int* owp, int ct)
     
     while (ct--) 
     {
-        op = (O_WRK*)*owp++;
+        op = PC_GUEST_PTR(O_WRK, *owp++);
         
         if (((!(op->flg & 0x1000000)) && (!(op->stflg & 0x1000000)) && (op->tex_id >= 0)) && ((!(sys->gm_flg & 0x4000)) || (!(op->mdflg & 0x40))))  
         {

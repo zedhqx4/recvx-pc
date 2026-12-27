@@ -9,6 +9,14 @@
 
 /* C runtime headers first: they must see the host's own "long" */
 #include <stdint.h>
+
+/*
+ * PS2 resource fields and work lists store 32-bit guest addresses. On LP64,
+ * convert those values explicitly instead of casting them through int.
+ */
+#ifndef PC_GUEST_PTR
+#define PC_GUEST_PTR(type, address) ((type*)(uintptr_t)(uint32_t)(address))
+#endif
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
