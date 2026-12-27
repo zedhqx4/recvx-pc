@@ -15,6 +15,8 @@
 #include "pc_platform.h"
 #include "pc_audio.h"
 
+extern void pcOsStartupLog(const char* message);
+
 #define MAX_RNA 8
 
 typedef struct {
@@ -83,8 +85,11 @@ ADXRNA ADXRNA_Create(SJ* sj, Sint32 maxnch)
                 r->sj[ch] = sj[ch];
             }
 
+            pcOsStartupLog("ADXRNA_Create: before pcAudioOpenVoice");
             r->voice = pcAudioOpenVoice();
+            pcOsStartupLog((r->voice >= 0) ? "ADXRNA_Create: audio voice allocated" : "ADXRNA_Create: audio voice allocation failed");
             pcAudioSetVoiceLabel(r->voice, "adx");
+            pcOsStartupLog("ADXRNA_Create: voice labeled");
 
             return r;
         }

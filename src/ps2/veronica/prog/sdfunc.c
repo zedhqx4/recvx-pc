@@ -18,6 +18,8 @@
 #include "../../../ps2/veronica/prog/vibman.h"
 #include "../../../ps2/veronica/prog/main.h"
 
+extern void pcOsStartupLog(const char* message);
+
 //#include <string.h>
 
 #include <mathf.h>
@@ -266,6 +268,7 @@ void ExitSofdecSystem()
 void InitSoundProgram()
 {
     int i;
+    int mount_result;
 
     switch (GetBootDiscId()) 
     {                         
@@ -305,19 +308,29 @@ void InitSoundProgram()
     
     SoundInitLevel = 3;
     
+    pcOsStartupLog("InitSoundProgram: before InitAdx");
     InitAdx();
-    
+    pcOsStartupLog("InitSoundProgram: after InitAdx");
+
+    pcOsStartupLog("InitSoundProgram: before RegistAdxStreamEx");
     RegistAdxStreamEx(2, 4, (ADX_WORK*)AdxDef);
-    
-    if (MountSoundAfs() != 0) 
+    pcOsStartupLog("InitSoundProgram: after RegistAdxStreamEx");
+
+    pcOsStartupLog("InitSoundProgram: before MountSoundAfs");
+    mount_result = MountSoundAfs();
+    pcOsStartupLog((mount_result == 0) ? "InitSoundProgram: MountSoundAfs succeeded" : "InitSoundProgram: MountSoundAfs failed");
+    if (mount_result != 0)
     {
         ExitApplication();
     }
+    pcOsStartupLog("InitSoundProgram: after MountSoundAfs");
     
     SoundInitLevel = 4;
     
+    pcOsStartupLog("InitSoundProgram: before InitReadKeyEx");
     InitReadKeyEx(1);
-    
+    pcOsStartupLog("InitSoundProgram: after InitReadKeyEx");
+
     SetRepeatKeyTimer(5, 2);
     
     InitVibrationUnit();
@@ -330,9 +343,12 @@ void InitSoundProgram()
     
     memset(&SoundCommand, 0, sizeof(SND_CMD));
     
+    pcOsStartupLog("InitSoundProgram: before InitAdvSystem");
     InitAdvSystem();
-    
+    pcOsStartupLog("InitSoundProgram: after InitAdvSystem");
+
     SoundInitLevel = -1;
+    pcOsStartupLog("InitSoundProgram: complete");
 }
 
 // 100% matching!

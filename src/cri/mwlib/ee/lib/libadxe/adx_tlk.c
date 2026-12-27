@@ -13,6 +13,8 @@
 #include "../../../cri/mwlib/ee/lib/libadxe/sjr_clt.h"
 
 #include <stdio.h>
+
+extern void pcOsStartupLog(const char* message);
 void pcAdxRnaReset(ADXRNA rna);
 //#include <string.h>
 
@@ -44,9 +46,17 @@ ADXT ADXT_Create(Sint32 maxnch, void *work, Sint32 worksize)
 	Sint8 *wk64;
 	Sint32 wk64size;
     
+    pcOsStartupLog("ADXT_Create: entered");
     wk64 = (Sint8*)(((Uint32)work + (ADXT_MIN_BUFDATA - 1)) & ~(ADXT_MIN_BUFDATA - 1));
-    
+
     wk64size = worksize - ((Sint32)wk64 - (Sint32)work);
+    {
+        char startup_message[160];
+        snprintf(startup_message, sizeof(startup_message),
+                 "ADXT_Create: maxnch=%d work=%p aligned=%p size=%d aligned_size=%d",
+                 maxnch, work, (void*)wk64, worksize, wk64size);
+        pcOsStartupLog(startup_message);
+    }
 
     for (no = 0; no < ADXT_MAX_OBJ; no++) 
     {
@@ -77,8 +87,10 @@ ADXT ADXT_Create(Sint32 maxnch, void *work, Sint32 worksize)
    
     adxt->ibuflen = (((wk64size - ADXT_CALC_OBUFSIZE(maxnch)) - ADXT_IBUF_XLEN) / 2048) * 2048;
 
+    pcOsStartupLog("ADXT_Create: before input stream SJRBF_Create");
     adxt->sji = NULL;
-    adxt->sjf = SJRBF_Create(adxt->ibuf, adxt->ibuflen, adxt->ibufxlen); 
+    adxt->sjf = SJRBF_Create(adxt->ibuf, adxt->ibuflen, adxt->ibufxlen);
+    pcOsStartupLog((adxt->sjf != NULL) ? "ADXT_Create: input stream created" : "ADXT_Create: input stream creation failed"); 
 
     if (adxt->sjf == NULL)
     {
@@ -87,9 +99,11 @@ ADXT ADXT_Create(Sint32 maxnch, void *work, Sint32 worksize)
         return NULL;
     }
 
-    for (i = 0; i < maxnch; i++) 
+    for (i = 0; i < maxnch; i++)
     {
+        pcOsStartupLog((i == 0) ? "ADXT_Create: before output stream 0" : "ADXT_Create: before output stream 1");
         adxt->sjo[i] = SJRBF_Create((Sint8*)(adxt->obuf + (adxt->obufdist * i)), adxt->obufsize * 2, (adxt->obufdist - adxt->obufsize) * 2);
+        pcOsStartupLog((adxt->sjo[i] != NULL) ? "ADXT_Create: output stream created" : "ADXT_Create: output stream creation failed");
 
         if (adxt->sjo[i] == NULL) 
         {
@@ -99,7 +113,9 @@ ADXT ADXT_Create(Sint32 maxnch, void *work, Sint32 worksize)
         }
     }
 
+    pcOsStartupLog("ADXT_Create: before ADXSJD_Create");
     adxt->sjd = ADXSJD_Create(adxt->sjf, maxnch, adxt->sjo);
+    pcOsStartupLog((adxt->sjd != NULL) ? "ADXT_Create: ADXSJD_Create succeeded" : "ADXT_Create: ADXSJD_Create returned NULL");
 
     if (adxt->sjd == NULL) 
     {
@@ -108,7 +124,9 @@ ADXT ADXT_Create(Sint32 maxnch, void *work, Sint32 worksize)
         return NULL;
     }
 
+    pcOsStartupLog("ADXT_Create: before ADXRNA_Create");
     adxt->rna = ADXRNA_Create(adxt->sjo, maxnch);
+    pcOsStartupLog((adxt->rna != NULL) ? "ADXT_Create: ADXRNA_Create succeeded" : "ADXT_Create: ADXRNA_Create returned NULL");
 
     if (adxt->rna == NULL)
     {
@@ -117,7 +135,9 @@ ADXT ADXT_Create(Sint32 maxnch, void *work, Sint32 worksize)
         return NULL;
     }
 
+    pcOsStartupLog("ADXT_Create: before LSC_Create");
     adxt->lsc = LSC_Create(adxt->sjf);
+    pcOsStartupLog((adxt->lsc != NULL) ? "ADXT_Create: LSC_Create succeeded" : "ADXT_Create: LSC_Create returned NULL");
 
     if (adxt->lsc == NULL) 
     {
@@ -163,7 +183,8 @@ ADXT ADXT_Create(Sint32 maxnch, void *work, Sint32 worksize)
     adxt->lnkflg = 1;
     
     adxt->used = TRUE;
-    
+
+    pcOsStartupLog("ADXT_Create: complete");
     return adxt;
 }
 
