@@ -1,6 +1,8 @@
 #ifndef _OVERRIDE_ADXT_H_
 #define _OVERRIDE_ADXT_H_
 
+#include <stdint.h>
+
 /* The purpose of this file is to properly define the ADXSJD struct, since the cri_adxt header defines an opaque handle for it. */
 
 /* adx_xpnd structs */

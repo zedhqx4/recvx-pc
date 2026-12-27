@@ -1,6 +1,16 @@
 #include "../../../ps2/veronica/prog/ps2_sg_maloc.h"
 
-unsigned char Ps2_malloc_mem[13422592] __attribute__((aligned(64)));
+#if defined(PC_ABI_LP64)
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#define PS2_MALLOC_MEM_SIZE 13422592u
+unsigned char* Ps2_malloc_mem;
+#else
+#define PS2_MALLOC_MEM_SIZE 13422592u
+unsigned char Ps2_malloc_mem[PS2_MALLOC_MEM_SIZE] __attribute__((aligned(64)));
+#endif
 HM* Ps2_malloc_p;
 unsigned int __free_malloc_size;
 unsigned int __max_malloc_size;
@@ -85,14 +95,48 @@ label:
 // 100% matching!
 Void syMallocFinish(Void)
 {
-
+#if defined(PC_ABI_LP64)
+    if (Ps2_malloc_mem != NULL)
+    {
+        munmap(Ps2_malloc_mem, PS2_MALLOC_MEM_SIZE);
+        Ps2_malloc_mem = NULL;
+    }
+    Ps2_malloc_p = NULL;
+#endif
 }
 
 // 100% matching!
 Void syMallocInit(Void *heap, Uint32 size)
 {
+#if defined(PC_ABI_LP64)
+    if (Ps2_malloc_mem == NULL)
+    {
+        void* mem = mmap(NULL, PS2_MALLOC_MEM_SIZE, PROT_READ | PROT_WRITE,
+                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
+        uintptr_t base;
+
+        if (mem == MAP_FAILED)
+        {
+            perror("RECVX: mmap 32-bit game heap");
+            abort();
+        }
+
+        base = (uintptr_t)mem;
+        if ((base > UINT32_MAX) || ((PS2_MALLOC_MEM_SIZE - 1u) > (UINT32_MAX - base)))
+        {
+            munmap(mem, PS2_MALLOC_MEM_SIZE);
+            fprintf(stderr, "RECVX: game heap was not allocated below 4 GiB\\n");
+            abort();
+        }
+
+        Ps2_malloc_mem = (unsigned char*)mem;
+    }
+    memset(Ps2_malloc_mem, 0, PS2_MALLOC_MEM_SIZE);
+    Ps2_malloc_p = (HM*)Ps2_malloc_mem;
+#else
     Ps2_malloc_p = (HM*)&Ps2_malloc_mem;
-    
+#endif
+
     Ps2_malloc_p->Use_size = 0;
     Ps2_malloc_p->Total_size = 13422528;
     
