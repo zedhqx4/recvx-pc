@@ -95,8 +95,8 @@ SOURCES := $(GAME_SOURCES) $(PC_SOURCES)
 OBJECTS := $(patsubst %.c,$(OBJDIR)/%.o,$(SOURCES))
 DEPFILES := $(OBJECTS:.o=.d)
 
-# In the 32-bit build, game/decompilation files emulate the EE's 64-bit long.
-# Native platform files must retain the host's 32-bit long.
+# In ILP32, game/decompilation files emulate the EE's 64-bit long while platform units use native long.
+# In LP64, every translation unit uses the host's native 64-bit long.
 PC_NATIVE_LONG_SOURCES := \
 	pc/src/pc_os_win32.c pc/src/pc_os_posix.c \
 	pc/src/pc_platform.c pc/src/pc_audio.c pc/src/pc_kernel.c \
