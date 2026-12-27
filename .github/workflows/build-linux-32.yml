@@ -45,7 +45,8 @@ jobs:
             libdrm-dev:i386 libgbm-dev:i386 \
             libasound2-dev:i386 libpulse0:i386 libpulse-dev:amd64 libpipewire-0.3-dev:i386 libjack-jackd2-dev:i386 libsndio-dev:i386 \
             libdbus-1-dev:i386 \
-            libudev-dev:i386 libusb-1.0-0-dev:i386 libfribidi-dev:i386 libthai-dev:i386
+            libudev-dev:i386 libusb-1.0-0-dev:i386 libfribidi-dev:i386 libthai-dev:i386 \\
+            libibus-1.0-dev:i386 liburing-dev:i386
 
       - name: Initialize source submodules
         run: |
@@ -149,8 +150,8 @@ jobs:
             -DSDL_VIRTUAL_JOYSTICK=ON \
             -DSDL_LIBUDEV=ON \
             -DSDL_DBUS=ON \
-            -DSDL_IBUS=OFF \
-            -DSDL_LIBURING=OFF
+            -DSDL_IBUS=ON \
+            -DSDL_LIBURING=ON
 
           SDL_CONFIG="$(find "$BUILD" -name SDL_build_config.h -print -quit)"
           if [[ -z "$SDL_CONFIG" ]]; then
@@ -173,7 +174,10 @@ jobs:
             SDL_JOYSTICK_HIDAPI \
             SDL_LIBUSB_DYNAMIC \
             SDL_UDEV_DYNAMIC \
-            SDL_GPU_VULKAN
+            SDL_GPU_VULKAN \\
+            HAVE_DBUS_DBUS_H \\
+            HAVE_IBUS_IBUS_H \\
+            HAVE_LIBURING_H
           do
             if ! grep -Eq "^#define ${feature}([[:space:]]|$)" "$SDL_CONFIG"; then
               echo "Required SDL3 feature was not built: ${feature}"
