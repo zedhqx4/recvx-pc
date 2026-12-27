@@ -229,8 +229,11 @@ On Arch Linux, enable the official `multilib` repository and install the compile
 and 32-bit runtime libraries:
 
 ```bash
-sudo pacman -S --needed base-devel pkgconf sdl3 lib32-sdl3 lib32-gcc-libs
+sudo pacman -S --needed base-devel pkgconf sdl3 lib32-glibc lib32-sdl3
 ```
+
+
+The Multilib repository must be enabled in `/etc/pacman.conf`. The `lib32-sdl3` package supplies the i386 SDL3 library and pulls in the matching 32-bit C runtime and graphics/input libraries. For audio, also install the optional 32-bit backend that matches your system (for example `lib32-alsa-lib`, `lib32-pipewire`, or `lib32-libpulse`).
 
 Build the OpenGL version:
 
