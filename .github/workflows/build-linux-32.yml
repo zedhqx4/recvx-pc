@@ -46,7 +46,7 @@ jobs:
             libasound2-dev:i386 libpulse0:i386 libpulse-dev:amd64 libpipewire-0.3-dev:i386 libjack-jackd2-dev:i386 libsndio-dev:i386 \
             libdbus-1-dev:i386 \
             libudev-dev:i386 libusb-1.0-0-dev:i386 libfribidi-dev:i386 libthai-dev:i386 \
-            libibus-1.0-dev:i386 liburing-dev:i386
+            libibus-1.0-dev:i386 liburing-dev:amd64
 
       - name: Initialize source submodules
         run: |
