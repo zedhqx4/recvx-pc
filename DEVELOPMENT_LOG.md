@@ -727,3 +727,23 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Windows no se toca (el codigo nuevo esta bajo `__linux__` y `__i386__`). Compilan los dos backends sin errores; no se ha ejecutado.
 - Fusion con `optimizacion`: `linux/build-32` esta 60 commits por delante y 0 por detras, asi que seria un avance rapido sin conflictos.
   Toca 17 archivos de `src/` (compartidos con Windows); el build de Windows de esta rama ya fue probado por el usuario.
+
+### 0.9.356 - Parpadeo del menu de titulo en Linux (conversion float a unsigned)
+
+- Sintoma (Linux, GL y SDL_GPU): en el menu LOAD GAME / NEW GAME / OPTION la entrada seleccionada pulsa suavemente y, de pronto,
+  un solo frame sale en blanco total. Medido en una rafaga de 8 frames: 202, 201, 199, 197, 196, 194, **252**, 194 (brillo de LOAD
+  GAME); las otras dos entradas no cambian. El log con `burst_log_frames=8` lo confirma: el color del vertice de LOAD GAME va de
+  0.41 a 0.38 y en un frame salta a 0.50 (blanco). Siempre ocurre en el punto mas bajo del pulso (`FlushCount2 == -64`).
+- Causa: `FlushPlate` (adv.c) limita el contador con `FlushCount2 = -64.0f;` y enseguida calcula `(unsigned int)ap->FlushCount2 + 255`.
+  Convertir un float negativo a `unsigned int` es comportamiento indefinido en C. En gcc `-O2` el compilador propaga la constante
+  -64.0f hasta la conversion y la resuelve en tiempo de compilacion con saturacion a 0, asi que en ese frame el color sale
+  `0 + 255 = 255` (blanco) en vez de `-64 + 255 = 191`. En tiempo de ejecucion (y en MSVC) la conversion da el patron de bits de
+  -64 y el resultado es 191. Reproducido aparte con gcc `-m32`: `-O0` da `bfbfbf` y `-O2` da `ffffff` en ese tick.
+- Arreglo: `(unsigned int)(int)ap->FlushCount2` en los 10 sitios de adv.c que usan ese contador (el color base de la fuente y el
+  alfa de las entradas de los menus: `FlushPlate`, `DisplayGameModePlate`, `DisplayNewGamePlate` y otras pantallas). La conversion
+  intermedia a `int` esta definida para -64..0 y da exactamente el mismo valor que MSVC. Verificado con la replica: `bfbfbf` en el
+  punto bajo a `-O2`.
+- Busqueda del mismo patron en el resto del juego: variables float a las que se les asigna una constante negativa y que luego se
+  convierten a un tipo sin signo. El barrido encontro solo estos 10 sitios (la misma busqueda sobre el adv.c anterior da 10). No
+  cubre conversiones de negativos que no pasen por una constante, asi que no garantiza que no haya mas.
+- Windows no cambia: MSVC ya daba 191. Compilan los dos backends sin errores. No se ejecuto el juego aqui.
