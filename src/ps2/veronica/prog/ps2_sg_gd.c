@@ -1,6 +1,9 @@
 #include "../../../ps2/veronica/prog/ps2_sg_gd.h"
 #include "../../../ps2/veronica/prog/ps2_dvd_image.h"
 
+/* Native PC startup diagnostics; keep this decomp unit independent of PC headers. */
+extern void pcOsStartupLog(const char* message);
+
 //#include <string.h> /* ERROR: causes linker to fail */
 
 static GDFS_HANDLE* __file_handle __attribute__((aligned(64)));
@@ -216,12 +219,19 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
         __gdfs_dir_ent[i].fname[0] = 0; 
     }
     
+    pcOsStartupLog("gdFsInit: before sceCdDiskReady");
     sceCdDiskReady(0);
+    pcOsStartupLog("gdFsInit: after sceCdDiskReady");
     
     file_count = 0;
 
-    for (i = 0; i < dvd_image_data_max; i++) 
+    for (i = 0; i < dvd_image_data_max; i++)
     {
+        char startup_message[256];
+        snprintf(startup_message, sizeof(startup_message), "gdFsInit: disc entry %u/%u: %.180s",
+                 i + 1, dvd_image_data_max, dvd_image_data[i].file_name);
+        pcOsStartupLog(startup_message);
+
         for (j = 0; j < strlen(dvd_image_data[i].file_name); j++) 
         {
             if ((dvd_image_data[i].file_name[j] >= 'a') && (dvd_image_data[i].file_name[j] <= 'z')) 
@@ -234,8 +244,9 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
         
         sprintf(read_f_name, "%s%s;1", "\\", dvd_image_data[i].file_name);
         
-        while (sceCdSearchFile(&file_data, read_f_name) == 0) 
+        while (sceCdSearchFile(&file_data, read_f_name) == 0)
         {
+            pcOsStartupLog("gdFsInit: sceCdSearchFile returned 0; retrying");
             int loop;
             
             for (loop = 0; loop < 20; loop++) 
