@@ -798,7 +798,7 @@ void pcVideoInit(void)
     SDL_SetHint(SDL_HINT_HIDAPI_LIBUSB_GAMECUBE, "1");
 
     pcOsStartupLog("pcVideoInit: calling SDL_Init");
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO))
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
     {
         pcOsStartupLog("pcVideoInit: SDL_Init failed");
         pcPlatformFatal("SDL_Init failed: %s", SDL_GetError());
