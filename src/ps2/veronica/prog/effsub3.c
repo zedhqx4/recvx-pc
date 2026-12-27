@@ -18,6 +18,45 @@
 
 static unsigned int owk_scn_noG;
 
+#if defined(PC_ABI_LP64)
+typedef struct PC_RY_SHADOW_POINTERS
+{
+    NJS_POINT3* points[3];
+} PC_RY_SHADOW_POINTERS;
+
+static PC_RY_SHADOW_POINTERS ry_shadow_points[512];
+
+static int pcRyShadowIndex(const O_WRK* oP)
+{
+    uintptr_t base = (uintptr_t)&eff[0];
+    uintptr_t address = (uintptr_t)oP;
+    uintptr_t offset;
+
+    if (address < base)
+    {
+        return -1;
+    }
+
+    offset = address - base;
+    if ((offset >= sizeof(eff)) || ((offset % sizeof(eff[0])) != 0))
+    {
+        return -1;
+    }
+
+    return (int)(offset / sizeof(eff[0]));
+}
+
+static void pcClearRyShadowPointers(O_WRK* oP)
+{
+    int slot = pcRyShadowIndex(oP);
+
+    if (slot >= 0)
+    {
+        memset(&ry_shadow_points[slot], 0, sizeof(ry_shadow_points[slot]));
+    }
+}
+#endif
+
 static void (*FuncTbl[4])(O_WRK* oP) = 
 {
 	NULL,
@@ -76,6 +115,9 @@ static O_WRK* AllocOwork()
         if (!(oP->flg & 0x3))
         {
             npSetMemory((unsigned char*)oP, sizeof(*oP), 0);
+#if defined(PC_ABI_LP64)
+            pcClearRyShadowPointers(oP);
+#endif
             
             oP->flg = 0x2;
             
@@ -103,6 +145,9 @@ O_WRK* AllocOworkOne()
         if (!(oP->flg & 0x3))
         {
             npSetMemory((unsigned char*)oP, sizeof(*oP), 0);
+#if defined(PC_ABI_LP64)
+            pcClearRyShadowPointers(oP);
+#endif
             
             oP->flg = 0x2;
             
@@ -1641,6 +1686,9 @@ O_WRK* rySetShadow(BH_PWORK* ewP, int obj0, int obj1, int obj2, float off_a, flo
 {
 	O_WRK* oP;
     O_WORK* owP;
+#if defined(PC_ABI_LP64)
+    int shadow_slot;
+#endif
             
     oP = AllocOworkOne();
     
@@ -1671,9 +1719,22 @@ O_WRK* rySetShadow(BH_PWORK* ewP, int obj0, int obj1, int obj2, float off_a, flo
         
         owP = ewP->mlwP->owP;
         
+#if defined(PC_ABI_LP64)
+        shadow_slot = pcRyShadowIndex(oP);
+        if (shadow_slot < 0)
+        {
+            oP->flg = 0;
+            return NULL;
+        }
+
+        ry_shadow_points[shadow_slot].points[0] = (NJS_POINT3*)&owP[obj0].mtx[12];
+        ry_shadow_points[shadow_slot].points[1] = (NJS_POINT3*)&owP[obj1].mtx[12];
+        ry_shadow_points[shadow_slot].points[2] = (NJS_POINT3*)&owP[obj2].mtx[12];
+#else
         oP->ct0 = (int)&owP[obj0].mtx[12]; // this doesn't look too healthy
         oP->ct1 = (int)&owP[obj1].mtx[12];
         oP->ct2 = (int)&owP[obj2].mtx[12];
+#endif
     }
     
     return oP;
@@ -1693,15 +1754,43 @@ void bhEff304(O_WRK* oP)
     NJS_POINT3 pos;  
     NJS_POINT3 dlt; 
     BH_PWORK* ewP;   
+#if defined(PC_ABI_LP64)
+    int shadow_slot;
+#endif
 
-    p0P = (NJS_POINT3*)oP->ct0;
-    p1P = (NJS_POINT3*)oP->ct1;
-    
+#if defined(PC_ABI_LP64)
+    shadow_slot = pcRyShadowIndex(oP);
+    if (shadow_slot < 0)
+    {
+        return;
+    }
+
+    p0P = ry_shadow_points[shadow_slot].points[0];
+    p1P = ry_shadow_points[shadow_slot].points[1];
+#else
+    p0P = (NJS_POINT3*)(uintptr_t)(unsigned int)oP->ct0;
+    p1P = (NJS_POINT3*)(uintptr_t)(unsigned int)oP->ct1;
+#endif
+
+    if ((p0P == NULL) || (p1P == NULL))
+    {
+        return;
+    }
+
     pp.x = (p0P->x + p1P->x) * 0.5f;
     pp.y = (p0P->y + p1P->y) * 0.5f;
     pp.z = (p0P->z + p1P->z) * 0.5f;
     
-    p2P = (NJS_POINT3*)oP->ct2;
+#if defined(PC_ABI_LP64)
+    p2P = ry_shadow_points[shadow_slot].points[2];
+#else
+    p2P = (NJS_POINT3*)(uintptr_t)(unsigned int)oP->ct2;
+#endif
+
+    if (p2P == NULL)
+    {
+        return;
+    }
 
     ra =   p1P->x - p0P->x;
     ra *=  p1P->x - p0P->x;
