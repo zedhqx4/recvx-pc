@@ -1790,15 +1790,6 @@ void bhEff304(O_WRK* oP)
     p2P = (NJS_POINT3*)oP->ct2;
 #endif
 
-    p2P = ry_shadow_points[shadow_slot].points[2];
-#else
-    p2P = (NJS_POINT3*)(uintptr_t)(unsigned int)oP->ct2;
-#endif
-
-    if (p2P == NULL)
-    {
-        return;
-    }
 
     ra =   p1P->x - p0P->x;
     ra *=  p1P->x - p0P->x;
