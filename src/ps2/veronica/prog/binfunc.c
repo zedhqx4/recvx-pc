@@ -267,8 +267,11 @@ static NJS_MESHSET* pc_bin_convert_meshsets(
     NJS_MESHSET* dst;
     uint16_t i;
 
-    if (raw_addr == UINT32_MAX || count == 0)
-        return NULL;
+    if (raw_addr == UINT32_MAX)
+        return (NJS_MESHSET*)UINTPTR_MAX;
+
+    if (count == 0)
+        return (NJS_MESHSET*)pc_bin_decode_ptr(data_base, raw_addr, relative);
 
     src = (const PcNjsMeshset32*)pc_bin_decode_ptr(data_base, raw_addr, relative);
     dst = (NJS_MESHSET*)pc_bin_alloc(owner, (size_t)count * sizeof(*dst));
