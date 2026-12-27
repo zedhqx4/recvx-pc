@@ -192,6 +192,14 @@ void pcAudioInit(void)
 
     init_done = 1;
 
+    /* Audio is optional: initialise it only here, after the video/gamepad startup.
+     * A missing backend or physical output device must not abort the game. */
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
+    {
+        pcLog("audio: SDL audio subsystem unavailable (%s), sound disabled", SDL_GetError());
+        return;
+    }
+
     SDL_zero(want);
     want.freq = OUT_RATE;
     want.format = SDL_AUDIO_F32;
