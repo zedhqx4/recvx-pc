@@ -91,15 +91,20 @@ short DefBg[3] = { 0, 1, 2 };
 SYS_BT_SYSTEMID BootDiscSystemId;
 NEXTSOUND_INFO NextSoundInfo;
 int PatId[4] = { -1, -1, -1, -1 };
+static char SoundAfsBgmFileName[] = "BGM?.AFS";
+static char SoundAfsVoiceFileName[] = "VOICE?.AFS";
+static char SoundAfsMultiSpqFileName[] = "MULTSPQ?.AFS";
+static char SoundAfsItemFileName[] = "ITEM?.AFS";
+
 AFS_PATINFO SoundAfsPatDef[8] = {
-    { "BGM?.AFS"    , 0, 128, NULL },
-    { "VOICE?.AFS"  , 1, 768, NULL },
-    { "MULTSPQ?.AFS", 2, 512, NULL },
-    { "ADV.AFS"     , 3, 128, NULL },
-    { "ITEM?.AFS"   , 4, 512, NULL },
-    { "MRY.AFS"     , 5, 160, NULL },
-    { "SYSTEM.AFS"  , 6, 256, NULL },
-    { NULL          , 0, 0  , NULL }
+    { SoundAfsBgmFileName     , 0, 128, NULL },
+    { SoundAfsVoiceFileName   , 1, 768, NULL },
+    { SoundAfsMultiSpqFileName, 2, 512, NULL },
+    { "ADV.AFS"               , 3, 128, NULL },
+    { SoundAfsItemFileName    , 4, 512, NULL },
+    { "MRY.AFS"               , 5, 160, NULL },
+    { "SYSTEM.AFS"            , 6, 256, NULL },
+    { NULL                    , 0, 0  , NULL }
 };
 ADX_WORK AdxDef[2] = { { 2, 48000, 2, -1 }, { 1, 48000, 2, -1 } };
 SDE_DATA_TYPE SdTypeDef[5] = { SDE_DATA_TYPE_MIDI_SEQ_BANK, SDE_DATA_TYPE_MIDI_PRG_BANK, SDE_DATA_TYPE_SHOT_BANK, SDE_DATA_TYPE_FX_PRG_BANK, SDE_DATA_TYPE_FX_OUT_BANK }; 
@@ -378,10 +383,12 @@ void ExitSoundProgram()
 // 100% matching! 
 int MountSoundAfs()
 {
-    int i; 
-    int WorkSize; 
-    unsigned char* p; 
-    
+    int i;
+    int WorkSize;
+    unsigned char* p;
+
+    pcOsStartupLog("MountSoundAfs: entered");
+
     if (!(sys->ss_flg & 0x1))
     {
         SoundAfsPatDef[0].AfsFileName[3] = '1';
@@ -396,31 +403,36 @@ int MountSoundAfs()
         SoundAfsPatDef[2].AfsFileName[7] = '2';
         SoundAfsPatDef[4].AfsFileName[4] = '2';
     }
-    
-    i = 0;
 
+    pcOsStartupLog("MountSoundAfs: archive names selected");
+
+    i = 0;
     WorkSize = 0;
-    
-    while (SoundAfsPatDef[i].AfsFileName != NULL) 
+
+    while (SoundAfsPatDef[i].AfsFileName != NULL)
     {
-        WorkSize += ADXF_CALC_PTINFO_SIZE(SoundAfsPatDef[i].MaxInsideFileNum); 
-        
+        WorkSize += ADXF_CALC_PTINFO_SIZE(SoundAfsPatDef[i].MaxInsideFileNum);
         i++;
     }
-    
+
+    pcOsStartupLog("MountSoundAfs: partition work size calculated");
     pSoundAfs = syMalloc(WorkSize + ADXF_DEF_SCT_SIZE);
-    
-    p = pSoundAfs;
-    
-    pSpqList = (unsigned short*)p;
-    
-    p += ADXF_DEF_SCT_SIZE;
-    
-    QuickGetDiscTrayStatus();
-    
-    if (!(sys->ss_flg & 0x1)) 
+    if (pSoundAfs == NULL)
     {
-        if (ReadFileEx("MULTSPQ1.IDX", pSpqList) != 0) 
+        pcOsStartupLog("MountSoundAfs: syMalloc failed");
+        return -1;
+    }
+
+    p = pSoundAfs;
+    pSpqList = (unsigned short*)p;
+    p += ADXF_DEF_SCT_SIZE;
+
+    QuickGetDiscTrayStatus();
+
+    pcOsStartupLog("MountSoundAfs: before reading SPQ index");
+    if (!(sys->ss_flg & 0x1))
+    {
+        if (ReadFileEx("MULTSPQ1.IDX", pSpqList) != 0)
         {
             ExitApplication();
         }
@@ -429,34 +441,36 @@ int MountSoundAfs()
     {
         ExitApplication();
     }
-    
-    i = 0; 
-    
+    pcOsStartupLog("MountSoundAfs: SPQ index loaded");
+
+    i = 0;
     while (SoundAfsPatDef[i].AfsFileName != NULL)
     {
         SoundAfsPatDef[i].pInfoWork = p;
-        
-        p += ADXF_CALC_PTINFO_SIZE(SoundAfsPatDef[i].MaxInsideFileNum); 
-        
-        i++; 
+        p += ADXF_CALC_PTINFO_SIZE(SoundAfsPatDef[i].MaxInsideFileNum);
+        i++;
     }
-    
+
     QuickGetDiscTrayStatus();
-    
-    if (CreatePartitionEx(SoundAfsPatDef) != 0) 
+
+    pcOsStartupLog("MountSoundAfs: before CreatePartitionEx");
+    if (CreatePartitionEx(SoundAfsPatDef) != 0)
     {
+        pcOsStartupLog("MountSoundAfs: CreatePartitionEx failed");
         ExitApplication();
     }
-    
+    pcOsStartupLog("MountSoundAfs: CreatePartitionEx succeeded");
+
     PatId[0] = SoundAfsPatDef[0].PartitionId;
     PatId[1] = SoundAfsPatDef[1].PartitionId;
     PatId[2] = SoundAfsPatDef[2].PartitionId;
     PatId[3] = SoundAfsPatDef[3].PartitionId;
-    
+
     sys->itm_partid = SoundAfsPatDef[4].PartitionId;
     sys->dor_partid = SoundAfsPatDef[5].PartitionId;
     sys->sys_partid = SoundAfsPatDef[6].PartitionId;
-    
+
+    pcOsStartupLog("MountSoundAfs: complete");
     return 0;
 }
 
