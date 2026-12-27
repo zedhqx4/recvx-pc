@@ -140,11 +140,6 @@ void sceVu0FTOI0Vector(sceVu0IVECTOR v0, sceVu0FVECTOR v1)
 /* ------------------------------------------------------------------------------------------- */
 /* EE libc extras */
 
-int strcasecmp(const char* a, const char* b)
-{
-    return _stricmp(a, b);
-}
-
 char* index(const char* s, int c)
 {
     return strchr(s, c);
