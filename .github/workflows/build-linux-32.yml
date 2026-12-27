@@ -48,7 +48,7 @@ jobs:
             libwayland-dev:i386 libxkbcommon-dev:i386 libdecor-0-dev:i386 wayland-protocols libwayland-bin \
             libdrm-dev:i386 libgbm-dev:i386 \
             libasound2-dev:i386 libpulse-dev:i386 libpipewire-0.3-dev:i386 libjack-jackd2-dev:i386 libsndio-dev:i386 \
-            libdbus-1-dev:i386 libibus-1.0-dev:i386 \
+            libdbus-1-dev:i386 \
             libudev-dev:i386 libusb-1.0-0-dev:i386 libfribidi-dev:i386 libthai-dev:i386
 
       - name: Initialize source submodules
@@ -149,7 +149,7 @@ jobs:
             -DSDL_VIRTUAL_JOYSTICK=ON \
             -DSDL_LIBUDEV=ON \
             -DSDL_DBUS=ON \
-            -DSDL_IBUS=ON \
+            -DSDL_IBUS=OFF \
             -DSDL_LIBURING=OFF
 
           SDL_CONFIG="$(find "$BUILD" -name SDL_build_config.h -print -quit)"
