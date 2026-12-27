@@ -24,7 +24,8 @@ void Ps2SetPlane(PS2_PLANE* p, sceVu0FVECTOR v0, sceVu0FVECTOR v1, sceVu0FVECTOR
     
     sceVu0Normalize(p->norm, tmp0);
 
-    *(long128*)p->pos = *(long128*)&v0;
+    /* copy the vector v0 itself; `&v0` is the address of the parameter, so the original read 16 bytes of stack */
+    *(long128*)p->pos = *(long128*)v0;
 }
 
 // 98.22% matching

@@ -262,6 +262,12 @@ int pcRendererInit(int width, int height)
     if (!create_targets(width, height)) return 0;
     ready = 1;
     pcLog("native renderer: %s initialized (%dx%d render target)", gfxApiName(), width, height);
+    {   /* which GPU the driver really gave us: llvmpipe/lavapipe here means software rendering */
+        const char *vendor = NULL, *renderer = NULL, *version = NULL;
+        gfxDriverStrings(&vendor, &renderer, &version);
+        pcLog("native renderer: GPU vendor '%s', renderer '%s', version '%s'",
+              vendor ? vendor : "?", renderer ? renderer : "?", version ? version : "?");
+    }
     return 1;
 }
 

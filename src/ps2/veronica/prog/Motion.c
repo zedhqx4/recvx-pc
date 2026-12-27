@@ -323,9 +323,12 @@ static void SetMtnNormalHokan(BH_PWORK* ewP, char* datP, int mode, float rate)
                 {
                     srcP = angP;
                     
-                    *srcP = 32768 + *srcP++;
-                    *srcP = 32768 - *srcP;
-                    *srcP = 32768 + *++srcP;
+                    /* (x, y, z) -> (x + 180 deg, 180 deg - y, z + 180 deg): the same rotation as another Euler triple.
+                     * The original `*srcP = 32768 + *srcP++;` changes srcP and reads it with no sequence point, and gcc then
+                     * leaves x alone and stores garbage in y, so the indices are explicit here. srcP is not used afterwards. */
+                    srcP[0] = 32768 + srcP[0];
+                    srcP[1] = 32768 - srcP[1];
+                    srcP[2] = 32768 + srcP[2];
                 }
                 
                 angP[0] += (int)(rate * (short)(mka_ang[0] - angP[0]));
@@ -544,9 +547,12 @@ static void SetMtnFastHokan(BH_PWORK* ewP, char* datP, int mode, float rate)
                 {
                     srcP = angP;
                     
-                    *srcP = 32768 + *srcP++;
-                    *srcP = 32768 - *srcP;
-                    *srcP = 32768 + *++srcP;
+                    /* (x, y, z) -> (x + 180 deg, 180 deg - y, z + 180 deg): the same rotation as another Euler triple.
+                     * The original `*srcP = 32768 + *srcP++;` changes srcP and reads it with no sequence point, and gcc then
+                     * leaves x alone and stores garbage in y, so the indices are explicit here. srcP is not used afterwards. */
+                    srcP[0] = 32768 + srcP[0];
+                    srcP[1] = 32768 - srcP[1];
+                    srcP[2] = 32768 + srcP[2];
                 }
                 
                 if (!(owP->flg & 0x8))
@@ -835,9 +841,12 @@ static void SetMtnSlowHokan(BH_PWORK* ewP, char* datP, int mode, float rate)
 
                     srcP = angP;
                     
-                    *srcP = 32768 + *srcP++;
-                    *srcP = 32768 - *srcP;
-                    *srcP = 32768 + *++srcP;
+                    /* (x, y, z) -> (x + 180 deg, 180 deg - y, z + 180 deg): the same rotation as another Euler triple.
+                     * The original `*srcP = 32768 + *srcP++;` changes srcP and reads it with no sequence point, and gcc then
+                     * leaves x alone and stores garbage in y, so the indices are explicit here. srcP is not used afterwards. */
+                    srcP[0] = 32768 + srcP[0];
+                    srcP[1] = 32768 - srcP[1];
+                    srcP[2] = 32768 + srcP[2];
                 }
                 
                 angP[0] += (int)(rate * (short)(mka_ang[0] - angP[0]));

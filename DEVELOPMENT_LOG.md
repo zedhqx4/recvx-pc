@@ -684,3 +684,31 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Verificado aqui: `make check` con GL (227 objetos) y SDL_GPU (228), 0 errores; cada funcion de `pc_os.h` esta definida en
   `pc_os_win32.c` y en `pc_os_posix.c`. NO probado: la compilacion con MSVC, el enlazado, ni la ejecucion en Linux o Windows.
 
+### 0.9.354 - Tres comportamientos indefinidos en la geometria y las animaciones (gcc los resuelve distinto que MSVC)
+- Sintoma en Linux (GL y SDL_GPU): triangulos que se van a negro, animaciones rotas y caida fuerte de velocidad. Como pasa con los
+  dos backends y el trabajo de Linux no toco ningun archivo de render, geometria ni animacion, se busco en el codigo del juego
+  compilado con gcc -O2 (`-Wsequence-point`, `-Warray-bounds`, `-Wmaybe-uninitialized`...; 523 avisos en total, estos son los de
+  geometria). Tres defectos reales de C. Los tres estan tambien en el codigo de Windows, donde el resultado depende de como
+  evalue MSVC (no se pudo comprobar aqui):
+  - `Motion.c` (3 sitios: `SetMtnNormalHokan`, `SetMtnFastHokan`, `SetMtnSlowHokan`): `*srcP = 32768 + *srcP++;` cambia y lee
+    `srcP` sin punto de secuencia. Compilado con gcc (-O0 y -O2, comprobado con un ejecutable) deja `{10, -10, 32798}` en vez de
+    `{32778, 32748, 32798}`: no convierte x, deja basura en y. Es el cambio (x, y, z) a (x+180, 180-y, z+180), la misma rotacion
+    con otra terna de Euler, que se usa al interpolar angulos. Reescrito con indices explicitos (`srcP[0..2]`).
+  - `ps2_NaGraphics3D.c` `Ps2SetPlane`: `*(long128*)p->pos = *(long128*)&v0;` copia 16 bytes de la PILA (la direccion del parametro,
+    no el vector). `pos` es la posicion del ojo `(0, 0, -dist, 1)` y se usa al recortar contra los planos de la camara
+    (`Calc_Intersection2`, `Across_Plane`). En MSVC la pila tenia bits de punteros (casi 0); en gcc depende de como reparta la
+    pila. Ahora copia `v0`.
+  - `njplus.c`: `np.mxp[128][1]` y `[2]` estan una fila despues del final de `mxp[128][10]`, justo sobre los campos `buff2` y `bp2`
+    (comprobado con `_Static_assert`: desplazamientos 0x2218 y 0x221C). Acceso indefinido: gcc puede tratarlos como objetos
+    distintos. Ahora usa `np.buff2` y `np.bp2`, que ademas siguen valiendo cuando cambie el tamano de los punteros (64 bits).
+- Quedan sin tocar 3 avisos inofensivos de `x[0] = x[0] = x[0] = 0` en `Motion.c` (mismo valor en las tres asignaciones).
+- NO verificado visualmente: no se puede ejecutar el juego aqui. Los tres arreglos son correctos como C y coinciden con lo que el
+  codigo pretende, pero que expliquen TODO el sintoma en Linux hay que confirmarlo con una prueba. Tambien cambian archivos
+  compartidos con Windows: probar ahi antes de fusionar a `optimizacion` (en Windows solo deberia cambiar el borde de recorte de
+  pantalla y los giros de 180 grados en animaciones).
+- Registro: al iniciar el renderer se escribe `GPU vendor / renderer / version`; `llvmpipe` o `lavapipe` significa que el 32 bits no
+  esta usando la tarjeta (faltaria `lib32-nvidia-utils` y el ICD de Vulkan de 32 bits) y explicaria por si solo la caida de velocidad.
+- `gfx_trace/run.sh`: la referencia por defecto pasa de `origin/optimizacion` (que ya es la version separada y no enlazaba) a
+  `origin/milestone/0.9.327`. Verificado: 190 de 190 combinaciones con las mismas llamadas a GL; los registros solo difieren en la
+  linea nueva del renderer.
+

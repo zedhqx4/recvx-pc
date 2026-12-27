@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Compara las llamadas OpenGL del renderer de una rama contra una referencia, sin ventana ni juego (GL falso que las registra).
-# Uso:   SDL3_INCLUDE=<carpeta que contiene SDL3/SDL.h> pc/tools/gfx_trace/run.sh [referencia-git]   (por defecto origin/optimizacion)
+# Uso:   SDL3_INCLUDE=<carpeta que contiene SDL3/SDL.h> pc/tools/gfx_trace/run.sh [referencia-git]   (por defecto origin/milestone/0.9.327, la ultima version con el renderer en un solo archivo: optimizacion ya es la version separada)
 # Salida: una linea por configuracion; todas deben decir GL-igual y logs-igual. Se usa al mover codigo de pc_renderer.c a un backend
 # (ver coord/PLAN_BACKENDS.md): si una rebanada cambia aunque sea una llamada GL, aqui se ve.
 set -euo pipefail
-REF="${1:-origin/optimizacion}"
+REF="${1:-origin/milestone/0.9.327}"
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"; HERE="$ROOT/pc/tools/gfx_trace"
 : "${SDL3_INCLUDE:?define SDL3_INCLUDE con la carpeta que contiene SDL3/SDL.h}"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
