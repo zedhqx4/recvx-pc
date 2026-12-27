@@ -77,8 +77,13 @@ CFLAGS += -DPC_NATIVE_LONG -fno-pie \
 	-Wno-error=implicit-function-declaration \
 	-Wno-error=incompatible-pointer-types \
 	-Wno-error=int-conversion \
-	-Wno-error=return-type \
-	-Wno-error=return-mismatch
+	-Wno-error=return-type
+
+# GCC versions differ: only recent releases know -Wreturn-mismatch.
+# Do not pass the negative form to older GCC (it rejects unknown warning names).
+ifneq ($(shell $(CC) -Q --help=warnings 2>/dev/null | grep -Fq -- '-Wreturn-mismatch' && echo yes),)
+CFLAGS += -Wno-error=return-mismatch
+endif
 endif
 LDFLAGS += $(ARCH_FLAG)
 ifeq ($(ARCH),x86_64)
