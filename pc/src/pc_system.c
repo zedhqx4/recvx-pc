@@ -28,8 +28,11 @@ void Ps2Init()
     pcCdOpen();
     pcOsStartupLog("Ps2Init: after pcCdOpen");
 
+    pcOsStartupLog("Ps2Init: before Ps2SetVSyncCounter");
     Ps2SetVSyncCounter();
+    pcOsStartupLog("Ps2Init: after Ps2SetVSyncCounter");
     Ps2InitFunc();
+    pcOsStartupLog("Ps2Init: after Ps2InitFunc");
     pcRendererSetClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     pcRendererSetScissor(0, 0, 0, 0, 0);
 
