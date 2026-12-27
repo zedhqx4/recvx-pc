@@ -1,4 +1,4 @@
-name: Linux 32-bit compile
+name: Linux native Make build (i386)
 
 on:
   workflow_dispatch:
@@ -10,7 +10,8 @@ on:
       - 'include/**'
       - 'pc/src/**'
       - 'pc/include/**'
-      - 'pc/tools/**'
+      - 'pc/tools/make_include_shim.sh'
+      - 'Makefile'
       - '.gitmodules'
       - '.github/workflows/build-linux-32.yml'
 
@@ -22,8 +23,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  compile:
-    name: ${{ matrix.backend }} / i386
+  build:
+    name: ${{ matrix.backend }} / native Make / i386
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -36,50 +37,85 @@ jobs:
         with:
           submodules: false
 
-      - name: Initialize required source submodules
+      - name: Install toolchain and CMake
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes build-essential gcc-multilib libc6-dev-i386 cmake curl unzip
+
+      - name: Initialize source submodules
         run: |
           git submodule update --init --recursive \
             include/recvx-decomp-cri \
             include/recvx-decomp-katana \
             include/recvx-decomp-mwcc
 
-      - name: Install 32-bit compiler support
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes gcc-multilib libc6-dev-i386 curl unzip
-
-      - name: Download SDL3 headers
+      - name: Build a minimal 32-bit SDL3 for the link test
         shell: bash
         run: |
           set -euo pipefail
           SDL_VERSION=3.4.18
           ARCHIVE="$RUNNER_TEMP/SDL3-$SDL_VERSION.zip"
-          DEST="$RUNNER_TEMP/sdl3-source"
+          SOURCE="$RUNNER_TEMP/SDL3-source"
+          BUILD="$RUNNER_TEMP/SDL3-build"
           curl --fail --location --retry 3 \
-            "https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.zip" \
+            "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL3-$SDL_VERSION.zip" \
             --output "$ARCHIVE"
-          mkdir -p "$DEST"
-          unzip -q "$ARCHIVE" -d "$DEST"
-          SDL_INCLUDE="$(find "$DEST" -type f -path '*/include/SDL3/SDL.h' -print -quit)"
-          test -n "$SDL_INCLUDE"
-          SDL_INCLUDE="${SDL_INCLUDE%/SDL3/SDL.h}"
-          echo "SDL_INCLUDE=$SDL_INCLUDE" >> "$GITHUB_ENV"
-          echo "Using SDL headers: $SDL_INCLUDE"
+          mkdir -p "$SOURCE"
+          unzip -q "$ARCHIVE" -d "$SOURCE"
+          SDL_SOURCE="$(find "$SOURCE" -type f -path '*/CMakeLists.txt' -print -quit)"
+          test -n "$SDL_SOURCE"
+          SDL_SOURCE="$(dirname "$SDL_SOURCE")"
+          cmake -S "$SDL_SOURCE" -B "$BUILD" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS=-m32 \
+            -DCMAKE_EXE_LINKER_FLAGS=-m32 \
+            -DCMAKE_SHARED_LINKER_FLAGS=-m32 \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DSDL_SHARED=ON \
+            -DSDL_STATIC=OFF \
+            -DSDL_TEST_LIBRARY=OFF \
+            -DSDL_TESTS=OFF \
+            -DSDL_EXAMPLES=OFF \
+            -DSDL_INSTALL=OFF \
+            -DSDL_X11=OFF \
+            -DSDL_WAYLAND=OFF \
+            -DSDL_ALSA=OFF \
+            -DSDL_PULSEAUDIO=OFF \
+            -DSDL_PIPEWIRE=OFF \
+            -DSDL_JACK=OFF \
+            -DSDL_KMSDRM=OFF
+          cmake --build "$BUILD" --parallel 2
+          SDL_LIBRARY="$(find "$BUILD" -type f -name 'libSDL3.so' -print -quit)"
+          test -n "$SDL_LIBRARY"
+          SDL_LIBDIR="$(dirname "$SDL_LIBRARY")"
+          readelf -h "$SDL_LIBRARY" | grep -q 'Intel 80386'
+          echo "SDL3_INCLUDE=$SDL_SOURCE/include" >> "$GITHUB_ENV"
+          echo "SDL3_LIBS=-L$SDL_LIBDIR -Wl,-rpath,$SDL_LIBDIR -lSDL3" >> "$GITHUB_ENV"
+          echo "SDL3 32-bit library: $SDL_LIBRARY"
 
-      - name: Compile 32-bit sources
+      - name: Build recvx with GNU Make
         run: |
-          python3 pc/tools/build_linux.py \
-            --backend "${{ matrix.backend }}" \
-            --sdl-include "$SDL_INCLUDE" \
-            -j 2
+          make -j2 BACKEND="${{ matrix.backend }}"
 
-      - name: Verify i386 object output
+      - name: Verify the linked game executable is i386
         shell: bash
         run: |
           set -euo pipefail
-          count="$(find build_pc/linux/obj -type f -name '*.o' | wc -l)"
-          test "$count" -gt 0
-          object="$(find build_pc/linux/obj -type f -name '*.o' -print -quit)"
-          file "$object"
-          readelf -h "$object" | grep -q 'Intel 80386'
-          echo "Produced $count i386 object files for backend ${{ matrix.backend }}."
+          if [[ "${{ matrix.backend }}" == "gl" ]]; then
+            EXE=build_pc/linux/recvx
+          else
+            EXE=build_pc/linux/recvx_sdlgpu
+          fi
+          test -x "$EXE"
+          file "$EXE"
+          readelf -h "$EXE" | grep -q 'Intel 80386'
+          echo "Native Make link succeeded: $EXE"
+
+      - name: Upload Linux executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: recvx-linux-i386-${{ matrix.backend }}
+          path: |
+            build_pc/linux/recvx
+            build_pc/linux/recvx_sdlgpu
+          if-no-files-found: error
