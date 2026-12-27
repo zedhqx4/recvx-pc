@@ -24,6 +24,9 @@
 #include "pc_platform.h"
 #include "pc_rando.h"
 
+/* Temporary native startup trace; remove after locating disc-open stall. */
+extern void pcOsStartupLog(const char* message);
+
 #define SECTOR 2048
 
 static FILE* iso;
@@ -235,18 +238,23 @@ static void mod_open(const char* exe_dir)
 
     pcLog("mod: using %s (%d file(s) replaced)", mod_dir, replaced);
 
+    pcOsStartupLog("mod_open: before pcRandoInit");
     pcRandoInit(mod_dir);
+    pcOsStartupLog("mod_open: after pcRandoInit");
 }
 
 static int data_open(void)
 {
+    pcOsStartupLog("data_open: enter");
     const char* env = getenv("RECVX_DATA");
     char dir[1024], line[1300], idx[1100];
     FILE* f;
     int cap = 0;
 
     data_dir[0] = 0;
+    pcOsStartupLog("data_open: before pcPlatformExeDir");
     pcPlatformExeDir(dir, sizeof(dir));
+    pcOsStartupLog("data_open: after pcPlatformExeDir");
 
     if ((env != NULL) && (env[0] != 0))
     {
@@ -266,11 +274,14 @@ static int data_open(void)
     }
 
     snprintf(idx, sizeof(idx), "%s/files.idx", data_dir);
+    pcOsStartupLog("data_open: before opening files.idx");
 
     if ((f = fopen(idx, "r")) == NULL)
     {
+        pcOsStartupLog("data_open: files.idx open failed");
         return 0;
     }
+    pcOsStartupLog("data_open: files.idx opened; parsing");
 
     while (fgets(line, sizeof(line), f) != NULL)
     {
@@ -302,12 +313,16 @@ static int data_open(void)
     fclose(f);
 
     pcLog("disc: using extracted files in %s (%d files)", data_dir, data_count);
+    pcOsStartupLog("data_open: files.idx parsed");
 
     if (data_count > 0)
     {
+        pcOsStartupLog("data_open: before mod_open");
         mod_open(dir);
+        pcOsStartupLog("data_open: after mod_open");
     }
 
+    pcOsStartupLog("data_open: return");
     return data_count > 0;
 }
 
@@ -410,22 +425,32 @@ int pcCdOpen(void)
 {
     unsigned char pvd[SECTOR];
 
+    pcOsStartupLog("pcCdOpen: enter");
     if ((iso != NULL) || (data_count > 0))
     {
+        pcOsStartupLog("pcCdOpen: already open");
         return 1;
     }
 
+    pcOsStartupLog("pcCdOpen: before data_open");
     if (data_open())
     {
+        pcOsStartupLog("pcCdOpen: extracted data ready");
         return 1;
     }
+    pcOsStartupLog("pcCdOpen: data_open returned 0");
 
+    pcOsStartupLog("pcCdOpen: before find_iso");
     if (!find_iso())
     {
+        pcOsStartupLog("pcCdOpen: no ISO; showing setup dialog");
         pcPlatformNotSetUp();
+        pcOsStartupLog("pcCdOpen: setup dialog returned");
         return 0;
     }
+    pcOsStartupLog("pcCdOpen: ISO path found");
 
+    pcOsStartupLog("pcCdOpen: before opening ISO");
     iso = fopen(iso_path, "rb");
 
     if ((iso == NULL) || !read_sectors(16, 1, pvd) || (memcmp(pvd + 1, "CD001", 5) != 0))
@@ -435,6 +460,7 @@ int pcCdOpen(void)
     }
 
     pcLog("disc image: %s", iso_path);
+    pcOsStartupLog("pcCdOpen: ISO ready");
 
     return 1;
 }
@@ -499,14 +525,20 @@ static int search_file(const char* path, u_int* lsn, u_int* size)
     int is_dir = 1;
     const char* p = path;
 
+    pcOsStartupLog("search_file: before pcCdOpen");
     if (!pcCdOpen())
     {
+        pcOsStartupLog("search_file: pcCdOpen failed");
         return 0;
     }
+    pcOsStartupLog("search_file: after pcCdOpen");
 
     if (data_count > 0)
     {
-        DataFile* d = data_find(path);
+        DataFile* d;
+        pcOsStartupLog("search_file: before data_find");
+        d = data_find(path);
+        pcOsStartupLog((d != NULL) ? "search_file: data_find matched" : "search_file: data_find missed");
 
         if (d == NULL)
         {
