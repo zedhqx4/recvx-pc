@@ -316,10 +316,19 @@ static double next_event_time(void)
 static void switch_to(int tid)
 {
     PcThread* from = &threads[cur_tid];
+    static int trace_count;
 
     if (tid == cur_tid)
     {
         return;
+    }
+
+    if (trace_count < 16)
+    {
+        char msg[128];
+        snprintf(msg, sizeof(msg), "pcKernel: fiber switch %d -> %d", cur_tid, tid);
+        pcOsStartupLog(msg);
+        trace_count++;
     }
 
     cur_tid = tid;
@@ -519,7 +528,14 @@ int StartThread(int thid, void* arg)
     }
 
     t->arg = arg;
+    pcOsStartupLog("pcKernel: StartThread creating fiber");
     t->fiber = pcOsFiberCreate(stack, thread_entry, (void*)(size_t)thid);
+    if (t->fiber == NULL)
+    {
+        pcOsStartupLog("pcKernel: pcOsFiberCreate FAILED");
+        return -1;
+    }
+    pcOsStartupLog("pcKernel: fiber created");
     t->dormant = 0;
     t->waiting = WAIT_NONE;
     t->wakeup_count = 0;
