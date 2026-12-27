@@ -2,18 +2,6 @@ name: Linux native Make build (x86_64)
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - linux/build-64
-    paths:
-      - 'src/**'
-      - 'include/**'
-      - 'pc/src/**'
-      - 'pc/include/**'
-      - 'pc/tools/make_include_shim.sh'
-      - 'Makefile'
-      - '.gitmodules'
-      - '.github/workflows/build-linux-64.yml'
 
 permissions:
   contents: read
