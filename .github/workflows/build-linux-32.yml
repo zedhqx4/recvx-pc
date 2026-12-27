@@ -40,7 +40,7 @@ jobs:
       - name: Install toolchain and CMake
         run: |
           sudo apt-get update
-          sudo apt-get install --yes build-essential gcc-multilib libc6-dev-i386 cmake curl unzip
+          sudo apt-get install --yes build-essential gcc-multilib g++-multilib libc6-dev-i386 cmake curl unzip
 
       - name: Initialize source submodules
         run: |
