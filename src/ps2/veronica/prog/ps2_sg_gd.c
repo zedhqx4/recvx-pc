@@ -331,7 +331,7 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
 
             if ((link_file_max < 0) ||
                 (link_file_max > rdx_image_data_max) ||
-                (file_count + 1 + link_file_max > max_dirent))
+                (file_count + link_file_max > max_dirent))
             {
                 pcOsStartupLog("gdFsInit: invalid link archive entry count");
                 return -1;
