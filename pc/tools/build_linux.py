@@ -58,10 +58,8 @@ def legacy_diagnostic_flags(cc):
         "-Wno-error=incompatible-pointer-types",
         "-Wno-error=int-conversion",
     ]
-    if "clang" in os.path.basename(cc).lower():
-        flags.append("-Wno-error=return-type")
-    else:
-        flags.append("-Wno-error=return-mismatch")
+    # GCC and Clang both report empty returns in non-void functions as return-type.
+    flags.append("-Wno-error=return-type")
     return flags
 
 
