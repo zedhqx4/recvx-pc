@@ -151,6 +151,38 @@ jobs:
             -DSDL_DBUS=ON \
             -DSDL_IBUS=ON \
             -DSDL_LIBURING=ON
+
+          SDL_CONFIG="$(find "$BUILD" -name SDL_build_config.h -print -quit)"
+          if [[ -z "$SDL_CONFIG" ]]; then
+            echo "SDL3 generated SDL_build_config.h was not found"
+            find "$BUILD" -maxdepth 5 -type f | head -100
+            exit 1
+          fi
+
+          # Fail closed: a requested backend that silently disappeared during CMake
+          # dependency detection must not produce a misleadingly successful artifact.
+          for feature in \
+            SDL_AUDIO_DRIVER_ALSA \
+            SDL_AUDIO_DRIVER_JACK \
+            SDL_AUDIO_DRIVER_PIPEWIRE \
+            SDL_AUDIO_DRIVER_PULSEAUDIO \
+            SDL_AUDIO_DRIVER_SNDIO \
+            SDL_VIDEO_DRIVER_WAYLAND \
+            SDL_VIDEO_DRIVER_X11 \
+            SDL_VIDEO_DRIVER_KMSDRM \
+            SDL_JOYSTICK_HIDAPI \
+            SDL_LIBUSB_DYNAMIC \
+            SDL_UDEV_DYNAMIC \
+            SDL_GPU_VULKAN
+          do
+            if ! grep -Eq "^#define ${feature}([[:space:]]|$)" "$SDL_CONFIG"; then
+              echo "Required SDL3 feature was not built: ${feature}"
+              grep -E '^#define SDL_(AUDIO_DRIVER_|VIDEO_DRIVER_|JOYSTICK_HIDAPI|LIBUSB_DYNAMIC|UDEV_DYNAMIC|GPU_VULKAN)' "$SDL_CONFIG" || true
+              exit 1
+            fi
+          done
+          grep -E '^#define SDL_(AUDIO_DRIVER_|VIDEO_DRIVER_|JOYSTICK_HIDAPI|LIBUSB_DYNAMIC|UDEV_DYNAMIC|GPU_VULKAN)' "$SDL_CONFIG"
+
           cmake --build "$BUILD" --parallel 2
           SDL_LIBRARY="$(find "$BUILD" -name 'libSDL3.so' -print -quit)"
           if [[ -z "$SDL_LIBRARY" ]]; then
