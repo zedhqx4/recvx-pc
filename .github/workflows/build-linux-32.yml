@@ -18,12 +18,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: linux-build-32-\${{ github.ref }}
+  group: linux-build-32-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   compile:
-    name: \${{ matrix.backend }} / i386
+    name: ${{ matrix.backend }} / i386
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -62,14 +62,14 @@ jobs:
           unzip -q "$ARCHIVE" -d "$DEST"
           SDL_INCLUDE="$(find "$DEST" -type f -path '*/include/SDL3/SDL.h' -print -quit)"
           test -n "$SDL_INCLUDE"
-          SDL_INCLUDE="\${SDL_INCLUDE%/SDL3/SDL.h}"
+          SDL_INCLUDE="${SDL_INCLUDE%/SDL3/SDL.h}"
           echo "SDL_INCLUDE=$SDL_INCLUDE" >> "$GITHUB_ENV"
           echo "Using SDL headers: $SDL_INCLUDE"
 
       - name: Compile 32-bit sources
         run: |
           python3 pc/tools/build_linux.py \
-            --backend "\${{ matrix.backend }}" \
+            --backend "${{ matrix.backend }}" \
             --sdl-include "$SDL_INCLUDE" \
             -j 2
 
@@ -82,4 +82,4 @@ jobs:
           object="$(find build_pc/linux/obj -type f -name '*.o' -print -quit)"
           file "$object"
           readelf -h "$object" | grep -q 'Intel 80386'
-          echo "Produced $count i386 object files for backend \${{ matrix.backend }}."
+          echo "Produced $count i386 object files for backend ${{ matrix.backend }}."
