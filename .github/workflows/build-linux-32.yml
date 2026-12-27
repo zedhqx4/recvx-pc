@@ -24,12 +24,8 @@ concurrency:
 
 jobs:
   build:
-    name: ${{ matrix.backend }} / native Make / i386
+    name: Linux native Make / i386 (both backends)
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        backend: [gl, sdlgpu]
 
     steps:
       - name: Check out source
@@ -37,7 +33,7 @@ jobs:
         with:
           submodules: false
 
-      - name: Install toolchain and CMake
+      - name: Install toolchain and all i386 Linux development libraries
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
@@ -58,7 +54,7 @@ jobs:
             include/recvx-decomp-katana \
             include/recvx-decomp-mwcc
 
-      - name: Build a minimal 32-bit SDL3 for the link test
+      - name: Build SDL3 i386 with Linux audio, video, GPU, and input backends
         shell: bash
         run: |
           set -euo pipefail
@@ -75,6 +71,10 @@ jobs:
           test -n "$SDL_HEADER"
           SDL_SOURCE="${SDL_HEADER%/include/SDL3/SDL.h}"
           test -f "$SDL_SOURCE/CMakeLists.txt"
+
+          # i386 .pc files first. PulseAudio's dev headers are architecture-neutral
+          # and shipped from the amd64 package; the runtime library is i386 and loaded
+          # by SDL dynamically.
           export PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig
           cmake -S "$SDL_SOURCE" -B "$BUILD" \
             -DCMAKE_BUILD_TYPE=Release \
@@ -193,56 +193,66 @@ jobs:
           SDL_LIBDIR="$(dirname "$SDL_LIBRARY")"
           readelf -h "$SDL_LIBRARY" | grep -q 'Intel 80386'
           echo "SDL3_INCLUDE=$SDL_SOURCE/include" >> "$GITHUB_ENV"
-          # The artifact bundles the SDL3 runtime next to recvx. Its ELF RUNPATH is
-          # changed to $ORIGIN during packaging; do not leak the ephemeral runner path.
           echo "SDL3_LIBS=-L$SDL_LIBDIR -lSDL3" >> "$GITHUB_ENV"
+          echo "SDL3_LIBRARY=$SDL_LIBRARY" >> "$GITHUB_ENV"
           echo "SDL3 32-bit library: $SDL_LIBRARY"
 
-      - name: Build recvx with GNU Make
-        run: |
-          make -j2 BACKEND="${{ matrix.backend }}"
+      - name: Build OpenGL backend with GNU Make
+        run: make -j2 BACKEND=gl
 
-      - name: Verify the linked game executable is i386
+      - name: Verify OpenGL executable is i386
+        run: |
+          set -euo pipefail
+          test -x build_pc/linux/recvx
+          file build_pc/linux/recvx
+          readelf -h build_pc/linux/recvx | grep -q 'Intel 80386'
+
+      - name: Package OpenGL executable with SDL3 runtime
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "${{ matrix.backend }}" == "gl" ]]; then
-            EXE=build_pc/linux/recvx
-          else
-            EXE=build_pc/linux/recvx_sdlgpu
-          fi
-          test -x "$EXE"
-          file "$EXE"
-          readelf -h "$EXE" | grep -q 'Intel 80386'
-          echo "Native Make link succeeded: $EXE"
+          mkdir -p dist/gl
+          cp build_pc/linux/recvx dist/gl/recvx
+          cp -L "$SDL3_LIBRARY" dist/gl/libSDL3.so.0
+          patchelf --set-rpath '$ORIGIN' dist/gl/recvx
+          readelf -d dist/gl/recvx | grep -F '$ORIGIN'
+          readelf -h dist/gl/libSDL3.so.0 | grep -q 'Intel 80386'
+          ldd dist/gl/recvx
+          ! ldd dist/gl/recvx | grep -q 'not found'
 
-      - name: Package executable with SDL3 runtime
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "${{ matrix.backend }}" == "gl" ]]; then
-            EXE=build_pc/linux/recvx
-          else
-            EXE=build_pc/linux/recvx_sdlgpu
-          fi
-
-          SDL_LIBRARY="$(find "$RUNNER_TEMP/SDL3-build" -name 'libSDL3.so' -print -quit)"
-          test -n "$SDL_LIBRARY"
-
-          mkdir -p dist
-          cp "$EXE" "dist/$(basename "$EXE")"
-          # Embed the real SDL3 shared object under its SONAME, not its build-tree symlink.
-          cp -L "$SDL_LIBRARY" dist/libSDL3.so.0
-          patchelf --set-rpath '$ORIGIN' "dist/$(basename "$EXE")"
-
-          readelf -d "dist/$(basename "$EXE")" | grep -F '$ORIGIN'
-          readelf -h dist/libSDL3.so.0 | grep -q 'Intel 80386'
-          ldd "dist/$(basename "$EXE")"
-          ! ldd "dist/$(basename "$EXE")" | grep -q 'not found'
-
-      - name: Upload Linux executable
+      - name: Upload OpenGL artifact
         uses: actions/upload-artifact@v4
         with:
-          name: recvx-linux-i386-${{ matrix.backend }}
-          path: dist/
+          name: recvx-linux-i386-gl
+          path: dist/gl/
+          if-no-files-found: error
+
+      - name: Build SDL_GPU backend with GNU Make
+        run: make -j2 BACKEND=sdlgpu
+
+      - name: Verify SDL_GPU executable is i386
+        run: |
+          set -euo pipefail
+          test -x build_pc/linux/recvx_sdlgpu
+          file build_pc/linux/recvx_sdlgpu
+          readelf -h build_pc/linux/recvx_sdlgpu | grep -q 'Intel 80386'
+
+      - name: Package SDL_GPU executable with SDL3 runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/sdlgpu
+          cp build_pc/linux/recvx_sdlgpu dist/sdlgpu/recvx_sdlgpu
+          cp -L "$SDL3_LIBRARY" dist/sdlgpu/libSDL3.so.0
+          patchelf --set-rpath '$ORIGIN' dist/sdlgpu/recvx_sdlgpu
+          readelf -d dist/sdlgpu/recvx_sdlgpu | grep -F '$ORIGIN'
+          readelf -h dist/sdlgpu/libSDL3.so.0 | grep -q 'Intel 80386'
+          ldd dist/sdlgpu/recvx_sdlgpu
+          ! ldd dist/sdlgpu/recvx_sdlgpu | grep -q 'not found'
+
+      - name: Upload SDL_GPU artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: recvx-linux-i386-sdlgpu
+          path: dist/sdlgpu/
           if-no-files-found: error
