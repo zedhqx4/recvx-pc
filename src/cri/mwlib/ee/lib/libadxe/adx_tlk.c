@@ -13,6 +13,7 @@
 #include "../../../cri/mwlib/ee/lib/libadxe/sjr_clt.h"
 
 #include <stdio.h>
+#include <stdint.h>
 
 void pcAdxRnaReset(ADXRNA rna);
 //#include <string.h>
@@ -44,9 +45,9 @@ ADXT ADXT_Create(Sint32 maxnch, void *work, Sint32 worksize)
 	Sint8 *wk64;
 	Sint32 wk64size;
     
-    wk64 = (Sint8*)(((Uint32)work + (ADXT_MIN_BUFDATA - 1)) & ~(ADXT_MIN_BUFDATA - 1));
+    wk64 = (Sint8*)(((uintptr_t)work + (uintptr_t)(ADXT_MIN_BUFDATA - 1)) & ~((uintptr_t)ADXT_MIN_BUFDATA - 1));
 
-    wk64size = worksize - ((Sint32)wk64 - (Sint32)work);
+    wk64size = worksize - (Sint32)(wk64 - (Sint8*)work);
 for (no = 0; no < ADXT_MAX_OBJ; no++) 
     {
         if (adxt_obj[no].used == FALSE) 
