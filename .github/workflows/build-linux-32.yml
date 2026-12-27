@@ -41,7 +41,7 @@ jobs:
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install --yes build-essential gcc-multilib g++-multilib libc6-dev-i386 cmake curl unzip \
+          sudo apt-get install --yes build-essential gcc-multilib g++-multilib libc6-dev-i386 cmake curl unzip patchelf \
             libx11-dev:i386 libxext-dev:i386 libxrandr-dev:i386 libxcursor-dev:i386 libxi-dev:i386 \
             libxrender-dev:i386 libxfixes-dev:i386 libxss-dev:i386 libxinerama-dev:i386 \
             libxtst-dev:i386 libgl-dev:i386
@@ -99,7 +99,9 @@ jobs:
           SDL_LIBDIR="$(dirname "$SDL_LIBRARY")"
           readelf -h "$SDL_LIBRARY" | grep -q 'Intel 80386'
           echo "SDL3_INCLUDE=$SDL_SOURCE/include" >> "$GITHUB_ENV"
-          echo "SDL3_LIBS=-L$SDL_LIBDIR -Wl,-rpath,$SDL_LIBDIR -lSDL3" >> "$GITHUB_ENV"
+          # The artifact bundles the SDL3 runtime next to recvx. Its ELF RUNPATH is
+          # changed to $ORIGIN during packaging; do not leak the ephemeral runner path.
+          echo "SDL3_LIBS=-L$SDL_LIBDIR -lSDL3" >> "$GITHUB_ENV"
           echo "SDL3 32-bit library: $SDL_LIBRARY"
 
       - name: Build recvx with GNU Make
@@ -120,11 +122,33 @@ jobs:
           readelf -h "$EXE" | grep -q 'Intel 80386'
           echo "Native Make link succeeded: $EXE"
 
+      - name: Package executable with SDL3 runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.backend }}" == "gl" ]]; then
+            EXE=build_pc/linux/recvx
+          else
+            EXE=build_pc/linux/recvx_sdlgpu
+          fi
+
+          SDL_LIBRARY="$(find "$RUNNER_TEMP/SDL3-build" -name 'libSDL3.so' -print -quit)"
+          test -n "$SDL_LIBRARY"
+
+          mkdir -p dist
+          cp "$EXE" "dist/$(basename "$EXE")"
+          # Embed the real SDL3 shared object under its SONAME, not its build-tree symlink.
+          cp -L "$SDL_LIBRARY" dist/libSDL3.so.0
+          patchelf --set-rpath '$ORIGIN' "dist/$(basename "$EXE")"
+
+          readelf -d "dist/$(basename "$EXE")" | grep -F '$ORIGIN'
+          readelf -h dist/libSDL3.so.0 | grep -q 'Intel 80386'
+          ldd "dist/$(basename "$EXE")"
+          ! ldd "dist/$(basename "$EXE")" | grep -q 'not found'
+
       - name: Upload Linux executable
         uses: actions/upload-artifact@v4
         with:
           name: recvx-linux-i386-${{ matrix.backend }}
-          path: |
-            build_pc/linux/recvx
-            build_pc/linux/recvx_sdlgpu
+          path: dist/
           if-no-files-found: error
