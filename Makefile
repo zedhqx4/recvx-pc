@@ -77,7 +77,8 @@ CFLAGS += -DPC_NATIVE_LONG -fno-pie \
 	-Wno-error=implicit-function-declaration \
 	-Wno-error=incompatible-pointer-types \
 	-Wno-error=int-conversion \
-	-Wno-error=return-type
+	-Wno-error=return-type \
+	-Wno-error=return-mismatch
 endif
 LDFLAGS += $(ARCH_FLAG)
 ifeq ($(ARCH),x86_64)

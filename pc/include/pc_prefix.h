@@ -10,13 +10,6 @@
 /* C runtime headers first: they must see the host's own "long" */
 #include <stdint.h>
 
-/*
- * PS2 resource fields and work lists store 32-bit guest addresses. On LP64,
- * convert those values explicitly instead of casting them through int.
- */
-#ifndef PC_GUEST_PTR
-#define PC_GUEST_PTR(type, address) ((type*)(uintptr_t)(uint32_t)(address))
-#endif
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +23,26 @@
 #include <errno.h>
 #include <setjmp.h>
 #include <wchar.h>  /* glibc's extern-inline wchar functions need __gnu_inline before legacy attribute shims */
+
+/*
+ * Guest address slots are 32-bit even in the LP64 process. Never silently
+ * truncate a native pointer when writing one of those slots.
+ */
+static __inline uint32_t pc_guest_address32(const void* ptr)
+{
+    uintptr_t address = (uintptr_t)ptr;
+    if (address > UINT32_MAX)
+    {
+        fprintf(stderr, "RECVX: pointer %p is outside the 32-bit guest address range\\n", ptr);
+        abort();
+    }
+    return (uint32_t)address;
+}
+
+#ifndef PC_GUEST_PTR
+#define PC_GUEST_PTR(type, address) ((type*)(uintptr_t)(uint32_t)(address))
+#endif
+#define PC_GUEST_ADDR(pointer) pc_guest_address32((const void*)(pointer))
 
 #ifndef _WIN32
 #include "pc_compat.h"   /* MSVC CRT names (_stricmp, _mkdir, _stat, _findfirst...) over POSIX; before the macros below */
