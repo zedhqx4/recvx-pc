@@ -133,29 +133,54 @@ void njUserInit(void)
     sbInitSystem(hws->mode, hws->frame, hws->count);
     pcOsStartupLog("njUserInit: after sbInitSystem");
 
-    pdSetMode(0); 
+    pcOsStartupLog("njUserInit: before pdSetMode");
+    pdSetMode(0);
+    pcOsStartupLog("njUserInit: after pdSetMode"); 
     
-    npSetMemory((unsigned char*)sys, sizeof(SYS_WORK), 0); 
+    pcOsStartupLog("njUserInit: before npSetMemory");
+    npSetMemory((unsigned char*)sys, sizeof(SYS_WORK), 0);
+    pcOsStartupLog("njUserInit: after npSetMemory"); 
     
     sys->ss_flg = 0x30000; 
    
-    freemem = syMalloc(12845056); 
+    pcOsStartupLog("njUserInit: before main 12.8MB syMalloc");
+    freemem = syMalloc(12845056);
+    pcOsStartupLog((freemem != NULL) ? "njUserInit: main syMalloc succeeded" : "njUserInit: main syMalloc FAILED");
+    if (freemem == NULL)
+    {
+        pcOsStartupLog("njUserInit: cannot continue without main memory block");
+        return;
+    } 
     
+    pcOsStartupLog("njUserInit: before main memory pointer layout");
     njpmemp = freemem + (12255232 - hws->vtx_total); 
     
     Ps2_PXLCONV = njpmemp + 4294639616;
     
     vwbmemp = freemem + (12517376 - hws->vtx_total); 
-    vebmemp = freemem + (12845056 - hws->vtx_total); 
+    vebmemp = freemem + (12845056 - hws->vtx_total);
+    pcOsStartupLog("njUserInit: after main memory pointer layout"); 
     
+    pcOsStartupLog("njUserInit: before njInitTextureBuffer");
     njInitTextureBuffer((signed char*)vwbmemp, 327680);
+    pcOsStartupLog("njUserInit: after njInitTextureBuffer");
     
-    njSetVertexBuffer((unsigned int*)vebmemp, hws->vtx_total); 
+    pcOsStartupLog("njUserInit: before njSetVertexBuffer");
+    njSetVertexBuffer((unsigned int*)vebmemp, hws->vtx_total);
+    pcOsStartupLog("njUserInit: after njSetVertexBuffer"); 
 
+    pcOsStartupLog("njUserInit: before njInitVertexBuffer");
     njInitVertexBuffer(hws->vtx_opq_a, hws->vtx_opq_b, hws->vtx_trs_a, hws->vtx_trs_b, hws->vtx_punch);
-    njInit3D((NJS_VERTEX_BUF*)vwbmemp, 8192); 
+    pcOsStartupLog("njUserInit: after njInitVertexBuffer");
+    pcOsStartupLog("njUserInit: before njInit3D");
+    njInit3D((NJS_VERTEX_BUF*)vwbmemp, 8192);
+    pcOsStartupLog("njUserInit: after njInit3D"); 
+    pcOsStartupLog("njUserInit: before njInitMatrix");
     njInitMatrix((NJS_MATRIX*)&mbuf, 128, 0);
-    njInitPrint(NULL, 0, 0); 
+    pcOsStartupLog("njUserInit: after njInitMatrix");
+    pcOsStartupLog("njUserInit: before njInitPrint");
+    njInitPrint(NULL, 0, 0);
+    pcOsStartupLog("njUserInit: after njInitPrint"); 
     
     njPolygonCullingMode(0);
     
@@ -163,11 +188,15 @@ void njUserInit(void)
     
     njInitView(&view);
     
-    njSetView(&view); 
+    pcOsStartupLog("njUserInit: before njSetView");
+    njSetView(&view);
+    pcOsStartupLog("njUserInit: after njSetView"); 
     
     njGetMatrix(&crmat); 
     
-    npPlusInit(); 
+    pcOsStartupLog("njUserInit: before npPlusInit");
+    npPlusInit();
+    pcOsStartupLog("njUserInit: after npPlusInit"); 
     
     pcOsStartupLog("njUserInit: before njInitTexture");
     njInitTexture(tbuf, 256);
