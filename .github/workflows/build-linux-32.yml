@@ -1,0 +1,85 @@
+name: Linux 32-bit compile
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - linux/build-32
+    paths:
+      - 'src/**'
+      - 'include/**'
+      - 'pc/src/**'
+      - 'pc/include/**'
+      - 'pc/tools/**'
+      - '.gitmodules'
+      - '.github/workflows/build-linux-32.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-build-32-\${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    name: \${{ matrix.backend }} / i386
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [gl, sdlgpu]
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Initialize required source submodules
+        run: |
+          git submodule update --init --recursive \
+            include/recvx-decomp-cri \
+            include/recvx-decomp-katana \
+            include/recvx-decomp-mwcc
+
+      - name: Install 32-bit compiler support
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes gcc-multilib libc6-dev-i386 curl unzip
+
+      - name: Download SDL3 headers
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDL_VERSION=3.4.18
+          ARCHIVE="$RUNNER_TEMP/SDL3-$SDL_VERSION.zip"
+          DEST="$RUNNER_TEMP/sdl3-source"
+          curl --fail --location --retry 3 \
+            "https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.zip" \
+            --output "$ARCHIVE"
+          mkdir -p "$DEST"
+          unzip -q "$ARCHIVE" -d "$DEST"
+          SDL_INCLUDE="$(find "$DEST" -type f -path '*/include/SDL3/SDL.h' -print -quit)"
+          test -n "$SDL_INCLUDE"
+          SDL_INCLUDE="\${SDL_INCLUDE%/SDL3/SDL.h}"
+          echo "SDL_INCLUDE=$SDL_INCLUDE" >> "$GITHUB_ENV"
+          echo "Using SDL headers: $SDL_INCLUDE"
+
+      - name: Compile 32-bit sources
+        run: |
+          python3 pc/tools/build_linux.py \
+            --backend "\${{ matrix.backend }}" \
+            --sdl-include "$SDL_INCLUDE" \
+            -j 2
+
+      - name: Verify i386 object output
+        shell: bash
+        run: |
+          set -euo pipefail
+          count="$(find build_pc/linux/obj -type f -name '*.o' | wc -l)"
+          test "$count" -gt 0
+          object="$(find build_pc/linux/obj -type f -name '*.o' -print -quit)"
+          file "$object"
+          readelf -h "$object" | grep -q 'Intel 80386'
+          echo "Produced $count i386 object files for backend \${{ matrix.backend }}."

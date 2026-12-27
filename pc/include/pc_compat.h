@@ -15,6 +15,14 @@
 #define _stricmp strcasecmp
 #define _strnicmp strncasecmp
 
+/* MSVC 64-bit file positioning and duplication names used by the original PC layer. */
+#ifndef _fseeki64
+#define _fseeki64(stream, offset, origin) fseeko((stream), (off_t)(offset), (origin))
+#endif
+#ifndef _strdup
+#define _strdup strdup
+#endif
+
 #define _stat64 stat          /* with -D_FILE_OFFSET_BITS=64, struct stat has a 64-bit st_size like MSVC's _stat64 */
 #define _stat stat
 #define _S_IFDIR S_IFDIR

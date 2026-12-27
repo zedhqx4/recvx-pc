@@ -33,7 +33,8 @@ BASE_FLAGS = ["-m32", "-std=gnu17", "-fno-strict-aliasing", "-fwrapv", "-fcommon
 
 def system_include_dirs(cc):
     """Directories the compiler searches for <...> headers (parsed from `cc -v`)."""
-    r = subprocess.run([cc, "-m32", "-E", "-Wp,-v", "-xc", "/dev/null"], capture_output=True, text=True)
+    r = subprocess.run([cc, "-m32", "-E", "-Wp,-v", "-xc", "/dev/null"], capture_output=True, text=True,
+                         env=dict(os.environ, LC_ALL="C"))
     dirs, on = [], False
     for line in r.stderr.splitlines():
         if line.startswith("#include <...>"):
@@ -43,6 +44,25 @@ def system_include_dirs(cc):
         elif on:
             dirs.append(line.strip().split(" (")[0])
     return dirs
+
+
+def legacy_diagnostic_flags(cc):
+    """Keep the decompilation's legacy C diagnostics non-fatal on modern GCC/Clang.
+
+    The Windows build historically accepted these constructs. Real unresolved
+    symbols are still caught at link time; only the compiler's stricter default
+    treatment of old C declarations and pointer conversions is relaxed.
+    """
+    flags = [
+        "-Wno-error=implicit-function-declaration",
+        "-Wno-error=incompatible-pointer-types",
+        "-Wno-error=int-conversion",
+    ]
+    if "clang" in os.path.basename(cc).lower():
+        flags.append("-Wno-error=return-type")
+    else:
+        flags.append("-Wno-error=return-mismatch")
+    return flags
 
 
 def scan_includes():
@@ -164,6 +184,7 @@ def main():
     flags += ["-I" + os.path.join(common.ROOT, "pc/src/gfx", opts.backend)]
     if opts.sdl_include:
         flags += ["-I" + opts.sdl_include]
+    flags += legacy_diagnostic_flags(opts.cc)
 
     game = [] if opts.pc_only else common.game_sources()
     pc = [] if opts.game_only else common.pc_sources(opts.backend)
