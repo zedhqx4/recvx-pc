@@ -31,9 +31,9 @@ BASE_FLAGS = ["-m32", "-std=gnu17", "-fno-strict-aliasing", "-fwrapv", "-fcommon
               "-include", "emmintrin.h", "-include", "xmmintrin.h", "-include", "mmintrin.h", "-include", "pc_prefix.h"]
 
 
-def system_include_dirs(cc):
+def system_include_dirs(cc, bits=32):
     """Directories the compiler searches for <...> headers (parsed from `cc -v`)."""
-    r = subprocess.run([cc, "-m32", "-E", "-Wp,-v", "-xc", "/dev/null"], capture_output=True, text=True)
+    r = subprocess.run([cc, "-m%d" % bits, "-E", "-Wp,-v", "-xc", "/dev/null"], capture_output=True, text=True)
     dirs, on = [], False
     for line in r.stderr.splitlines():
         if line.startswith("#include <...>"):
@@ -63,10 +63,11 @@ def scan_includes():
     return names
 
 
-def make_include_shim(cc):
-    """Symlink every include spelling that does not exist as written to the real file (matched ignoring case)."""
+def make_include_shim(cc, ci_inc=CI_INC, bits=32):
+    """Symlink every include spelling that does not exist as written to the real file (matched ignoring case).
+    ci_inc / bits let build_linux.py and the CMake build (pc/tools/cmake_prep.py) share this."""
     dirs = [os.path.join(common.ROOT, i) for i in common.INCLUDES]
-    system = system_include_dirs(cc)
+    system = system_include_dirs(cc, bits)
     index = {}
     for d in dirs:
         for dirpath, _, files in os.walk(d):
@@ -74,8 +75,8 @@ def make_include_shim(cc):
                 p = os.path.join(dirpath, f)
                 index.setdefault(os.path.relpath(p, d).lower().replace("\\", "/"), p)
                 index.setdefault(f.lower(), p)
-    shutil.rmtree(CI_INC, ignore_errors=True)
-    os.makedirs(CI_INC)
+    shutil.rmtree(ci_inc, ignore_errors=True)
+    os.makedirs(ci_inc)
     made = unresolved = 0
     for name in sorted(scan_includes()):
         if any(os.path.exists(os.path.join(d, name)) for d in dirs + system):
@@ -84,7 +85,7 @@ def make_include_shim(cc):
         if not target:
             unresolved += 1
             continue
-        dst = os.path.join(CI_INC, name)
+        dst = os.path.join(ci_inc, name)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         if not os.path.lexists(dst):
             os.symlink(target, dst)

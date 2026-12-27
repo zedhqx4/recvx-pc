@@ -654,3 +654,18 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
   "0.9.341" aparece dos veces arriba. Se dejan tal cual porque ya estan citados en commits y mensajes.
 - Sin cambios de codigo en esta version: solo la fusion. Verificado aqui: `build_linux.py --check`
   (ver el resultado en el mensaje del commit). NO probado: ni MSVC, ni el enlazado ni la ejecucion en Linux.
+
+### 0.9.353 - CMake para Linux/macOS y auditoria de 64 bits
+- Nuevo `CMakeLists.txt` (Linux y macOS; Windows sigue con `build.ps1`): `-DRECVX_BITS=32|64` y `-DRECVX_BACKEND=gl|sdlgpu`, un
+  ejecutable por backend. No repite la lista de fuentes: `pc/tools/cmake_prep.py` la lee de `common.py` al configurar (la misma
+  que usa MSVC) y construye el atajo de mayusculas/minusculas de los `#include`. `PC_NATIVE_LONG` se aplica por archivo.
+- `build_linux.py`: `make_include_shim()` y `system_include_dirs()` aceptan carpeta de salida y bits (los valores por defecto no
+  cambian), para compartirlos con CMake.
+- `pc_overlay.c` no se compila fuera de Windows todavia (usa GDI): paso B4 pendiente.
+- Verificado aqui: configurar y compilar los objetos con 32 bits, 225 de 225 con GL y 226 de 226 con SDL_GPU; el objeto de
+  `binfunc.c` sale identico al compilado a mano; `build_linux.py --check` sigue igual. NO probado: enlazar (no hay SDL3 de 32
+  bits aqui), ejecutar, macOS, ni el modo de 64 bits (solo avisa).
+- Nuevo `coord/AUDITORIA_64BIT.md`: 522 conversiones puntero/entero en 58 archivos por familias, y los riesgos que el compilador
+  no ve (campos de puntero en datos que vienen de archivo, ranuras `EXP0_I`). Corrige una estimacion anterior: la "arena baja"
+  no resuelve la disposicion de las estructuras.
+
