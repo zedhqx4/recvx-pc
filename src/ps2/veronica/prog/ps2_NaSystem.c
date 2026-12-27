@@ -3,6 +3,7 @@
 #include "../../../ps2/veronica/prog/ps2_loadtim2.h"
 #include "../../../ps2/veronica/prog/main.h"
 #include "pc_renderer.h"
+#include "pc_os.h"
 
 
 PS2_NJ_SAVE Ps2_nj_save_current;
@@ -100,11 +101,15 @@ int vsync_func(int cause)
 // 100% matching! 
 void Ps2SetVSyncCounter()
 {
+    pcOsStartupLog("Ps2SetVSyncCounter: before DisableIntc");
     DisableIntc(2);
-    
+    pcOsStartupLog("Ps2SetVSyncCounter: after DisableIntc");
+
     AddIntcHandler(2, vsync_func, 0);
-    
+    pcOsStartupLog("Ps2SetVSyncCounter: after AddIntcHandler");
+
     EnableIntc(2);
+    pcOsStartupLog("Ps2SetVSyncCounter: after EnableIntc");
 }
 
 // 100% matching! 
