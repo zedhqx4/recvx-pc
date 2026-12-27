@@ -73,6 +73,8 @@ jobs:
           SDL_SOURCE="${SDL_HEADER%/include/SDL3/SDL.h}"
           test -f "$SDL_SOURCE/CMakeLists.txt"
 
+          # Ubuntu 24.04's IBus i386 dev package pulls an unavailable GLib i386 dev helper.
+          # Keep D-Bus/Fcitx enabled, but disable IBus for the 32-bit SDL3 build.
           # i386 .pc files first. PulseAudio's dev headers are architecture-neutral
           # and shipped from the amd64 package; the runtime library is i386 and loaded
           # by SDL dynamically.
@@ -150,8 +152,6 @@ jobs:
             -DSDL_VIRTUAL_JOYSTICK=ON \
             -DSDL_LIBUDEV=ON \
             -DSDL_DBUS=ON \
-            # Ubuntu 24.04's IBus i386 dev package pulls an unavailable GLib i386 dev helper.
-            # D-Bus/Fcitx support remains enabled; avoid breaking the 32-bit build for IBus.
             -DSDL_IBUS=OFF \
             -DSDL_LIBURING=ON
 
