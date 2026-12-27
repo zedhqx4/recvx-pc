@@ -72,7 +72,6 @@ Sint32 ADX_DecodeInfoSpsd(Sint8 *ibuf, Sint32 ibuflen, Sint16 *dlen, Sint8 *code
 Sint32 ADXB_DecodeHeaderSpsd(ADXB adxb, Sint8 *ibuf, Sint32 ibuflen)
 {
 	Sint16 dlen;
-    Sint32 temp;
 
     adxb->hdcdflag = 1;
 
@@ -81,7 +80,7 @@ Sint32 ADXB_DecodeHeaderSpsd(ADXB adxb, Sint8 *ibuf, Sint32 ibuflen)
         return 0;
     }
 
-    temp = (Sint32)&adxb->unk4C;
+
     
     adxb->cof = 0;
     
@@ -104,7 +103,11 @@ Sint32 ADXB_DecodeHeaderSpsd(ADXB adxb, Sint8 *ibuf, Sint32 ibuflen)
     adxb->unk7C = 0;
     adxb->unk7E = 0;
     
-    adxb->unk80 = temp; 
+#if defined(PC_ABI_LP64)
+    adxb->unk80 = &adxb->unk4C;
+#else
+    adxb->unk80 = (Sint32)(uintptr_t)&adxb->unk4C;
+#endif
     
     adxb->curwpos = 0;
     
@@ -112,7 +115,7 @@ Sint32 ADXB_DecodeHeaderSpsd(ADXB adxb, Sint8 *ibuf, Sint32 ibuflen)
     
     adxb->fmttype = 2;
 
-    memset((void*)temp, 0, sizeof(Sint32));
+    memset(&adxb->unk4C, 0, sizeof(adxb->unk4C));
     
     return dlen;
 }

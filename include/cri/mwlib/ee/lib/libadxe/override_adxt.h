@@ -76,7 +76,11 @@ typedef struct _adx_intbuf
     AdxDecPara dp;   
     Sint16 unk7C;
     Sint16 unk7E;
-    Sint32 unk80;
+#if defined(PC_ABI_LP64)
+    void* unk80;          /* native pointer to unk4C on the 64-bit host */
+#else
+    Sint32 unk80;         /* original 32-bit pointer slot */
+#endif
     Sint32 ndecsmpl;
     void* (*getwrfunc)();
     void *getwrobj;

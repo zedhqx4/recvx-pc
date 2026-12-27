@@ -151,9 +151,12 @@ Sint32 ADXB_DecodeHeaderAdx(ADXB adxb, Sint8 *ibuf, Sint32 ibuflen)
     adxb->unk7C = adxb->unk48; // no idea what these fields are, they aren't referenced anywhere else
     adxb->unk7E = adxb->unk4A;
  
-    adxb->unk80 = (Sint32)&adxb->unk4C; 
-
-    memset((void*)adxb->unk80, 0, sizeof(Sint32));
+#if defined(PC_ABI_LP64)
+    adxb->unk80 = &adxb->unk4C;
+#else
+    adxb->unk80 = (Sint32)(uintptr_t)&adxb->unk4C;
+#endif
+    memset(&adxb->unk4C, 0, sizeof(adxb->unk4C));
 
     return dlen;
 }
