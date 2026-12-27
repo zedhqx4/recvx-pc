@@ -219,6 +219,36 @@ not exist, the game loads variant 0 instead of waiting forever.
 the randomizer's `rando:` lines (doors taken, music swapped): the room is expanded in place
 inside a fixed pool, and the randomizer checks every room it changes against that pool.
 
+## Building on Linux (Arch Linux)
+
+The Linux executable is built natively with **GNU Make and GCC**, but deliberately targets
+**32-bit x86 (i386)**. The game's loaders and data structures assume 32-bit pointers; this is
+not a 64-bit build.
+
+On Arch Linux, enable the official `multilib` repository and install the compiler, SDL3 headers,
+and 32-bit runtime libraries:
+
+```bash
+sudo pacman -S --needed base-devel pkgconf sdl3 lib32-sdl3 lib32-gcc-libs
+```
+
+Build the OpenGL version:
+
+```bash
+make -j"$(nproc)" BACKEND=gl
+```
+
+The executable is written to `build_pc/linux/recvx`. To build the SDL_GPU backend instead:
+
+```bash
+make -j"$(nproc)" BACKEND=sdlgpu
+```
+
+That produces `build_pc/linux/recvx_sdlgpu`. `make check` compiles all translation units to
+i386 objects without linking; the default `make` target performs the final link as well.
+The Linux build currently produces the game executable; the Win32 `recvx-config.exe` setup UI
+has not yet been ported.
+
 ## How it works
 
 The upstream decompiled sources are kept as they are; every PC change is wrapped in
