@@ -3,7 +3,9 @@
 #include "../../../ps2/veronica/prog/ps2_loadtim2.h"
 #include "../../../ps2/veronica/prog/main.h"
 #include "pc_renderer.h"
-#include "pc_os.h"
+
+/* Implemented by the native PC OS layer; keep this decomp unit independent of pc_os.h. */
+extern void pcOsStartupLog(const char* message);
 
 
 PS2_NJ_SAVE Ps2_nj_save_current;
