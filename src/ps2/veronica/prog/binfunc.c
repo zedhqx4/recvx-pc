@@ -143,9 +143,11 @@ static PcBinOwner* pc_bin_owner_find(void* raw_base)
 
 static PcBinOwner* pc_bin_owner_create(void* raw_base)
 {
-    PcBinOwner* owner;
+    PcBinOwner* owner = pc_bin_owner_find(raw_base);
 
-    bhBinfuncRelease(raw_base);
+    /* One raw file block may be referenced by several runtime work records. */
+    if (owner != NULL)
+        return owner;
 
     owner = (PcBinOwner*)calloc(1, sizeof(*owner));
     if (owner == NULL)
