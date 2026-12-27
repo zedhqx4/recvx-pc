@@ -702,7 +702,7 @@ void npCalcMorphing(NJS_CNK_OBJECT* obj_a, NJS_CNK_OBJECT* obj_b, float no, int 
             
             ulSize += 64 - (ulSize & 0x3F);
             
-            np.bp2 = (unsigned char*)((int)np.bp2 + ulSize);
+            np.bp2 += ulSize;
             
             npTransform(obj_a, obj_b, no, i);
         }

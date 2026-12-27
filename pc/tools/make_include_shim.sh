@@ -6,6 +6,7 @@ set -euo pipefail
 ROOT=${1:?repository root required}
 CC=${2:-gcc}
 OUT=${3:?include-shim output path required}
+ARCH_FLAG=${4:--m32}
 cd "$ROOT"
 
 KATANA_SRC="include/recvx-decomp-katana/KATANA/Include"
@@ -36,7 +37,7 @@ include_roots=(
 
 read -r -a cc_cmd <<< "$CC"
 mapfile -t system_dirs < <(
-    LC_ALL=C "${cc_cmd[@]}" -m32 -E -Wp,-v -xc /dev/null 2>&1 |
+    LC_ALL=C "${cc_cmd[@]}" "$ARCH_FLAG" -E -Wp,-v -xc /dev/null 2>&1 |
         awk '
             /#include <\.\.\.> search starts here:/ { searching=1; next }
             /End of search list/ { searching=0 }
@@ -85,8 +86,6 @@ for name in "${include_names[@]}"; do
     done
     [[ "$found" -eq 0 ]] || continue
 
-    # Relative quoted includes resolve against their own source file. Never
-    # construct ../ symlinks that would escape the generated include directory.
     case "$name" in ../*|*/../*) continue ;; esac
 
     key=${name,,}
@@ -107,4 +106,4 @@ for name in "${include_names[@]}"; do
     made=$((made + 1))
 done
 
-printf 'Linux include aliases: %d created; %d unresolved optional/system spellings.\n' "$made" "$unresolved"
+printf 'Linux include aliases (%s): %d created; %d unresolved optional/system spellings.\n' "$ARCH_FLAG" "$made" "$unresolved"

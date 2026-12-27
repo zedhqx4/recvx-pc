@@ -37,6 +37,7 @@ SDL3_INCLUDE ?=
 # This matches the original PC build's ABI and compiler assumptions. No AVX/AVX2
 # flags are used; SSE2 is the target baseline.
 CPPFLAGS += -DTARGET_PC -D_GNU_SOURCE -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -D_FILE_OFFSET_BITS=64
+CPPFLAGS += $(ARCH_ABI_DEFINE)
 CPPFLAGS += -I$(CI_INC) \
 	-Ipc/include \
 	-Ibuild_pc/katana_inc \

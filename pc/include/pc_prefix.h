@@ -36,6 +36,21 @@
 #endif
 #include "pc_vu0.h"
 
+/* The EE (and the MWCC compiler the game was built with) have a 64-bit "long"; game code and
+ * structures depend on it (GS register values, DMA tags, file data). On the i386 build it is
+ * emulated below. The native x86-64 build uses the host's LP64 long and pointer widths. */
+#if defined(PC_ABI_LP64)
+_Static_assert(sizeof(void*) == 8, "PC_ABI_LP64 requires 64-bit pointers");
+_Static_assert(sizeof(long) == 8, "PC_ABI_LP64 requires 64-bit long");
+_Static_assert(sizeof(size_t) == 8, "PC_ABI_LP64 requires 64-bit size_t");
+_Static_assert(sizeof(uintptr_t) == 8, "PC_ABI_LP64 requires 64-bit uintptr_t");
+#elif defined(PC_ABI_ILP32)
+_Static_assert(sizeof(void*) == 4, "PC_ABI_ILP32 requires 32-bit pointers");
+_Static_assert(sizeof(long) == 4, "PC_ABI_ILP32 requires 32-bit long");
+_Static_assert(sizeof(size_t) == 4, "PC_ABI_ILP32 requires 32-bit size_t");
+_Static_assert(sizeof(uintptr_t) == 4, "PC_ABI_ILP32 requires 32-bit uintptr_t");
+#endif
+
 /* The EE C library's rand() returns 0..0x7FFFFFFF (game code divides by 2^31); MSVC's stops
  * at 32767. Same generator as the EE newlib. */
 static __inline int pc_rand_impl(int seed, int set)
@@ -58,9 +73,8 @@ static __inline int pc_rand_impl(int seed, int set)
 #include <stdarg.h>
 typedef va_list __gnuc_va_list;
 
-/* The EE (and the MWCC compiler the game was built with) have a 64-bit "long"; game code and
- * structures depend on it (GS register values, DMA tags, file data). PC platform files that
- * talk to Windows/SDL are compiled with PC_NATIVE_LONG instead. */
+/* In the 32-bit Linux port the EE's 64-bit long is emulated in game/decomp files.
+ * In native x86-64 (and selected i386 platform units), keep the host's native long. */
 #ifndef PC_NATIVE_LONG
 #define long long long
 #endif
