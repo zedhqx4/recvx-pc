@@ -228,53 +228,52 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
     for (i = 0; i < dvd_image_data_max; i++)
     {
         char startup_message[256];
+        char normalized_file_name[256];
+        size_t name_len;
         snprintf(startup_message, sizeof(startup_message), "gdFsInit: disc entry %u/%u: %.180s",
                  i + 1, dvd_image_data_max, dvd_image_data[i].file_name);
         pcOsStartupLog(startup_message);
 
         /*
          * dvd_image_data[].file_name points at string literals in
-         * ps2_dvd_image.c. The original console code uppercased that storage
-         * in place, but it is read-only in the native PC executable.
-         * Normalize a local copy instead of writing through the pointer.
+         * ps2_dvd_image.c. The console code uppercased that storage in place,
+         * but it is read-only in the native PC executable. Normalize a local
+         * copy instead of writing through the pointer.
          */
+        name_len = strlen(dvd_image_data[i].file_name);
+        if (name_len >= sizeof(normalized_file_name))
         {
-            char normalized_file_name[256];
-            size_t name_len = strlen(dvd_image_data[i].file_name);
+            pcOsStartupLog("gdFsInit: disc filename exceeds buffer");
+            return -1;
+        }
 
-            if (name_len >= sizeof(normalized_file_name))
+        for (j = 0; j < name_len; j++)
+        {
+            char c = dvd_image_data[i].file_name[j];
+            normalized_file_name[j] = ((c >= 'a') && (c <= 'z')) ? (char)(c - ' ') : c;
+        }
+        normalized_file_name[name_len] = 0;
+
+        snprintf(read_f_name, sizeof(read_f_name), "\\%s;1", normalized_file_name);
+        pcOsStartupLog("gdFsInit: calling sceCdSearchFile");
+
+        while (sceCdSearchFile(&file_data, read_f_name) == 0)
+        {
+            pcOsStartupLog("gdFsInit: sceCdSearchFile returned 0; retrying");
+            int loop;
+
+            for (loop = 0; loop < 20; loop++)
             {
-                pcOsStartupLog("gdFsInit: disc filename exceeds buffer");
-                return -1;
+                /* PC: no delay padding */
+                /* PC: no delay padding */
+                /* PC: no delay padding */
+                /* PC: no delay padding */
             }
 
-            for (j = 0; j < name_len; j++)
-            {
-                char c = dvd_image_data[i].file_name[j];
-                normalized_file_name[j] = ((c >= 'a') && (c <= 'z')) ? (char)(c - ' ') : c;
-            }
-            normalized_file_name[name_len] = 0;
+            printf("found_serach %s\\n", read_f_name);
+        }
 
-            snprintf(read_f_name, sizeof(read_f_name), "\\%s;1", normalized_file_name);
-
-            pcOsStartupLog("gdFsInit: calling sceCdSearchFile");
-            while (sceCdSearchFile(&file_data, read_f_name) == 0)
-            {
-                pcOsStartupLog("gdFsInit: sceCdSearchFile returned 0; retrying");
-                int loop;
-
-                for (loop = 0; loop < 20; loop++)
-                {
-                    /* PC: no delay padding */
-                    /* PC: no delay padding */
-                    /* PC: no delay padding */
-                    /* PC: no delay padding */
-                }
-
-                printf("found_serach %s\\n", read_f_name);
-            }
-            
-            if (dvd_image_data[i].link_file != 0) 
+        if (dvd_image_data[i].link_file != 0) 
             {
                 __gdfs_dir_ent[file_count].fad = file_data.lsn;
                 
@@ -372,7 +371,7 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
             
             __gdfs_dir_ent[file_count].sid = 0;
             
-            sprintf((char*)__gdfs_dir_ent[file_count].fname, "%s", dvd_image_data[i].file_name);
+            sprintf((char*)__gdfs_dir_ent[file_count].fname, "%s", normalized_file_name);
             
             file_count++;
             
