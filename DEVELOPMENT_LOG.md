@@ -500,3 +500,10 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - `pc_os_win32.c` queda envuelto en `#ifdef _WIN32`; cada archivo esta vacio en el otro sistema. El codigo de Windows no cambio.
 - Comprobado aqui: 225 de 226 archivos compilan con gcc -m32 (falta `pc_overlay.c`, B4). Un programa de prueba -m32 que usa solo este archivo cambia entre dos fibras en el orden esperado, duerme 10 ms en 10.00 ms y lee memoria. No se ha enlazado el juego ni corrido en Linux.
 - Sin verificar: la compilacion con MSVC de `pc_os_win32.c` envuelto.
+
+### 0.9.341 - Linux: `sce_pc.h` autocontenido y errores del compilador agrupados
+- Primera compilacion en Arch (gcc, `python3 pc/tools/build_linux.py --backend gl --cc gcc -j 4`): fallaron los 226 archivos con los mismos tres errores en `pc/include/sce_pc.h`
+  (`uint64_t` / `int64_t` desconocidos, lineas 11, 17 y 53). En la maquina de desarrollo (gcc 13, Ubuntu) la misma rama compila 225 de 226 (solo `pc_overlay.c`, pendiente B4), asi que no pude reproducirlo.
+- `sce_pc.h` ahora incluye `<stdint.h>`: un encabezado no debe depender de que otro se haya incluido antes. Si el fallo era ese, queda arreglado.
+- `build_linux.py` ahora ejecuta gcc con `LC_ALL=C` (mensajes en ingles aunque el sistema este en espanol), imprime la version del compilador, muestra la cadena de `#include` que llevo al primer error y agrupa los
+  archivos que fallan con el mismo primer error (226 bloques iguales pasan a ser uno), para que el siguiente log diga quien incluye `sce_pc.h` antes de `stdint.h` si el problema sigue.

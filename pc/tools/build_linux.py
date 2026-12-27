@@ -120,8 +120,19 @@ def compile_one(job):
     cc, flags, src, check = job
     native = ["-DPC_NATIVE_LONG"] if "/DPC_NATIVE_LONG" in common.extra_flags(src) else []
     out = ["-fsyntax-only"] if check else ["-c", "-o", obj_path(src)]
-    r = subprocess.run([cc] + flags + native + out + [src], capture_output=True, text=True, errors="replace", cwd=common.ROOT)
-    errs = [l for l in (r.stdout + r.stderr).splitlines() if re.search(r"\b(error|fatal error):", l)]
+    # LC_ALL=C: gcc's messages in English whatever the user's language, so a pasted log is easy to search
+    r = subprocess.run([cc] + flags + native + out + [src], capture_output=True, text=True, errors="replace", cwd=common.ROOT,
+                       env=dict(os.environ, LC_ALL="C"))
+    lines = (r.stdout + r.stderr).splitlines()
+    errs = []
+    for i, l in enumerate(lines):
+        if re.search(r"\b(error|fatal error):", l):
+            if not errs:   # before the first error, the chain of #includes that led to it ("In file included from ..."): who pulled the header in
+                j = i
+                while j > 0 and re.match(r"^(In file included from|\s+from )", lines[j - 1]):
+                    j -= 1
+                errs.extend(lines[j:i])
+            errs.append(l)
     return src, r.returncode == 0, errs
 
 
@@ -162,16 +173,20 @@ def main():
         todo = sources
     else:
         todo = [s for s in sources if not os.path.exists(obj_path(s)) or os.path.getmtime(obj_path(s)) < max(source_mtime(s), hdr)]
-    print(f"{'checking' if opts.check else 'compiling'} {len(todo)}/{len(sources)} files with {opts.cc} -m32")
+    print(f"{'checking' if opts.check else 'compiling'} {len(todo)}/{len(sources)} files with {opts.cc} -m32 ({subprocess.run([opts.cc, '--version'], capture_output=True, text=True).stdout.splitlines()[0]})")
     t0 = time.time()
     failed = []
+    groups = {}   # first error -> [files, the lines to show]: 226 files that all die on the same line are one problem, not 226
     with ThreadPoolExecutor(opts.j) as ex:
         for src, ok, errs in ex.map(compile_one, [(opts.cc, flags, s, opts.check) for s in todo]):
             if not ok:
                 failed.append(src)
-                print(f"FAILED {common.rel(src)}")
-                for e in errs[:3]:
-                    print("    " + e.replace(common.ROOT + "/", ""))
+                key = next((e for e in errs if re.search(r"\b(error|fatal error):", e)), "(no error line)")
+                groups.setdefault(key, [[], errs])[0].append(src)
+    for key, (files, errs) in groups.items():
+        print(f"FAILED {len(files)} file(s), first one {common.rel(files[0])}:")
+        for e in errs[:10]:
+            print("    " + e.replace(common.ROOT + "/", ""))
     print(f"{len(todo) - len(failed)} ok, {len(failed)} failed in {time.time() - t0:.0f} s")
     if failed or opts.check:
         return 1 if failed else 0

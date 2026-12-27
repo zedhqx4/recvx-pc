@@ -2,6 +2,8 @@
  * Only what the game code needs is declared here; implementations live in pc/src. */
 #pragma once
 
+#include <stdint.h>   /* uint64_t below; the PC build force-includes pc_prefix.h first, but a header must not depend on that */
+
 typedef unsigned char      u_char;
 typedef unsigned short     u_short;
 typedef unsigned int       u_int;
