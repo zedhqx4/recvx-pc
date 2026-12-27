@@ -1767,21 +1767,29 @@ void bhEff304(O_WRK* oP)
 
     p0P = ry_shadow_points[shadow_slot].points[0];
     p1P = ry_shadow_points[shadow_slot].points[1];
-#else
-    p0P = (NJS_POINT3*)(uintptr_t)(unsigned int)oP->ct0;
-    p1P = (NJS_POINT3*)(uintptr_t)(unsigned int)oP->ct1;
-#endif
-
     if ((p0P == NULL) || (p1P == NULL))
     {
         return;
     }
+#else
+    p0P = (NJS_POINT3*)oP->ct0;
+    p1P = (NJS_POINT3*)oP->ct1;
+#endif
 
     pp.x = (p0P->x + p1P->x) * 0.5f;
     pp.y = (p0P->y + p1P->y) * 0.5f;
     pp.z = (p0P->z + p1P->z) * 0.5f;
     
 #if defined(PC_ABI_LP64)
+    p2P = ry_shadow_points[shadow_slot].points[2];
+    if (p2P == NULL)
+    {
+        return;
+    }
+#else
+    p2P = (NJS_POINT3*)oP->ct2;
+#endif
+
     p2P = ry_shadow_points[shadow_slot].points[2];
 #else
     p2P = (NJS_POINT3*)(uintptr_t)(unsigned int)oP->ct2;
