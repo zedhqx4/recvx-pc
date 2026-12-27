@@ -21,6 +21,23 @@
  *                 and will change when the corresponding slice is moved; nothing calls them yet.
  */
 #pragma once
+#include <stdint.h>
+
+/* ---- Window and presentation (used by the platform layer, pc_platform.c) -------------------------------------------------- */
+/* The platform owns the SDL window and the event loop; the backend owns everything API-specific about it. Order of calls:
+ *   gfxWindowFlags   extra SDL_WindowFlags the window must be created with (OpenGL: SDL_WINDOW_OPENGL; SDL_GPU: none)
+ *   gfxWindowPrepare before the window exists: API attributes (OpenGL: context version, double buffering)
+ *   gfxContextCreate after the window exists (sdl_window is an SDL_Window*): creates the GL context / GPU device, claims the window and
+ *                    sets vertical sync (vsync 1 = on). Returns 0 on failure after telling the user (fatal message).
+ *   gfxSwap          shows the finished frame (OpenGL: swap buffers; SDL_GPU: acquire the swapchain image and submit)
+ *   gfxWindow        the SDL_Window* being presented (NULL before gfxContextCreate)
+ *   gfxApiName       "OpenGL 3.3", "SDL_GPU", ... for messages */
+uint64_t gfxWindowFlags(void);
+void gfxWindowPrepare(void);
+int gfxContextCreate(void* sdl_window, int vsync);
+void gfxSwap(void);
+void* gfxWindow(void);
+const char* gfxApiName(void);
 
 /* ---- Textures (slice 1) ---------------------------------------------------------------------------------------------- */
 
@@ -123,6 +140,11 @@ void gfxClearRect(unsigned int target, int width, int height, int x, int y, int 
                   unsigned int bind_after);
 /* Makes `target` the current one for the parts of the renderer that have not been moved to the backend yet. */
 void gfxTargetBind(unsigned int target);
+
+/* Row order of a render target when it is SAMPLED as a texture. OpenGL keeps the rows of a framebuffer's texture bottom-first, so a core that
+ * draws a target back as a texture counts v from the bottom (v = height - y). SDL_GPU, Direct3D and Metal keep them top-first, like every other
+ * texture, so v = y. Returns 1 for the first case, 0 for the second. The core asks instead of assuming (the shadow mask was mirrored in SDL_GPU). */
+int gfxTargetTexturesFlipped(void);
 
 /* ---- Render texture, copies and read-back (slice 5) ------------------------------------------------------------------- */
 

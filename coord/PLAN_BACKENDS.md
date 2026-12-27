@@ -52,3 +52,39 @@ contra una referencia de git (por defecto `origin/optimizacion`) y contra la ram
 5 escenarios de fallo (framebuffer incompleto, shader o enlace que fallan). Hay que ejecutarlo tras CADA rebanada:
 `SDL3_INCLUDE=<carpeta con SDL3/SDL.h> pc/tools/gfx_trace/run.sh`. Un cambio deliberado de una sola llamada se detecta.
 Limite: comprueba QUE llamadas GL se hacen y en que orden, no que se vean bien; eso sigue siendo la comparacion de capturas F8.
+
+## SDL_GPU: lo comprobado antes de empezar (2026-12-25)
+- `SDL_gpu.h` de SDL 3.4.18 ofrece formatos de shader SPIR-V (Vulkan), DXBC/DXIL (D3D12) y MSL/metallib (Metal); textura RGBA16F; profundidad D16/D24/D32; factor de mezcla con color constante (`SDL_SetGPUBlendConstants`); modos de presentacion VSYNC/IMMEDIATE/MAILBOX.
+- SDL_shadercross existe como biblioteca aparte para convertir shaders (HLSL/SPIR-V a DXBC/DXIL/MSL/SPIR-V). No la he usado todavia.
+- `pc_platform.c` crea la ventana con `SDL_WINDOW_OPENGL`, el contexto GL y llama `SDL_GL_SwapWindow` en 4 sitios: con SDL_GPU esas rutas deben depender del backend (ventana sin OpenGL, swapchain propio).
+- D3D12 no es D3D11: con SDL_GPU quedan Vulkan, D3D12 y Metal; DirectX 11 y OpenGL ES necesitarian otro backend.
+- Sin verificar: SDL_GPU en un proceso x86 de 32 bits en Windows, y que el driver traiga Vulkan de 32 bits.
+
+## Peticion del usuario (2026-12-25): cubrir tambien DirectX 9
+- DX9 seria un backend aparte (no sale de SDL_GPU). Implica reescribir los 8 shaders para Shader Model 3.0 y limites de esa generacion. Sin decidir: si se escribe a mano o se genera desde una sola fuente de shaders (por ejemplo SPIRV-Cross hacia HLSL; no verificado que cubra SM 3.0 con nuestros shaders).
+- Por resolver con el usuario: objetivo de DX9 (GPU muy antiguas sin OpenGL 3.3, o drivers de OpenGL problematicos en Windows).
+
+- Fase 1 de SDL_GPU hecha (0.9.341): ventana, dispositivo, swapchain, presentacion con color de prueba. Siguiente: texturas y objetivos de render, luego dibujo con shaders (SPIR-V/DXIL).
+
+## Resultado de la fase 1 (2026-12-25, GTX 1050 Ti, Windows, exe de 32 bits)
+- Direct3D 12: dispositivo y swapchain creados, juego en marcha (log: `driver=direct3d12`, driver 32.0.15.8266). Arranque: ~3 s para crear el dispositivo.
+- Vulkan (`gpu_driver=vulkan`): dispositivo y swapchain creados, juego en marcha, incluida la carga de una pelicula (log: `driver=vulkan`, NVIDIA 582.66). Arranque: ~2 s. Queda comprobado que el driver de NVIDIA ofrece Vulkan para procesos de 32 bits.
+- Ambos: 33.4 ms por cuadro, 0.2 a 0.5 ms esperando a la GPU, audio y mando sin cambios.
+
+## Herramienta de shaders para la fase 2 (comprobado en este contenedor)
+- `glslangValidator` 15.1 y `spirv-val` se instalan con apt (GLSL a SPIR-V y validacion). `spirv-cross` figura en apt, sin instalar todavia. No hay `dxc`.
+- Camino propuesto: una sola fuente GLSL 450 por shader, compilada a SPIR-V con glslang; para D3D12, SPIR-V a HLSL con SPIRV-Cross y a DXBC (SM 5.1) con `fxc` en el runner de Windows. Sin verificar: que `fxc` este en el runner windows-2022 y que SPIRV-Cross traduzca nuestros 8 shaders (en especial `gl_FragDepth`).
+- Los binarios compilados se guardan en el repo para que compilar el juego no dependa de esas herramientas.
+
+- Rebanada 1 de la fase 2 hecha (0.9.343): texturas, objetivos, limpiezas, copia final. Siguientes: 2 shader principal y gfxDraw (en dos pasos: 2D/UI y luego 3D), 3 copias y lectura de pixeles (render texture, F8), 4 post-proceso y desenfoque.
+
+## Resultado de la rebanada 2 (0.9.344, sin probar)
+- Hecho en codigo: shaders GLSL 450 -> SPIR-V, cola de dibujos con una subida de vertices por vaciado, pipelines en cache, muestreadores en cache, `gfxClearRect` como cuadrilatero.
+- Por comprobar con el exe (Vulkan, `gpu_driver=vulkan`): que dibuje algo; orientacion; caras (`cull_back`); mezcla con `blend_fix`; rendimiento (ver la linea de 600 cuadros).
+- Siguiente: rebanada 3 (texturas de render, copias, lectura de pixeles) y 4 (pase final y desenfoque); luego los shaders de D3D12 (SPIR-V -> HLSL con SPIRV-Cross -> DXBC con `fxc`).
+
+- [2026-12-26] R4 (0.9.347) escrita: pase final y desenfoque de movimiento en SDL_GPU (Vulkan). Sin probar en pantalla. Siguiente: shaders de D3D12 (SPIR-V -> HLSL -> DXBC), temporizadores de GPU, comprobar `cull_back`.
+- [2026-12-26] R5 (0.9.348) escrita: D3D12 con HLSL (SPIRV-Cross) compilado al arrancar con d3dcompiler_47. Sin probar. Siguiente: temporizadores de GPU y comprobar `cull_back`; despues DX9.
+- [2026-12-26] R5 probada en D3D12 por el usuario: dibuja todo, pero el pipeline del pase final es rechazado (E_INVALIDARG). 0.9.349 agrega variantes y diagnostico; pendiente de otro log.
+- [2026-12-26] D3D12: el pipeline del blur se crea y el de post no => culpa de post.frag. 0.9.350 le quita la lectura de SV_Position (hipotesis). Probar en D3D12 y confirmar que Vulkan se ve igual.
+- [2026-12-26] Cerrados: temporizadores de GPU (no hay consultas de tiempo en SDL_GPU; el backend lo avisa en el log) y `cull_back` (sentido de caras verificado en el codigo de SDL; el juego no lo usa en esta rama). Siguiente: DX9.
