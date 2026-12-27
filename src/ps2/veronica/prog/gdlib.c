@@ -2,6 +2,8 @@
 #include "../../../ps2/veronica/prog/ps2_sg_maloc.h"
 #include "../../../ps2/veronica/prog/main.h"
 
+extern void pcOsStartupLog(const char* message);
+
 unsigned char* pDirWork;
 unsigned char* pDirTbl;
 GDFS_DIRREC GdDirRec;
@@ -45,8 +47,19 @@ unsigned int InitGdSystem()
     unsigned int i;
     int GdErrorCode;
 
-    pDirWork = syMalloc(5484); 
+    pcOsStartupLog("InitGdSystem: before allocating pDirWork");
+    pDirWork = syMalloc(5484);
+    pcOsStartupLog((pDirWork != NULL) ? "InitGdSystem: pDirWork allocated" : "InitGdSystem: pDirWork allocation FAILED");
+
+    pcOsStartupLog("InitGdSystem: before allocating pDirTbl");
     pDirTbl = syMalloc((MaxDirectoryEntry * 44) + 16);
+    pcOsStartupLog((pDirTbl != NULL) ? "InitGdSystem: pDirTbl allocated" : "InitGdSystem: pDirTbl allocation FAILED");
+
+    if ((pDirWork == NULL) || (pDirTbl == NULL))
+    {
+        pcOsStartupLog("InitGdSystem: directory allocation failed; aborting");
+        return 1;
+    }
 
     RequestReadFlag = 0; 
     RequestReadBufferFlag = 0; 
@@ -56,7 +69,9 @@ unsigned int InitGdSystem()
 
     for (i = 0; i < 128; i++) 
     { 
-        GdErrorCode = gdFsInit(14, (void*)pDirWork, MaxDirectoryEntry, pDirTbl); 
+        pcOsStartupLog("InitGdSystem: before gdFsInit");
+        GdErrorCode = gdFsInit(14, (void*)pDirWork, MaxDirectoryEntry, pDirTbl);
+        pcOsStartupLog("InitGdSystem: gdFsInit returned"); 
 
         if ((GdErrorCode == -23) || (GdErrorCode == -33)) 
         {
@@ -65,12 +80,20 @@ unsigned int InitGdSystem()
 
         if (GdErrorCode == 0) 
         {
+            pcOsStartupLog("InitGdSystem: before gdFsCreateDirhn");
             GdDirRec = gdFsCreateDirhn((void*)pDirTbl, MaxDirectoryEntry);
+            pcOsStartupLog("InitGdSystem: after gdFsCreateDirhn");
             
-            gdFsLoadDir("\\", GdDirRec); 
+            pcOsStartupLog("InitGdSystem: before gdFsLoadDir");
+            gdFsLoadDir("\\", GdDirRec);
+            pcOsStartupLog("InitGdSystem: after gdFsLoadDir"); 
+            pcOsStartupLog("InitGdSystem: before gdFsSetDir");
             gdFsSetDir(GdDirRec);
+            pcOsStartupLog("InitGdSystem: after gdFsSetDir");
 
-            gdFsEntryErrFuncAll((GDFS_ERRFUNC)CallbackGdErrorFunc, NULL); 
+            pcOsStartupLog("InitGdSystem: before gdFsEntryErrFuncAll");
+            gdFsEntryErrFuncAll((GDFS_ERRFUNC)CallbackGdErrorFunc, NULL);
+            pcOsStartupLog("InitGdSystem: after gdFsEntryErrFuncAll; returning success"); 
 
             return 0; 
         }
