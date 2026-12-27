@@ -1,8 +1,34 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
 #include "../../../ps2/veronica/prog/ps2_NaTextureFunction.h"
 #include "../../../ps2/veronica/prog/ps2_dummy.h"
 #include "../../../ps2/veronica/prog/ps2_loadtim2.h"
 #include "../../../ps2/veronica/prog/ps2_texture.h"
 #include "../../../ps2/veronica/prog/main.h"
+
+/*
+ * Ninja's NJS_TEXNAME.texaddr is a 32-bit guest address, not a native C pointer.
+ * The table it references must live in the low 4 GiB window.
+ */
+static Uint32 ps2_texmemlist_to_guest_address(const NJS_TEXMEMLIST* ptr)
+{
+    uintptr_t address = (uintptr_t)ptr;
+
+    if (address > UINT32_MAX)
+    {
+        fprintf(stderr, "RECVX: NJS_TEXMEMLIST address is outside the 32-bit guest space: %p\n", (const void*)ptr);
+        abort();
+    }
+
+    return (Uint32)address;
+}
+
+static NJS_TEXMEMLIST* ps2_texmemlist_from_guest_address(Uint32 address)
+{
+    return (NJS_TEXMEMLIST*)(uintptr_t)address;
+}
 
 NJS_TEXMEMLIST* Ps2_tex_info __attribute__((aligned(64)));
 unsigned int Ps2_texmemlist_num;
@@ -246,14 +272,14 @@ Sint32	njLoadTexture(NJS_TEXLIST *texlist)
                     
                     if ((cont_no = SearchNullNumber()) >= 0)
                     {
-                        texlist->textures[j].texaddr = (unsigned int)&addr[cont_no];
+                        texlist->textures[j].texaddr = ps2_texmemlist_to_guest_address(&addr[cont_no]);
                     }
                     else 
                     {
                         exit(0);
                     }
 
-                    addr[cont_no] = *(NJS_TEXMEMLIST*)texlist->textures[j - 1].texaddr;
+                    addr[cont_no] = *ps2_texmemlist_from_guest_address(texlist->textures[j - 1].texaddr);
                     
                     addr[cont_no].count = 1;
                     
@@ -279,13 +305,13 @@ Sint32	njLoadTexture(NJS_TEXLIST *texlist)
                 
                 ((TIM2_PICTUREHEADER_EX*)addr[no].texinfo.texsurface.pSurface)->admin.count++;
                 
-                texlist->textures[j].texaddr = (unsigned int)&addr[no];
+                texlist->textures[j].texaddr = ps2_texmemlist_to_guest_address(&addr[no]);
             } 
             else 
             {
                 if ((no = SearchNullNumber()) >= 0) 
                 {
-                    texlist->textures[j].texaddr = (unsigned int)&addr[no];
+                    texlist->textures[j].texaddr = ps2_texmemlist_to_guest_address(&addr[no]);
                 } 
                 else
                 {
@@ -361,7 +387,7 @@ Sint32	njSetTextureNum(Uint32 n)
     
     Ps2_current_texno = n;
     
-    Ps2_current_texmemlist = (NJS_TEXMEMLIST*)Ps2_current_texlist->textures[n].texaddr;
+    Ps2_current_texmemlist = ps2_texmemlist_from_guest_address(Ps2_current_texlist->textures[n].texaddr);
     
     Ps2_current_gindex = ((TIM2_PICTUREHEADER_EX*)(Ps2_current_texmemlist->texinfo.texsurface.pSurface))->Gindex; 
     
@@ -395,7 +421,7 @@ Sint32	njSetTextureNumG(Uint32 globalIndex)
 // 100% matching!
 int njSetTextureNumSys(unsigned int n)
 {
-    Ps2TexLoad((NJS_TEXMEMLIST*)Ps2_current_texlist->textures[n].texaddr);
+    Ps2TexLoad(ps2_texmemlist_from_guest_address(Ps2_current_texlist->textures[n].texaddr));
     return 0;
 }
 
@@ -420,7 +446,7 @@ Sint32	njReleaseTexture(NJS_TEXLIST *texlist)
     
     for (i = 0; i < tex_num; i++)
     {
-        p = (NJS_TEXMEMLIST*)texlist->textures[i].texaddr;
+        p = ps2_texmemlist_from_guest_address(texlist->textures[i].texaddr);
         
         if (p->globalIndex != -1)
         {
@@ -495,7 +521,7 @@ void	njSetTextureName(NJS_TEXNAME *texname,void *addr,Uint32 globalIndex,Uint32 
 // 100% matching!
 void	njRenderTextureNum(Uint32 n)
 {
-    StoreRenderTex(((NJS_TEXMEMLIST*)Ps2_current_texlist->textures[Ps2_current_texno].texaddr)->texinfo.texsurface.pSurface);
+    StoreRenderTex((ps2_texmemlist_from_guest_address(Ps2_current_texlist->textures[Ps2_current_texno].texaddr))->texinfo.texsurface.pSurface);
 }
 
 // 100% matching!
@@ -526,7 +552,7 @@ void	njSetRenderWidth(Uint32 nWidth)
 // 100% matching!
 void 	njSetPaletteBankNum(Uint32 n,Sint32 bank)
 {
-    ((NJS_TEXMEMLIST*)Ps2_current_texlist->textures[n].texaddr)->bank = bank;
+    (ps2_texmemlist_from_guest_address(Ps2_current_texlist->textures[n].texaddr))->bank = bank;
 }
 
 // 100% matching!
@@ -572,7 +598,7 @@ int Ps2TextureMalloc(NJS_TEXMEMLIST* p)
     {
         size = 1048832;
         
-        if ((unsigned int)((int)Ps2_now_free + size) >= (unsigned int)Ps2_free_last)
+        if ((uintptr_t)Ps2_now_free + size >= (uintptr_t)Ps2_free_last)
         {
             return -1;
         }
@@ -613,7 +639,7 @@ int Ps2TextureMalloc(NJS_TEXMEMLIST* p)
     
     size = Ps2GetTim2Size(timp);
     
-    if ((unsigned int)((int)Ps2_now_free + size) >= (unsigned int)Ps2_free_last) 
+    if ((uintptr_t)Ps2_now_free + size >= (uintptr_t)Ps2_free_last) 
     {
         return -1;
     }
@@ -641,7 +667,7 @@ int Ps2TextureMalloc(NJS_TEXMEMLIST* p)
     
     Ps2_free_texmemsize -= size;
     
-    Ps2_now_free = (void*)((int)Ps2_now_free + size);
+    Ps2_now_free = (unsigned char*)Ps2_now_free + size;
     
     return 1;
 }
@@ -751,7 +777,7 @@ int Ps2TextureGarbageCollectionAll()
         
         after2 = temp->admin.after; 
 
-        real_p = (unsigned char*)((int)p->admin.addr + p->admin.size); 
+        real_p = (unsigned char*)p->admin.addr + p->admin.size;
 
         if (((TIM2_PICTUREHEADER_EX*)real_p != temp) && (temp != &Ps2_tm_list_last))
         {
@@ -778,7 +804,7 @@ int Ps2TextureGarbageCollectionAll()
     
     size = p->admin.size;
     
-    Ps2_now_free = (void*)((int)p->admin.addr + size);
+    Ps2_now_free = (unsigned char*)p->admin.addr + size;
 
     return 1;
 }
@@ -803,6 +829,6 @@ int ring_check()
 
     after = p;
     
-    return printf("RING ERROR %x\n", after->admin.addr);
+    return printf("RING ERROR %p\n", after->admin.addr);
     return 0;
 }

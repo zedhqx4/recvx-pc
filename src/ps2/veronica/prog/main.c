@@ -140,7 +140,12 @@ void njUserInit(void)
     
     njpmemp = freemem + (12255232 - hws->vtx_total); 
     
+#if defined(PC_ABI_LP64)
+    /* The original 32-bit expression wrapped 0xFFF70000 to -0x90000. */
+    Ps2_PXLCONV = njpmemp - 0x90000;
+#else
     Ps2_PXLCONV = njpmemp + 4294639616;
+#endif
     
     vwbmemp = freemem + (12517376 - hws->vtx_total); 
     vebmemp = freemem + (12845056 - hws->vtx_total);

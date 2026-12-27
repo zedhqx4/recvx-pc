@@ -203,6 +203,12 @@ jobs:
           file build_pc/linux/x86_64/recvx
           readelf -h build_pc/linux/x86_64/recvx | grep -q 'Advanced Micro Devices X86-64'
           readelf -h build_pc/linux/x86_64/recvx | grep -q 'Type:.*EXEC'
+          tbuf_addr="$(nm -n build_pc/linux/x86_64/recvx | awk '$3 == "tbuf" { print $1; exit }')"
+          test -n "$tbuf_addr"
+          if (( 0x$tbuf_addr > 0xFFFFFFFF )); then
+            echo "Ninja's 32-bit texaddr table is outside the low 4 GiB: $tbuf_addr"
+            exit 1
+          fi
 
       - name: Package OpenGL executable with SDL3 runtime
         shell: bash
