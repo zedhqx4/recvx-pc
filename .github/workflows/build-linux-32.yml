@@ -68,6 +68,7 @@ jobs:
           cmake -S "$SDL_SOURCE" -B "$BUILD" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_FLAGS=-m32 \
+            -DCMAKE_CXX_FLAGS=-m32 \
             -DCMAKE_EXE_LINKER_FLAGS=-m32 \
             -DCMAKE_SHARED_LINKER_FLAGS=-m32 \
             -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
