@@ -90,8 +90,12 @@ jobs:
             -DSDL_JACK=OFF \
             -DSDL_KMSDRM=OFF
           cmake --build "$BUILD" --parallel 2
-          SDL_LIBRARY="$(find "$BUILD" -type f -name 'libSDL3.so' -print -quit)"
-          test -n "$SDL_LIBRARY"
+          SDL_LIBRARY="$(find "$BUILD" -name 'libSDL3.so' -print -quit)"
+          if [[ -z "$SDL_LIBRARY" ]]; then
+            echo "SDL3 shared library was not found under $BUILD"
+            find "$BUILD" -name 'libSDL3.so*' -ls
+            exit 1
+          fi
           SDL_LIBDIR="$(dirname "$SDL_LIBRARY")"
           readelf -h "$SDL_LIBRARY" | grep -q 'Intel 80386'
           echo "SDL3_INCLUDE=$SDL_SOURCE/include" >> "$GITHUB_ENV"
