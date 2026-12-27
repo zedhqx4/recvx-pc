@@ -62,9 +62,10 @@ jobs:
             --output "$ARCHIVE"
           mkdir -p "$SOURCE"
           unzip -q "$ARCHIVE" -d "$SOURCE"
-          SDL_SOURCE="$(find "$SOURCE" -type f -path '*/CMakeLists.txt' -print -quit)"
-          test -n "$SDL_SOURCE"
-          SDL_SOURCE="$(dirname "$SDL_SOURCE")"
+          SDL_HEADER="$(find "$SOURCE" -type f -path '*/include/SDL3/SDL.h' -print -quit)"
+          test -n "$SDL_HEADER"
+          SDL_SOURCE="${SDL_HEADER%/include/SDL3/SDL.h}"
+          test -f "$SDL_SOURCE/CMakeLists.txt"
           cmake -S "$SDL_SOURCE" -B "$BUILD" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_FLAGS=-m32 \
