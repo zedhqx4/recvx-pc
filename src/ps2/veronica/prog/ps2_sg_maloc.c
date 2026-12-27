@@ -1,6 +1,10 @@
 #include "../../../ps2/veronica/prog/ps2_sg_maloc.h"
 
 #if defined(PC_ABI_LP64)
+#include "../../../ps2/veronica/prog/binfunc.h"
+#endif
+
+#if defined(PC_ABI_LP64)
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,7 +28,11 @@ void syFree(void* ap)
     {
         return;
     }
-    
+
+#if defined(PC_ABI_LP64)
+    bhBinfuncRelease(ap);
+#endif
+
     for (search_work = Ps2_malloc_p; search_work->pNext_work != NULL; search_work = search_work->pNext_work) 
     {
         if (ap == (search_work->pNext_work + 1)) 
@@ -96,6 +104,7 @@ label:
 Void syMallocFinish(Void)
 {
 #if defined(PC_ABI_LP64)
+    bhBinfuncReleaseAll();
     if (Ps2_malloc_mem != NULL)
     {
         munmap(Ps2_malloc_mem, PS2_MALLOC_MEM_SIZE);
