@@ -8,6 +8,8 @@
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_sudv.h"
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_suht.h"
 
+extern void pcOsStartupLog(const char* message);
+
 //#include <string.h>
 
 char cf_area[5628];
@@ -36,16 +38,27 @@ void InitAdx()
 {
     unsigned int i;
     
+    pcOsStartupLog("InitAdx: entered");
     printf("Setup host file system.\n");
-    
+
+    pcOsStartupLog("InitAdx: before ADXT_SetupHostFs");
     ADXT_SetupHostFs(&cf_prm);
+    pcOsStartupLog("InitAdx: after ADXT_SetupHostFs");
+
+    pcOsStartupLog("InitAdx: before ADXT_SetupDvdFs");
     ADXT_SetupDvdFs(&cf_prm);
-    
+    pcOsStartupLog("InitAdx: after ADXT_SetupDvdFs");
+
+    pcOsStartupLog("InitAdx: before ADXPS2_SetupThrd");
     ADXPS2_SetupThrd(NULL);
-    
+    pcOsStartupLog("InitAdx: after ADXPS2_SetupThrd");
+
+    pcOsStartupLog("InitAdx: before ADXT_Init");
     ADXT_Init();
-    
+    pcOsStartupLog("InitAdx: after ADXT_Init");
+
     ADXT_SetNumRetry(-1);
+    pcOsStartupLog("InitAdx: after ADXT_SetNumRetry");
     
     for (i = 0; i < 16; i++)
     {
