@@ -421,7 +421,7 @@ int bhMlbBinRealize(void* bin_datP, ML_WORK* mlwP)
     const unsigned char* raw_base = (const unsigned char*)bin_datP;
     const unsigned char* data_base;
     const PcNjsCnkObject32* raw_objects;
-    PcNjsModelRef* model_refs;
+    PcBinModelRef* model_refs;
     PcBinOwner* owner;
     NJS_CNK_OBJECT* objects;
     uint32_t object_count;
