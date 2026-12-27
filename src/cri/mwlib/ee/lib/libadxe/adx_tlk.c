@@ -14,7 +14,6 @@
 
 #include <stdio.h>
 
-extern void pcOsStartupLog(const char* message);
 void pcAdxRnaReset(ADXRNA rna);
 //#include <string.h>
 
@@ -36,7 +35,6 @@ Sint32 adxt_mvtmp_d = 0; /* unused */
 Sint32 adxt_time_unit = 0;
 float adxt_diff_av = 0;
 
-
 // 100% matching! 
 ADXT ADXT_Create(Sint32 maxnch, void *work, Sint32 worksize)
 {
@@ -46,19 +44,10 @@ ADXT ADXT_Create(Sint32 maxnch, void *work, Sint32 worksize)
 	Sint8 *wk64;
 	Sint32 wk64size;
     
-    pcOsStartupLog("ADXT_Create: entered");
     wk64 = (Sint8*)(((Uint32)work + (ADXT_MIN_BUFDATA - 1)) & ~(ADXT_MIN_BUFDATA - 1));
 
     wk64size = worksize - ((Sint32)wk64 - (Sint32)work);
-    {
-        char startup_message[160];
-        snprintf(startup_message, sizeof(startup_message),
-                 "ADXT_Create: maxnch=%d work=%p aligned=%p size=%d aligned_size=%d",
-                 maxnch, work, (void*)wk64, worksize, wk64size);
-        pcOsStartupLog(startup_message);
-    }
-
-    for (no = 0; no < ADXT_MAX_OBJ; no++) 
+for (no = 0; no < ADXT_MAX_OBJ; no++) 
     {
         if (adxt_obj[no].used == FALSE) 
         {
@@ -87,10 +76,8 @@ ADXT ADXT_Create(Sint32 maxnch, void *work, Sint32 worksize)
    
     adxt->ibuflen = (((wk64size - ADXT_CALC_OBUFSIZE(maxnch)) - ADXT_IBUF_XLEN) / 2048) * 2048;
 
-    pcOsStartupLog("ADXT_Create: before input stream SJRBF_Create");
     adxt->sji = NULL;
     adxt->sjf = SJRBF_Create(adxt->ibuf, adxt->ibuflen, adxt->ibufxlen);
-    pcOsStartupLog((adxt->sjf != NULL) ? "ADXT_Create: input stream created" : "ADXT_Create: input stream creation failed"); 
 
     if (adxt->sjf == NULL)
     {
@@ -101,9 +88,7 @@ ADXT ADXT_Create(Sint32 maxnch, void *work, Sint32 worksize)
 
     for (i = 0; i < maxnch; i++)
     {
-        pcOsStartupLog((i == 0) ? "ADXT_Create: before output stream 0" : "ADXT_Create: before output stream 1");
         adxt->sjo[i] = SJRBF_Create((Sint8*)(adxt->obuf + (adxt->obufdist * i)), adxt->obufsize * 2, (adxt->obufdist - adxt->obufsize) * 2);
-        pcOsStartupLog((adxt->sjo[i] != NULL) ? "ADXT_Create: output stream created" : "ADXT_Create: output stream creation failed");
 
         if (adxt->sjo[i] == NULL) 
         {
@@ -113,9 +98,7 @@ ADXT ADXT_Create(Sint32 maxnch, void *work, Sint32 worksize)
         }
     }
 
-    pcOsStartupLog("ADXT_Create: before ADXSJD_Create");
     adxt->sjd = ADXSJD_Create(adxt->sjf, maxnch, adxt->sjo);
-    pcOsStartupLog((adxt->sjd != NULL) ? "ADXT_Create: ADXSJD_Create succeeded" : "ADXT_Create: ADXSJD_Create returned NULL");
 
     if (adxt->sjd == NULL) 
     {
@@ -124,9 +107,7 @@ ADXT ADXT_Create(Sint32 maxnch, void *work, Sint32 worksize)
         return NULL;
     }
 
-    pcOsStartupLog("ADXT_Create: before ADXRNA_Create");
     adxt->rna = ADXRNA_Create(adxt->sjo, maxnch);
-    pcOsStartupLog((adxt->rna != NULL) ? "ADXT_Create: ADXRNA_Create succeeded" : "ADXT_Create: ADXRNA_Create returned NULL");
 
     if (adxt->rna == NULL)
     {
@@ -135,9 +116,7 @@ ADXT ADXT_Create(Sint32 maxnch, void *work, Sint32 worksize)
         return NULL;
     }
 
-    pcOsStartupLog("ADXT_Create: before LSC_Create");
     adxt->lsc = LSC_Create(adxt->sjf);
-    pcOsStartupLog((adxt->lsc != NULL) ? "ADXT_Create: LSC_Create succeeded" : "ADXT_Create: LSC_Create returned NULL");
 
     if (adxt->lsc == NULL) 
     {
@@ -184,7 +163,6 @@ ADXT ADXT_Create(Sint32 maxnch, void *work, Sint32 worksize)
     
     adxt->used = TRUE;
 
-    pcOsStartupLog("ADXT_Create: complete");
     return adxt;
 }
 
@@ -258,8 +236,6 @@ void ADXT_Destroy(ADXT adxt)
     }
 }
 
-
-
 // 100% matching! 
 void adxt_start_sj(ADXT adxt, SJ sj)
 {
@@ -303,7 +279,6 @@ void adxt_start_stm(ADXT adxt)
     
     adxt->pmode = ADXT_PMODE_FNAME;
 }
-
 
 // 100% matching!
 void ADXT_StopWithoutLsc(ADXT adxt)
@@ -375,8 +350,6 @@ Sint32 ADXT_GetStat(ADXT adxt)
 {
     return adxt->stat;
 }
-
-
 
 // 100% matching! 
 void ADXT_GetTimeSfreq2(ADXT adxt, Sint32 *ncount, Sint32 *tscale)
@@ -472,9 +445,6 @@ void ADXT_GetTime(ADXT adxt, Sint32 *ncount, Sint32 *tscale)
     *tscale = adxt_time_unit;
 }
 
-
-
-
 // 100% matching! 
 Sint32 ADXT_GetNumChan(ADXT adxt)
 {
@@ -486,10 +456,6 @@ Sint32 ADXT_GetNumChan(ADXT adxt)
     return 0;
 }
 
-
-
-
-
 // 100% matching!
 void ADXT_SetOutVol(ADXT adxt, Sint32 vol)
 {
@@ -498,13 +464,11 @@ void ADXT_SetOutVol(ADXT adxt, Sint32 vol)
     ADXRNA_SetOutVol(adxt->rna, vol);
 }
 
-
 // 100% matching! 
 void ADXT_SetSvrFreq(ADXT adxt, Sint32 freq)
 {
     adxt->svrfreq = freq;
 }
-
 
 // 100% matching! 
 void ADXT_SetReloadSct(ADXT adxt, Sint32 minsct)
@@ -512,16 +476,11 @@ void ADXT_SetReloadSct(ADXT adxt, Sint32 minsct)
     adxt->minsct = minsct;
 }
 
-
-
-
-
 // 100% matching!
 void ADXT_SetAutoRcvr(ADXT adxt, Sint32 rmode)
 {
     adxt->autorcvr = rmode;
 }
-
 
 // 100% matching!
 void ADXT_ExecServer(void) 
@@ -553,24 +512,6 @@ void ADXT_ExecServer(void)
     
     adxt_svrcnt = 0;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // 100% matching!
 void ADXT_SetOutputMono(Sint32 flag)

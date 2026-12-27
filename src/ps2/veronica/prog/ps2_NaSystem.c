@@ -5,8 +5,6 @@
 #include "pc_renderer.h"
 
 /* Implemented by the native PC OS layer; keep this decomp unit independent of pc_os.h. */
-extern void pcOsStartupLog(const char* message);
-
 
 PS2_NJ_SAVE Ps2_nj_save_current;
 
@@ -103,15 +101,11 @@ int vsync_func(int cause)
 // 100% matching! 
 void Ps2SetVSyncCounter()
 {
-    pcOsStartupLog("Ps2SetVSyncCounter: before DisableIntc");
     DisableIntc(2);
-    pcOsStartupLog("Ps2SetVSyncCounter: after DisableIntc");
 
     AddIntcHandler(2, vsync_func, 0);
-    pcOsStartupLog("Ps2SetVSyncCounter: after AddIntcHandler");
 
     EnableIntc(2);
-    pcOsStartupLog("Ps2SetVSyncCounter: after EnableIntc");
 }
 
 // 100% matching! 
@@ -377,7 +371,6 @@ void njColorBlendingModeSys(int s_mode, int d_mode) // this function is not on t
         alpha_value = alpha_tbl[Ps2_gs_save.mode_bk[0]][Ps2_gs_save.mode_bk[1]]; 
     }
     
-
 
     if (alpha_value.a == 0xFF) 
     { 

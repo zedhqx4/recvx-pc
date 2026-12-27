@@ -160,24 +160,6 @@ int pcOsVblankInit(void) { return 0; }
 double pcOsVblankRefreshHz(void) { return 0.0; }
 double pcOsVblankWait(void) { return -1.0; }
 
-/* ------------------------------------------------------------------------------------------- */
-/* Boot trace: a synchronous file next to the working directory, truncated on the first call, every line flushed before returning */
-
-void pcOsStartupLog(const char* message)
-{
-    static int started;
-    FILE* f = fopen("recvx_startup.log", started ? "a" : "w");
-    struct timespec ts;
-
-    if (f == NULL) return;
-    started = 1;
-
-    clock_gettime(CLOCK_REALTIME, &ts);
-    fprintf(f, "%u.%03u %s\n", (unsigned)ts.tv_sec, (unsigned)(ts.tv_nsec / 1000000L), message);
-    fflush(f);
-    fclose(f);
-}
-
 /* Linux programs started from a terminal already have stdout/stderr */
 void pcOsOpenConsole(void) { }
 

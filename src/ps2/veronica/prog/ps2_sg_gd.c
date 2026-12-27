@@ -2,7 +2,6 @@
 #include "../../../ps2/veronica/prog/ps2_dvd_image.h"
 
 /* Native PC startup diagnostics; keep this decomp unit independent of PC headers. */
-extern void pcOsStartupLog(const char* message);
 
 //#include <string.h> /* ERROR: causes linker to fail */
 
@@ -219,20 +218,15 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
         __gdfs_dir_ent[i].fname[0] = 0; 
     }
     
-    pcOsStartupLog("gdFsInit: before sceCdDiskReady");
     sceCdDiskReady(0);
-    pcOsStartupLog("gdFsInit: after sceCdDiskReady");
     
     file_count = 0;
 
     for (i = 0; i < dvd_image_data_max; i++)
     {
-        char startup_message[256];
+
         char normalized_file_name[256];
         size_t name_len;
-        snprintf(startup_message, sizeof(startup_message), "gdFsInit: disc entry %u/%u: %.180s",
-                 i + 1, dvd_image_data_max, dvd_image_data[i].file_name);
-        pcOsStartupLog(startup_message);
 
         /*
          * dvd_image_data[].file_name points at string literals in
@@ -243,7 +237,6 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
         name_len = strlen(dvd_image_data[i].file_name);
         if (name_len >= sizeof(normalized_file_name))
         {
-            pcOsStartupLog("gdFsInit: disc filename exceeds buffer");
             return -1;
         }
 
@@ -255,11 +248,9 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
         normalized_file_name[name_len] = 0;
 
         snprintf(read_f_name, sizeof(read_f_name), "\\%s;1", normalized_file_name);
-        pcOsStartupLog("gdFsInit: calling sceCdSearchFile");
         
         while (sceCdSearchFile(&file_data, read_f_name) == 0)
         {
-            pcOsStartupLog("gdFsInit: sceCdSearchFile returned 0; retrying");
             int loop;
             
             for (loop = 0; loop < 20; loop++) 
@@ -273,13 +264,7 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
             printf("found_serach %s\n", read_f_name);
         }
 
-        {
-            char startup_message[192];
-            snprintf(startup_message, sizeof(startup_message),
-                     "gdFsInit: search succeeded for %.80s lsn=%u size=%u",
-                     normalized_file_name, file_data.lsn, file_data.size);
-            pcOsStartupLog(startup_message);
-        }
+        
 
         if (dvd_image_data[i].link_file != 0) 
         {
@@ -295,12 +280,10 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
             
             file_count++;
             
-            pcOsStartupLog("gdFsInit: before reading link archive header");
             do 
             {
                 while (sceCdRead(file_data.lsn, 1, &local_sector_buffer, &file_read_mode) == 0) 
                 {
-                    pcOsStartupLog("gdFsInit: link archive read failed; retrying");
                     int loop;
                     
                     for (loop = 0; loop < 20; loop++) 
@@ -315,25 +298,17 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
                 sceCdSync(0);
             } while (sceCdGetError() != 0);
             
-            pcOsStartupLog("gdFsInit: link archive header read completed");
 
             link_file_max = ((int*)local_sector_buffer)[1];
             
             sector_top = ((int*)local_sector_buffer)[2] / 2048;
 
-            {
-                char startup_message[192];
-                snprintf(startup_message, sizeof(startup_message),
-                         "gdFsInit: link header entries=%d sector_top=%d",
-                         link_file_max, sector_top);
-                pcOsStartupLog(startup_message);
-            }
+            
 
             if ((link_file_max < 0) ||
                 (link_file_max > rdx_image_data_max) ||
                 (file_count + link_file_max > max_dirent))
             {
-                pcOsStartupLog("gdFsInit: invalid link archive entry count");
                 return -1;
             }
             
@@ -373,7 +348,6 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
         }
     }
     
-    pcOsStartupLog("gdFsInit: all disc entries processed");
     __current_dir->dir_num = file_count;
     
     return 0;

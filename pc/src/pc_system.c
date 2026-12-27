@@ -20,47 +20,26 @@ void _builtin_set_imask(int mask)
 void Ps2Init()
 {
     Ps2_tex_buff = &Ps2_tex_mem;
-    pcOsStartupLog("Ps2Init: before pcVideoInit");
     pcVideoInit();
-    pcOsStartupLog("Ps2Init: native renderer ready");
 
-    pcOsStartupLog("Ps2Init: before pcCdOpen");
     pcCdOpen();
-    pcOsStartupLog("Ps2Init: after pcCdOpen");
 
-    pcOsStartupLog("Ps2Init: before Ps2SetVSyncCounter");
     Ps2SetVSyncCounter();
-    pcOsStartupLog("Ps2Init: after Ps2SetVSyncCounter");
     Ps2InitFunc();
-    pcOsStartupLog("Ps2Init: after Ps2InitFunc");
 
-    pcOsStartupLog("Ps2Init: before pcRendererSetClearColor");
     pcRendererSetClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    pcOsStartupLog("Ps2Init: after pcRendererSetClearColor");
 
-    pcOsStartupLog("Ps2Init: before pcRendererSetScissor");
     pcRendererSetScissor(0, 0, 0, 0, 0);
-    pcOsStartupLog("Ps2Init: after pcRendererSetScissor");
 
     /* state initialised by the original Ps2Init that the native-renderer rewrite dropped */
-    pcOsStartupLog("Ps2Init: before Ps2InitTexCache");
     Ps2InitTexCache();
-    pcOsStartupLog("Ps2Init: after Ps2InitTexCache");
 
-    pcOsStartupLog("Ps2Init: before njColorBlendingMode 0");
     njColorBlendingMode(0, 8);
-    pcOsStartupLog("Ps2Init: after njColorBlendingMode 0");
-    pcOsStartupLog("Ps2Init: before njColorBlendingMode 1");
     njColorBlendingMode(1, 6);
-    pcOsStartupLog("Ps2Init: after njColorBlendingMode 1");
 
-    pcOsStartupLog("Ps2Init: before njUserClipping");
     njUserClipping(0, NULL);
-    pcOsStartupLog("Ps2Init: after njUserClipping");
 
-    pcOsStartupLog("Ps2Init: before _Make_SinTable");
     _Make_SinTable();
-    pcOsStartupLog("Ps2Init: after _Make_SinTable");
 }
 
 void PS2_jikken()

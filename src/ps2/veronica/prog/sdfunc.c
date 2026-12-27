@@ -18,8 +18,6 @@
 #include "../../../ps2/veronica/prog/vibman.h"
 #include "../../../ps2/veronica/prog/main.h"
 
-extern void pcOsStartupLog(const char* message);
-
 //#include <string.h>
 
 #include <mathf.h>
@@ -273,7 +271,6 @@ void ExitSofdecSystem()
 void InitSoundProgram()
 {
     int i;
-    int mount_result;
 
     switch (GetBootDiscId()) 
     {                         
@@ -313,28 +310,17 @@ void InitSoundProgram()
     
     SoundInitLevel = 3;
     
-    pcOsStartupLog("InitSoundProgram: before InitAdx");
     InitAdx();
-    pcOsStartupLog("InitSoundProgram: after InitAdx");
 
-    pcOsStartupLog("InitSoundProgram: before RegistAdxStreamEx");
     RegistAdxStreamEx(2, 4, (ADX_WORK*)AdxDef);
-    pcOsStartupLog("InitSoundProgram: after RegistAdxStreamEx");
-
-    pcOsStartupLog("InitSoundProgram: before MountSoundAfs");
-    mount_result = MountSoundAfs();
-    pcOsStartupLog((mount_result == 0) ? "InitSoundProgram: MountSoundAfs succeeded" : "InitSoundProgram: MountSoundAfs failed");
-    if (mount_result != 0)
+    if (MountSoundAfs() != 0)
     {
         ExitApplication();
     }
-    pcOsStartupLog("InitSoundProgram: after MountSoundAfs");
-    
+
     SoundInitLevel = 4;
     
-    pcOsStartupLog("InitSoundProgram: before InitReadKeyEx");
     InitReadKeyEx(1);
-    pcOsStartupLog("InitSoundProgram: after InitReadKeyEx");
 
     SetRepeatKeyTimer(5, 2);
     
@@ -348,12 +334,9 @@ void InitSoundProgram()
     
     memset(&SoundCommand, 0, sizeof(SND_CMD));
     
-    pcOsStartupLog("InitSoundProgram: before InitAdvSystem");
     InitAdvSystem();
-    pcOsStartupLog("InitSoundProgram: after InitAdvSystem");
 
     SoundInitLevel = -1;
-    pcOsStartupLog("InitSoundProgram: complete");
 }
 
 // 100% matching!
@@ -387,8 +370,6 @@ int MountSoundAfs()
     int WorkSize;
     unsigned char* p;
 
-    pcOsStartupLog("MountSoundAfs: entered");
-
     if (!(sys->ss_flg & 0x1))
     {
         SoundAfsPatDef[0].AfsFileName[3] = '1';
@@ -404,8 +385,6 @@ int MountSoundAfs()
         SoundAfsPatDef[4].AfsFileName[4] = '2';
     }
 
-    pcOsStartupLog("MountSoundAfs: archive names selected");
-
     i = 0;
     WorkSize = 0;
 
@@ -415,11 +394,9 @@ int MountSoundAfs()
         i++;
     }
 
-    pcOsStartupLog("MountSoundAfs: partition work size calculated");
     pSoundAfs = syMalloc(WorkSize + ADXF_DEF_SCT_SIZE);
     if (pSoundAfs == NULL)
     {
-        pcOsStartupLog("MountSoundAfs: syMalloc failed");
         return -1;
     }
 
@@ -429,7 +406,6 @@ int MountSoundAfs()
 
     QuickGetDiscTrayStatus();
 
-    pcOsStartupLog("MountSoundAfs: before reading SPQ index");
     if (!(sys->ss_flg & 0x1))
     {
         if (ReadFileEx("MULTSPQ1.IDX", pSpqList) != 0)
@@ -441,7 +417,6 @@ int MountSoundAfs()
     {
         ExitApplication();
     }
-    pcOsStartupLog("MountSoundAfs: SPQ index loaded");
 
     i = 0;
     while (SoundAfsPatDef[i].AfsFileName != NULL)
@@ -453,13 +428,10 @@ int MountSoundAfs()
 
     QuickGetDiscTrayStatus();
 
-    pcOsStartupLog("MountSoundAfs: before CreatePartitionEx");
     if (CreatePartitionEx(SoundAfsPatDef) != 0)
     {
-        pcOsStartupLog("MountSoundAfs: CreatePartitionEx failed");
         ExitApplication();
     }
-    pcOsStartupLog("MountSoundAfs: CreatePartitionEx succeeded");
 
     PatId[0] = SoundAfsPatDef[0].PartitionId;
     PatId[1] = SoundAfsPatDef[1].PartitionId;
@@ -470,7 +442,6 @@ int MountSoundAfs()
     sys->dor_partid = SoundAfsPatDef[5].PartitionId;
     sys->sys_partid = SoundAfsPatDef[6].PartitionId;
 
-    pcOsStartupLog("MountSoundAfs: complete");
     return 0;
 }
 
@@ -2213,7 +2184,6 @@ int GetTimeAdx(int SlotNo)
     return GetAdxPlayTime(SlotNo);
 }
 
-
 // 100% matching!
 void SetRoomSoundFxLevel(char FxProgNo, char FxLevel)
 {
@@ -2297,7 +2267,6 @@ int SearchFreeEnemySeSlot()
     }
 }
 
-
 // 100% matching!
 int CheckPlaySameSe(int EnemyNo, int SeNo, int Flag) 
 {
@@ -2328,7 +2297,6 @@ int CheckPlaySameSe(int EnemyNo, int SeNo, int Flag)
     return (SameSeCount < MaxSeCount) ? 0 : 1;
 
 }
-
 
 // 100% matching!
 void CallEnemySeMain(unsigned int SlotNo, int SeNo, char Pan, char Vol, int Flag, int FadeRate)
@@ -2378,7 +2346,6 @@ void CallEnemySeMain(unsigned int SlotNo, int SeNo, char Pan, char Vol, int Flag
         RequestSeFadeFunctionEx(SlotNo, -0x7F, Vol, FadeRate);
     }
 }
-
 
 // 100% matching!
 void RegistEnemySlot(int SlotNo, int EnemyNo, int SeNo)

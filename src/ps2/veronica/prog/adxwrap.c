@@ -8,8 +8,6 @@
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_sudv.h"
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_suht.h"
 
-extern void pcOsStartupLog(const char* message);
-
 //#include <string.h>
 
 char cf_area[5628];
@@ -38,27 +36,17 @@ void InitAdx()
 {
     unsigned int i;
     
-    pcOsStartupLog("InitAdx: entered");
     printf("Setup host file system.\n");
 
-    pcOsStartupLog("InitAdx: before ADXT_SetupHostFs");
     ADXT_SetupHostFs(&cf_prm);
-    pcOsStartupLog("InitAdx: after ADXT_SetupHostFs");
 
-    pcOsStartupLog("InitAdx: before ADXT_SetupDvdFs");
     ADXT_SetupDvdFs(&cf_prm);
-    pcOsStartupLog("InitAdx: after ADXT_SetupDvdFs");
 
-    pcOsStartupLog("InitAdx: before ADXPS2_SetupThrd");
     ADXPS2_SetupThrd(NULL);
-    pcOsStartupLog("InitAdx: after ADXPS2_SetupThrd");
 
-    pcOsStartupLog("InitAdx: before ADXT_Init");
     ADXT_Init();
-    pcOsStartupLog("InitAdx: after ADXT_Init");
 
     ADXT_SetNumRetry(-1);
-    pcOsStartupLog("InitAdx: after ADXT_SetNumRetry");
     
     for (i = 0; i < 16; i++)
     {
@@ -85,7 +73,6 @@ void InitAdx()
     MaxAdxStreamCnt = 0;
     
     AdxStreamSleepFlag = 0;
-    pcOsStartupLog("InitAdx: complete");
 }
 
 // 100% matching! 
@@ -404,50 +391,27 @@ void RegistAdxStreamEx(int MaxStream, int DummyStream, ADX_WORK* pAdx)
 {
     int i;
     ADXT_INFO* tp;
-    char startup_message[192];
-
-    snprintf(startup_message, sizeof(startup_message),
-             "RegistAdxStreamEx: enter max=%d dummy=%d", MaxStream, DummyStream);
-    pcOsStartupLog(startup_message);
 
     if (DummyStream < 0)
     {
         DummyStream = MaxStream;
     }
 
-    pcOsStartupLog("RegistAdxStreamEx: before clearing stream buffer");
     memset(ADX_STREAM_BUFFER, 0, sizeof(ADX_STREAM_BUFFER));
-    pcOsStartupLog("RegistAdxStreamEx: stream buffer cleared");
 
     for (i = 0; i < MaxStream; i++, pAdx++)
     {
         tp = &AdxTInfo[i];
 
-        snprintf(startup_message, sizeof(startup_message),
-                 "RegistAdxStreamEx: stream %d ch=%u rate=%u recover=%d reload=%d",
-                 i, pAdx->MaxChannel, pAdx->MaxSampleRate, pAdx->RecoverType, pAdx->ReloadSector);
-        pcOsStartupLog(startup_message);
-
         tp->WorkSize = ADXT_CALC_WORK(pAdx->MaxChannel, 1, DummyStream, pAdx->MaxSampleRate);
 
         tp->pAdxTWork = (unsigned char*)&ADX_STREAM_BUFFER[ADX_STREAM_BUFF_OFFSET[i]];
 
-        snprintf(startup_message, sizeof(startup_message),
-                 "RegistAdxStreamEx: stream %d work=%p worksize=%d offset=%d",
-                 i, (void*)tp->pAdxTWork, tp->WorkSize, ADX_STREAM_BUFF_OFFSET[i]);
-        pcOsStartupLog(startup_message);
-
-        pcOsStartupLog("RegistAdxStreamEx: before ADXPS2_Lock");
         ADXPS2_Lock();
-        pcOsStartupLog("RegistAdxStreamEx: after ADXPS2_Lock");
 
-        pcOsStartupLog("RegistAdxStreamEx: before ADXT_Create");
         tp->Handle = ADXT_Create(pAdx->MaxChannel, tp->pAdxTWork, tp->WorkSize);
-        pcOsStartupLog((tp->Handle != NULL) ? "RegistAdxStreamEx: ADXT_Create succeeded" : "RegistAdxStreamEx: ADXT_Create returned NULL");
 
-        pcOsStartupLog("RegistAdxStreamEx: before ADXPS2_Unlock");
         ADXPS2_Unlock();
-        pcOsStartupLog("RegistAdxStreamEx: after ADXPS2_Unlock");
 
         if (pAdx->RecoverType != -1)
         {
@@ -467,7 +431,6 @@ void RegistAdxStreamEx(int MaxStream, int DummyStream, ADX_WORK* pAdx)
     MaxAdxStreamCnt = MaxStream;
     
     AdxStreamSleepFlag = 0;
-    pcOsStartupLog("RegistAdxStreamEx: complete");
 }
 
 // 100% matching!

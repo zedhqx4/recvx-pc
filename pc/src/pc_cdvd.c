@@ -24,9 +24,6 @@
 #include "pc_platform.h"
 #include "pc_rando.h"
 
-/* Temporary native startup trace; remove after locating disc-open stall. */
-extern void pcOsStartupLog(const char* message);
-
 #define SECTOR 2048
 
 static FILE* iso;
@@ -107,20 +104,13 @@ static int data_read_sectors(u_int lsn, u_int count, unsigned char* buf)
                 snprintf(path, sizeof(path), "%s/%s", data_dir, d->path);
             }
 
-            {
-                char startup_message[256];
-                snprintf(startup_message, sizeof(startup_message),
-                         "data_read_sectors: opening %.180s", path);
-                pcOsStartupLog(startup_message);
-            }
+            
 
             if ((d->f = fopen(path, "rb")) == NULL)
             {
                 pcLog("disc: cannot open %s", path);
-                pcOsStartupLog("data_read_sectors: fopen failed");
                 return 0;
             }
-            pcOsStartupLog("data_read_sectors: file opened");
         }
 
         n = d->lsn + d->sectors - lsn;
@@ -142,20 +132,13 @@ static int data_read_sectors(u_int lsn, u_int count, unsigned char* buf)
 
         if (avail > 0)
         {
-            char startup_message[192];
-            snprintf(startup_message, sizeof(startup_message),
-                     "data_read_sectors: reading lsn=%u offset=%u bytes=%u",
-                     lsn, off, avail);
-            pcOsStartupLog(startup_message);
 
             if ((_fseeki64(d->f, off, SEEK_SET) != 0) ||
                 (fread(buf, 1, avail, d->f) != avail))
             {
-                pcOsStartupLog("data_read_sectors: seek/read failed");
                 return 0;
             }
 
-            pcOsStartupLog("data_read_sectors: read completed");
         }
 
         lsn += n;
@@ -260,23 +243,18 @@ static void mod_open(const char* exe_dir)
 
     pcLog("mod: using %s (%d file(s) replaced)", mod_dir, replaced);
 
-    pcOsStartupLog("mod_open: before pcRandoInit");
     pcRandoInit(mod_dir);
-    pcOsStartupLog("mod_open: after pcRandoInit");
 }
 
 static int data_open(void)
 {
-    pcOsStartupLog("data_open: enter");
     const char* env = getenv("RECVX_DATA");
     char dir[1024], line[1300], idx[1100];
     FILE* f;
     int cap = 0;
 
     data_dir[0] = 0;
-    pcOsStartupLog("data_open: before pcPlatformExeDir");
     pcPlatformExeDir(dir, sizeof(dir));
-    pcOsStartupLog("data_open: after pcPlatformExeDir");
 
     if ((env != NULL) && (env[0] != 0))
     {
@@ -296,14 +274,11 @@ static int data_open(void)
     }
 
     snprintf(idx, sizeof(idx), "%s/files.idx", data_dir);
-    pcOsStartupLog("data_open: before opening files.idx");
 
     if ((f = fopen(idx, "r")) == NULL)
     {
-        pcOsStartupLog("data_open: files.idx open failed");
         return 0;
     }
-    pcOsStartupLog("data_open: files.idx opened; parsing");
 
     while (fgets(line, sizeof(line), f) != NULL)
     {
@@ -335,16 +310,12 @@ static int data_open(void)
     fclose(f);
 
     pcLog("disc: using extracted files in %s (%d files)", data_dir, data_count);
-    pcOsStartupLog("data_open: files.idx parsed");
 
     if (data_count > 0)
     {
-        pcOsStartupLog("data_open: before mod_open");
         mod_open(dir);
-        pcOsStartupLog("data_open: after mod_open");
     }
 
-    pcOsStartupLog("data_open: return");
     return data_count > 0;
 }
 
@@ -447,32 +418,22 @@ int pcCdOpen(void)
 {
     unsigned char pvd[SECTOR];
 
-    pcOsStartupLog("pcCdOpen: enter");
     if ((iso != NULL) || (data_count > 0))
     {
-        pcOsStartupLog("pcCdOpen: already open");
         return 1;
     }
 
-    pcOsStartupLog("pcCdOpen: before data_open");
     if (data_open())
     {
-        pcOsStartupLog("pcCdOpen: extracted data ready");
         return 1;
     }
-    pcOsStartupLog("pcCdOpen: data_open returned 0");
 
-    pcOsStartupLog("pcCdOpen: before find_iso");
     if (!find_iso())
     {
-        pcOsStartupLog("pcCdOpen: no ISO; showing setup dialog");
         pcPlatformNotSetUp();
-        pcOsStartupLog("pcCdOpen: setup dialog returned");
         return 0;
     }
-    pcOsStartupLog("pcCdOpen: ISO path found");
 
-    pcOsStartupLog("pcCdOpen: before opening ISO");
     iso = fopen(iso_path, "rb");
 
     if ((iso == NULL) || !read_sectors(16, 1, pvd) || (memcmp(pvd + 1, "CD001", 5) != 0))
@@ -482,7 +443,6 @@ int pcCdOpen(void)
     }
 
     pcLog("disc image: %s", iso_path);
-    pcOsStartupLog("pcCdOpen: ISO ready");
 
     return 1;
 }
@@ -547,20 +507,15 @@ static int search_file(const char* path, u_int* lsn, u_int* size)
     int is_dir = 1;
     const char* p = path;
 
-    pcOsStartupLog("search_file: before pcCdOpen");
     if (!pcCdOpen())
     {
-        pcOsStartupLog("search_file: pcCdOpen failed");
         return 0;
     }
-    pcOsStartupLog("search_file: after pcCdOpen");
 
     if (data_count > 0)
     {
         DataFile* d;
-        pcOsStartupLog("search_file: before data_find");
         d = data_find(path);
-        pcOsStartupLog((d != NULL) ? "search_file: data_find matched" : "search_file: data_find missed");
 
         if (d == NULL)
         {
@@ -661,24 +616,16 @@ int sceCdSearchFile(sceCdlFILE* fp, const char* name)
 
 int sceCdRead(u_int lsn, u_int sectors, void* buf, sceCdRMode* mode)
 {
-    char startup_message[160];
-    (void)mode;
 
-    snprintf(startup_message, sizeof(startup_message),
-             "sceCdRead: enter lsn=%u sectors=%u", lsn, sectors);
-    pcOsStartupLog(startup_message);
+    (void)mode;
 
     if (!read_sectors(lsn, sectors, buf))
     {
-        snprintf(startup_message, sizeof(startup_message),
-                 "sceCdRead: failed lsn=%u sectors=%u", lsn, sectors);
-        pcOsStartupLog(startup_message);
         pcLog("sceCdRead failed: lsn %u, %u sectors", lsn, sectors);
         last_error = SCECdErREAD;
         return 0;
     }
 
-    pcOsStartupLog("sceCdRead: completed");
     last_error = SCECdErNO;
 
     return 1;

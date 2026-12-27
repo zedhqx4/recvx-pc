@@ -206,7 +206,7 @@ void pcLogFlush(void)
 /* ------------------------------------------------------------------------------------------- */
 /* logging */
 
-/* INI log=1: escribe recvx.log. Sin esa linea no se escribe nada (ni log ni recvx-startup.log), salvo errores FATAL. */
+/* INI log=1: escribe recvx.log. Sin esa linea solo se escriben errores FATAL. */
 int pcLogOn(void)
 {
     static int v = -1;
@@ -531,15 +531,12 @@ static void video_settings(void)
     video_cfg.render_w = PS2_WIDTH;
     video_cfg.render_h = PS2_HEIGHT;
 
-    pcOsStartupLog("video_settings: before scale lookup");
     pcRenderScale = pcIniGetInt("scale", pcRenderScale);
-    pcOsStartupLog("video_settings: after scale lookup");
 
     if (pcRenderScale < 1) pcRenderScale = 1;
     if (pcRenderScale > 8) pcRenderScale = 8;
 
     /* Experimental lower internal render resolution; keep the game's logical 640x480 coordinates. */
-    pcOsStartupLog("video_settings: before render lookup");
     if (pcIniGet("render", v, sizeof(v)) &&
         (sscanf(v, "%dx%d", &w, &h) == 2) &&
         (w >= 320) && (w <= PS2_WIDTH) && (h >= 240) && (h <= PS2_HEIGHT))
@@ -547,16 +544,12 @@ static void video_settings(void)
         video_cfg.render_w = w;
         video_cfg.render_h = h;
     }
-    pcOsStartupLog("video_settings: after render lookup");
 
-    pcOsStartupLog("video_settings: before fullscreen lookup");
     if (pcIniGet("fullscreen", v, sizeof(v)))
     {
         video_cfg.fullscreen = (_stricmp(v, "desktop") == 0) ? 2 : (atoi(v) != 0);
     }
-    pcOsStartupLog("video_settings: after fullscreen lookup");
 
-    pcOsStartupLog("video_settings: before aspect lookup");
     if (pcIniGet("aspect", v, sizeof(v)) && (sscanf(v, "%d:%d", &w, &h) == 2) && (w > 0) && (h > 0))
     {
         float a = (float)w / (float)h;
@@ -568,26 +561,20 @@ static void video_settings(void)
         video_cfg.aspect = a;
         video_cfg.win_w = (int)(video_cfg.win_h * a + 0.5f);
     }
-    pcOsStartupLog("video_settings: after aspect lookup");
 
-    pcOsStartupLog("video_settings: before window-size lookup");
     if (pcIniGet("window", v, sizeof(v)) && (sscanf(v, "%dx%d", &w, &h) == 2) && (w >= 320) && (h >= 240))
     {
         video_cfg.win_w = w;
         video_cfg.win_h = h;
     }
-    pcOsStartupLog("video_settings: after window-size lookup");
 
-    pcOsStartupLog("video_settings: before window-position lookup");
     if (pcIniGet("window_pos", v, sizeof(v)) && (sscanf(v, "%d,%d", &w, &h) == 2))
     {
         video_cfg.win_x = w;
         video_cfg.win_y = h;
         video_cfg.has_pos = 1;
     }
-    pcOsStartupLog("video_settings: after window-position lookup");
 
-    pcOsStartupLog("video_settings: before integer settings");
     video_cfg.maximized = pcIniGetInt("window_max", 0) != 0;
     video_cfg.vsync = pcIniGetInt("vsync", 1) != 0;
     perf.on = pcIniGetInt("perf_log", 0) != 0;
@@ -604,7 +591,6 @@ static void video_settings(void)
         pcOsPerfWatch();
     }
     video_cfg.pause_unfocused = pcIniGetInt("pause_unfocused", 1) != 0;
-    pcOsStartupLog("video_settings: after integer settings");
 
     /* Keep the existing aspect-derived horizontal multiplier, then scale the backing buffer
      * to the requested internal render dimensions. The default 640x480 remains unchanged. */
@@ -784,11 +770,8 @@ void pcVideoInit(void)
         return;
     }
 
-    pcOsStartupLog("pcVideoInit: entered");
     pcOsInstallDiagnostics();
-    pcOsStartupLog("pcVideoInit: diagnostics ready");
     SDL_SetMainReady();
-    pcOsStartupLog("pcVideoInit: enabling HIDAPI/libusb GameCube adapter support");
 
     /* Built with HIDAPI/libusb support: explicitly enable the Nintendo Wii U GameCube adapter. */
     pcLog("controller: enabling HIDAPI/libusb GameCube adapter support");
@@ -797,23 +780,15 @@ void pcVideoInit(void)
     SDL_SetHint(SDL_HINT_HIDAPI_LIBUSB, "1");
     SDL_SetHint(SDL_HINT_HIDAPI_LIBUSB_GAMECUBE, "1");
 
-    pcOsStartupLog("pcVideoInit: calling SDL_Init");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
     {
-        pcOsStartupLog("pcVideoInit: SDL_Init failed");
         pcPlatformFatal("SDL_Init failed: %s", SDL_GetError());
     }
-    pcOsStartupLog("pcVideoInit: SDL_Init succeeded");
 
-    pcOsStartupLog("pcVideoInit: setting graphics API attributes");
     gfxWindowPrepare();
-    pcOsStartupLog("pcVideoInit: graphics API attributes set");
 
-    pcOsStartupLog("pcVideoInit: loading video settings");
     video_settings();
-    pcOsStartupLog("pcVideoInit: video settings loaded");
 
-    pcOsStartupLog("pcVideoInit: checking saved window position");
     if (video_cfg.has_pos && position_visible(video_cfg.win_x, video_cfg.win_y, video_cfg.win_w, video_cfg.win_h))
     {
         x = video_cfg.win_x;
@@ -824,17 +799,13 @@ void pcVideoInit(void)
     {
         flags |= SDL_WINDOW_MAXIMIZED;
     }
-    pcOsStartupLog("pcVideoInit: window flags configured");
 
-    pcOsStartupLog("pcVideoInit: creating SDL window");
     window = SDL_CreateWindow("Resident Evil Code: Veronica X", video_cfg.win_w, video_cfg.win_h, flags);
 
     if (window == NULL)
     {
-        pcOsStartupLog("pcVideoInit: SDL_CreateWindow failed");
         pcPlatformFatal("Could not create the window: %s", SDL_GetError());
     }
-    pcOsStartupLog("pcVideoInit: SDL window created");
     SDL_SetWindowPosition(window, x, y);
 
     {
@@ -853,13 +824,10 @@ void pcVideoInit(void)
     atexit(save_window);
     if (video_cfg.fullscreen) set_fullscreen(1);
 
-    pcOsStartupLog("pcVideoInit: creating graphics context");
     if (!gfxContextCreate(window, video_cfg.vsync))
     {
-        pcOsStartupLog("pcVideoInit: graphics context creation failed");
         pcPlatformFatal("Could not create the graphics context (%s): %s", gfxApiName(), SDL_GetError());
     }
-    pcOsStartupLog("pcVideoInit: graphics context created");
 
     /* INI vsync_lock=1 (opt-in, needs vsync=1): the game's virtual VBLANK follows the monitor's real refresh instead of a free-running 59.94 Hz timer */
     perf.lock_k = 0;
@@ -881,7 +849,6 @@ void pcVideoInit(void)
         }
     }
 
-    pcOsStartupLog("pcVideoInit: initializing native renderer");
     if (!pcRendererInit(PS2_WIDTH, PS2_HEIGHT))
     {
         pcPlatformFatal("Could not initialize the native OpenGL renderer.");
@@ -889,14 +856,11 @@ void pcVideoInit(void)
     pcRendererSetRenderScale(pcRenderScaleX, pcRenderScaleY);
     pcRendererSetClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     pcRendererBeginFrame();
-    pcOsStartupLog("pcVideoInit: native renderer initialized");
 
     pcPadInit();
-    pcOsStartupLog("pcVideoInit: controller initialized");
 
     pcLog("video: SDL %d.%d.%d, window %dx%d%s, aspect %.3f", SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION,
           video_cfg.win_w, video_cfg.win_h, video_cfg.fullscreen ? " (fullscreen)" : "", video_cfg.aspect);
-    pcOsStartupLog("pcVideoInit: complete");
 }
 
 /* testing aids drive the game without the window being active: never pause for them */
