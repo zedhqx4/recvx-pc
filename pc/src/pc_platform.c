@@ -780,10 +780,14 @@ void pcVideoInit(void)
     SDL_SetHint(SDL_HINT_HIDAPI_LIBUSB, "1");
     SDL_SetHint(SDL_HINT_HIDAPI_LIBUSB_GAMECUBE, "1");
 
+    gfxPlatformHints();
+
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
     {
         pcPlatformFatal("SDL_Init failed: %s", SDL_GetError());
     }
+
+    pcLog("video: SDL video driver '%s'", SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "?");
 
     gfxWindowPrepare();
 

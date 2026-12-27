@@ -267,6 +267,12 @@ int pcRendererInit(int width, int height)
         gfxDriverStrings(&vendor, &renderer, &version);
         pcLog("native renderer: GPU vendor '%s', renderer '%s', version '%s'",
               vendor ? vendor : "?", renderer ? renderer : "?", version ? version : "?");
+        if (renderer && (strstr(renderer, "llvmpipe") || strstr(renderer, "softpipe") || strstr(renderer, "lavapipe") ||
+                         strstr(renderer, "SwiftShader") || strstr(renderer, "Software")))
+        {
+            pcLog("native renderer: WARNING the driver renders on the CPU (software rasterizer); expect very low fps. "
+                  "On 32-bit Linux install the 32-bit GPU driver libraries and try SDL_VIDEO_DRIVER=x11");
+        }
     }
     return 1;
 }

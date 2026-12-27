@@ -712,3 +712,18 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
   `origin/milestone/0.9.327`. Verificado: 190 de 190 combinaciones con las mismas llamadas a GL; los registros solo difieren en la
   linea nueva del renderer.
 
+
+### 0.9.355 - Linux de 32 bits: el backend OpenGL usa X11 por defecto
+
+- Causa confirmada con la prueba del usuario (Arch, NVIDIA 1050 Ti, Wayland): con el driver de video Wayland, el proceso de 32 bits no
+  encuentra un EGL de NVIDIA de 32 bits utilizable y SDL cae en Mesa llvmpipe (OpenGL en la CPU): ~10 fps y geometria rota. Con
+  `SDL_VIDEO_DRIVER=x11` (XWayland, GLX) usa la GPU real, corre bien y la geometria sale correcta, asi que no era un fallo del
+  codigo del juego. Forzar el EGL de NVIDIA con `__EGL_VENDOR_LIBRARY_FILENAMES` da `Could not get EGL display`.
+- Nuevo gancho `gfxPlatformHints()` (pc_gfx.h), que se llama antes de `SDL_Init`. En el backend GL, solo en Linux i386, pone el driver
+  de video por defecto `x11,wayland` (la lista cae a Wayland si no hay servidor X). Orden de prioridad: variable de entorno
+  `SDL_VIDEO_DRIVER` o `SDL_VIDEODRIVER` > `video_driver=` en `recvx.ini` > este valor. SDL_GPU y las compilaciones de 64 bits no cambian.
+- Registro: `video: SDL video driver '...'` tras iniciar SDL, y `native renderer: WARNING ...` si el renderer es llvmpipe, softpipe,
+  lavapipe, SwiftShader o "Software".
+- Windows no se toca (el codigo nuevo esta bajo `__linux__` y `__i386__`). Compilan los dos backends sin errores; no se ha ejecutado.
+- Fusion con `optimizacion`: `linux/build-32` esta 60 commits por delante y 0 por detras, asi que seria un avance rapido sin conflictos.
+  Toca 17 archivos de `src/` (compartidos con Windows); el build de Windows de esta rama ya fue probado por el usuario.

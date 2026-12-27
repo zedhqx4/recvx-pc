@@ -26,6 +26,7 @@
 /* ---- Window and presentation (used by the platform layer, pc_platform.c) -------------------------------------------------- */
 /* The platform owns the SDL window and the event loop; the backend owns everything API-specific about it. Order of calls:
  *   gfxWindowFlags   extra SDL_WindowFlags the window must be created with (OpenGL: SDL_WINDOW_OPENGL; SDL_GPU: none)
+ *   gfxPlatformHints before SDL_Init: SDL hints that only work before SDL starts (OpenGL on 32-bit Linux: pick the X11 video driver)
  *   gfxWindowPrepare before the window exists: API attributes (OpenGL: context version, double buffering)
  *   gfxContextCreate after the window exists (sdl_window is an SDL_Window*): creates the GL context / GPU device, claims the window and
  *                    sets vertical sync (vsync 1 = on). Returns 0 on failure after telling the user (fatal message).
@@ -33,6 +34,7 @@
  *   gfxWindow        the SDL_Window* being presented (NULL before gfxContextCreate)
  *   gfxApiName       "OpenGL 3.3", "SDL_GPU", ... for messages */
 uint64_t gfxWindowFlags(void);
+void gfxPlatformHints(void);
 void gfxWindowPrepare(void);
 int gfxContextCreate(void* sdl_window, int vsync);
 void gfxSwap(void);

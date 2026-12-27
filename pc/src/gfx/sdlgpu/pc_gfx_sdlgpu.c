@@ -167,6 +167,7 @@ static void pulse_colour(float out[4])
 /* ---- Window and presentation ---------------------------------------------------------------------------------------------- */
 
 uint64_t gfxWindowFlags(void) { return 0; }   /* SDL adds the Vulkan flag itself when it claims the window */
+void gfxPlatformHints(void) { }
 void gfxWindowPrepare(void) { }
 void* gfxWindow(void) { return win; }
 const char* gfxApiName(void) { return "SDL_GPU"; }

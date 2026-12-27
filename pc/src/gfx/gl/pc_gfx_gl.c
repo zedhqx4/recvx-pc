@@ -1084,6 +1084,28 @@ static SDL_Window* gl_window;
 
 uint64_t gfxWindowFlags(void) { return SDL_WINDOW_OPENGL; }
 
+/* 32-bit Linux: the i386 process cannot use the Wayland EGL path of the NVIDIA driver (it needs 32-bit EGL/Wayland libraries that
+ * are usually missing), so SDL's Wayland driver ends up on Mesa llvmpipe, i.e. OpenGL on the CPU (~10 fps, broken geometry).
+ * The X11 driver (XWayland on Wayland desktops) uses GLX and the real GPU. The list falls back to Wayland if there is no X server.
+ * Priority order: SDL_VIDEO_DRIVER / SDL_VIDEODRIVER in the environment > "video_driver=" in recvx.ini > this default.
+ * SDL_HINT_DEFAULT and SDL_HINT_NORMAL never override SDL_VIDEO_DRIVER from the environment; the old spelling SDL_VIDEODRIVER is
+ * checked by hand because SDL3 may not read it.
+ * The SDL_GPU backend does not need this (Vulkan has its own 32-bit loader), and 64-bit builds use the driver normally. */
+void gfxPlatformHints(void)
+{
+#if defined(__linux__) && defined(__i386__)
+    char v[64];
+
+    if (getenv("SDL_VIDEODRIVER") != NULL) return;
+    if (pcIniGet("video_driver", v, sizeof(v)) && (v[0] != '\0'))
+    {
+        SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, v, SDL_HINT_NORMAL);
+        return;
+    }
+    SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "x11,wayland", SDL_HINT_DEFAULT);
+#endif
+}
+
 void gfxWindowPrepare(void)
 {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
