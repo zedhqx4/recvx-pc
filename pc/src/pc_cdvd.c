@@ -107,11 +107,20 @@ static int data_read_sectors(u_int lsn, u_int count, unsigned char* buf)
                 snprintf(path, sizeof(path), "%s/%s", data_dir, d->path);
             }
 
+            {
+                char startup_message[256];
+                snprintf(startup_message, sizeof(startup_message),
+                         "data_read_sectors: opening %.180s", path);
+                pcOsStartupLog(startup_message);
+            }
+
             if ((d->f = fopen(path, "rb")) == NULL)
             {
                 pcLog("disc: cannot open %s", path);
+                pcOsStartupLog("data_read_sectors: fopen failed");
                 return 0;
             }
+            pcOsStartupLog("data_read_sectors: file opened");
         }
 
         n = d->lsn + d->sectors - lsn;
@@ -131,9 +140,22 @@ static int data_read_sectors(u_int lsn, u_int count, unsigned char* buf)
 
         memset(buf + avail, 0, n * SECTOR - avail);
 
-        if ((avail > 0) && ((_fseeki64(d->f, off, SEEK_SET) != 0) || (fread(buf, 1, avail, d->f) != avail)))
+        if (avail > 0)
         {
-            return 0;
+            char startup_message[192];
+            snprintf(startup_message, sizeof(startup_message),
+                     "data_read_sectors: reading lsn=%u offset=%u bytes=%u",
+                     lsn, off, avail);
+            pcOsStartupLog(startup_message);
+
+            if ((_fseeki64(d->f, off, SEEK_SET) != 0) ||
+                (fread(buf, 1, avail, d->f) != avail))
+            {
+                pcOsStartupLog("data_read_sectors: seek/read failed");
+                return 0;
+            }
+
+            pcOsStartupLog("data_read_sectors: read completed");
         }
 
         lsn += n;
@@ -639,15 +661,24 @@ int sceCdSearchFile(sceCdlFILE* fp, const char* name)
 
 int sceCdRead(u_int lsn, u_int sectors, void* buf, sceCdRMode* mode)
 {
+    char startup_message[160];
     (void)mode;
+
+    snprintf(startup_message, sizeof(startup_message),
+             "sceCdRead: enter lsn=%u sectors=%u", lsn, sectors);
+    pcOsStartupLog(startup_message);
 
     if (!read_sectors(lsn, sectors, buf))
     {
+        snprintf(startup_message, sizeof(startup_message),
+                 "sceCdRead: failed lsn=%u sectors=%u", lsn, sectors);
+        pcOsStartupLog(startup_message);
         pcLog("sceCdRead failed: lsn %u, %u sectors", lsn, sectors);
         last_error = SCECdErREAD;
         return 0;
     }
 
+    pcOsStartupLog("sceCdRead: completed");
     last_error = SCECdErNO;
 
     return 1;
