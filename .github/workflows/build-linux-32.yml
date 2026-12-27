@@ -39,8 +39,12 @@ jobs:
 
       - name: Install toolchain and CMake
         run: |
+          sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install --yes build-essential gcc-multilib g++-multilib libc6-dev-i386 cmake curl unzip
+          sudo apt-get install --yes build-essential gcc-multilib g++-multilib libc6-dev-i386 cmake curl unzip \
+            libx11-dev:i386 libxext-dev:i386 libxrandr-dev:i386 libxcursor-dev:i386 libxi-dev:i386 \
+            libxrender-dev:i386 libxfixes-dev:i386 libxss-dev:i386 libxinerama-dev:i386 \
+            libgl-dev:i386
 
       - name: Initialize source submodules
         run: |
@@ -79,7 +83,6 @@ jobs:
             -DSDL_TESTS=OFF \
             -DSDL_EXAMPLES=OFF \
             -DSDL_INSTALL=OFF \
-            -DSDL_X11=OFF \
             -DSDL_WAYLAND=OFF \
             -DSDL_ALSA=OFF \
             -DSDL_PULSEAUDIO=OFF \
