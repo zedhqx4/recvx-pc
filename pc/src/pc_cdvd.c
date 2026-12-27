@@ -104,8 +104,6 @@ static int data_read_sectors(u_int lsn, u_int count, unsigned char* buf)
                 snprintf(path, sizeof(path), "%s/%s", data_dir, d->path);
             }
 
-            
-
             if ((d->f = fopen(path, "rb")) == NULL)
             {
                 pcLog("disc: cannot open %s", path);
@@ -132,13 +130,11 @@ static int data_read_sectors(u_int lsn, u_int count, unsigned char* buf)
 
         if (avail > 0)
         {
-
             if ((_fseeki64(d->f, off, SEEK_SET) != 0) ||
                 (fread(buf, 1, avail, d->f) != avail))
             {
                 return 0;
             }
-
         }
 
         lsn += n;
@@ -616,7 +612,6 @@ int sceCdSearchFile(sceCdlFILE* fp, const char* name)
 
 int sceCdRead(u_int lsn, u_int sectors, void* buf, sceCdRMode* mode)
 {
-
     (void)mode;
 
     if (!read_sectors(lsn, sectors, buf))

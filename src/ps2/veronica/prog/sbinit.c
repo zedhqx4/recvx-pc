@@ -8,8 +8,6 @@
 #include "../../../ps2/veronica/prog/ps2_sg_syhw.h"
 #include "../../../ps2/veronica/prog/ps2_sg_syrtc.h"
 
-/* Native PC startup diagnostics; keep this decomp unit independent of PC headers. */
-
 unsigned char gMapleRecvBuf[1024 * 24 * 2 + 32];
 unsigned char gMapleSendBuf[1024 * 24 * 2 + 32];
 

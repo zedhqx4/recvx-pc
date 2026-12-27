@@ -1,8 +1,6 @@
 #include "../../../ps2/veronica/prog/ps2_sg_gd.h"
 #include "../../../ps2/veronica/prog/ps2_dvd_image.h"
 
-/* Native PC startup diagnostics; keep this decomp unit independent of PC headers. */
-
 //#include <string.h> /* ERROR: causes linker to fail */
 
 static GDFS_HANDLE* __file_handle __attribute__((aligned(64)));

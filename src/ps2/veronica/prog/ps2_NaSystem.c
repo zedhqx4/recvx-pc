@@ -4,8 +4,6 @@
 #include "../../../ps2/veronica/prog/main.h"
 #include "pc_renderer.h"
 
-/* Implemented by the native PC OS layer; keep this decomp unit independent of pc_os.h. */
-
 PS2_NJ_SAVE Ps2_nj_save_current;
 
 // 100% matching!

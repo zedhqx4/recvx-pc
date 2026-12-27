@@ -376,6 +376,64 @@ static DWORD WINAPI watchdog(LPVOID param)
     }
 }
 
+/* recvx.exe is a Windows (not console) program: the log goes to recvx.log, and a console
+ * window for it only opens when asked for */
+void pcOsOpenConsole(void)
+{
+    if (AllocConsole())
+    {
+        freopen("CONOUT$", "w", stdout);
+        freopen("CONOUT$", "w", stderr);
+        SetConsoleTitleA("recvx log");
+    }
+}
+
+int pcOsLaunch(const char* exe_path)
+{
+    char cmd[MAX_PATH + 4], dir[MAX_PATH];
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    char* slash;
+
+    snprintf(cmd, sizeof(cmd), "\"%s\"", exe_path);
+    snprintf(dir, sizeof(dir), "%s", exe_path);
+
+    if ((slash = strrchr(dir, '\\')) != NULL || (slash = strrchr(dir, '/')) != NULL)
+    {
+        *slash = 0;
+    }
+
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+
+    if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, dir, &si, &pi))
+    {
+        return 0;
+    }
+
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 1;
+}
+
+void pcOsSetWindowIcon(void* hwnd)
+{
+    HICON big = (HICON)LoadImageA(GetModuleHandleA(NULL), MAKEINTRESOURCEA(1), IMAGE_ICON,
+                                  GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0);
+    HICON small = (HICON)LoadImageA(GetModuleHandleA(NULL), MAKEINTRESOURCEA(1), IMAGE_ICON,
+                                    GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+
+    if (big != NULL)
+    {
+        SendMessageA((HWND)hwnd, WM_SETICON, ICON_BIG, (LPARAM)big);
+    }
+
+    if (small != NULL)
+    {
+        SendMessageA((HWND)hwnd, WM_SETICON, ICON_SMALL, (LPARAM)small);
+    }
+}
+
 void pcOsInstallDiagnostics(void)
 {
     if (main_thread != NULL)

@@ -654,3 +654,33 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
   "0.9.341" aparece dos veces arriba. Se dejan tal cual porque ya estan citados en commits y mensajes.
 - Sin cambios de codigo en esta version: solo la fusion. Verificado aqui: `build_linux.py --check`
   (ver el resultado en el mensaje del commit). NO probado: ni MSVC, ni el enlazado ni la ejecucion en Linux.
+
+### 0.9.353 - Revision de `linux/build-32`: arreglos para Windows y limpieza
+- Contexto: despues de la fusion de la 0.9.352 la rama recibio 53 commits sin entrada en este registro. Resumen de lo que hacen:
+  Makefile nativo en lugar de `build_linux.py` (`make BACKEND=gl|sdlgpu`, `make check`; usa pkg-config y las rutas multilib de
+  Arch/Debian/Ubuntu), `pc_overlay_posix.c` (el aviso y el numero de build con una fuente de mapa de bits, paso B4), CI de Linux
+  i386 que empaqueta SDL3, y arreglos de arranque en Linux: nombres de archivos AFS y del disco en buffers escribibles
+  (`sdfunc.c`, `gdFsInit`), comprobaciones de limites en `gdFsInit`/`InitGdSystem`/`MountSoundAfs`/`njUserInit`, audio como
+  subsistema opcional de SDL (`pc_audio.c`), `StartThread` devuelve -1 si no se crea la fibra, y `fseeki64`/`strdup` de MSVC.
+- Errores encontrados y corregidos:
+  - **Windows no enlazaba**: al quitar las trazas temporales se borraron de `pc_os_win32.c` tambien `pcOsOpenConsole`,
+    `pcOsLaunch` y `pcOsSetWindowIcon`, que `pc_platform.c` sigue llamando (consola de log, relanzar recvx y icono de la
+    ventana). Restauradas tal cual estaban; el archivo ahora solo difiere del de la 0.9.352 en la funcion `pcOsStartupLog`.
+  - **Windows**: `strcasecmp` (la usa `libadxe/dvci_sub.c`) se borro de `pc_sce_misc.c` para todos los sistemas; en MSVC no
+    existe. Vuelve a definirse solo con `_WIN32` (en Linux la da glibc y definirla de nuevo se llamaria a si misma).
+  - Makefile: `CC ?= gcc` nunca tenia efecto porque make ya define `CC=cc`; ahora solo se sustituye el valor por defecto.
+  - `pc_os_posix.c` redefinia `_GNU_SOURCE`, que el Makefile ya pasa con `-D`.
+  - Formato: sangria perdida en `pc_kernel.c`, lineas en blanco con espacios en `pc_cdvd.c` y tres comentarios que apuntaban
+    a trazas ya borradas (`ps2_sg_gd.c`, `sbinit.c`, `ps2_NaSystem.c`). `common.py` (lista de archivos con `long` nativo, usada
+    por MSVC) vuelve a ser el mismo conjunto que `PC_NATIVE_LONG_SOURCES` del Makefile.
+- Revisado y sin cambios: `pc_overlay_posix.c` (limites correctos), `pc_audio.c` (todas las funciones comprueban
+  `audio_stream == NULL`), los cambios del juego en `gdlib.c`, `sdfunc.c`, `ps2_sg_gd.c`, `main.c`, `njloop.c`, y la prueba de
+  arranque de Windows (solo corre con OpenGL, que es el unico backend que escribe `OpenGL 3.3 initialized`).
+- DECISION PENDIENTE: se elimino por completo `pcOsStartupLog` y con el `recvx-startup.log` de Windows, que existia desde
+  la 3eee5d1 (no era solo temporal) y servia para fallos antes de que arranque el registro normal. La prueba de CI ahora usa
+  `recvx.log` con `log=1`. Si se quiere volver, esta en el historial.
+- Tambien hay cambios solo de espacios en fuentes decompiladas (`adx_tlk.c`, `adx_mps2.c`, `sdfunc.c`) que ensucian la
+  comparacion con el original; no son errores y no se tocaron.
+- Verificado aqui: `make check` con GL (227 objetos) y SDL_GPU (228), 0 errores; cada funcion de `pc_os.h` esta definida en
+  `pc_os_win32.c` y en `pc_os_posix.c`. NO probado: la compilacion con MSVC, el enlazado, ni la ejecucion en Linux o Windows.
+

@@ -3,7 +3,9 @@
  * real vblank source. The game runs without them; vsync_lock falls back to the 59.94 Hz software timer when pcOsVblankInit returns 0. */
 #ifndef _WIN32
 
+#ifndef _GNU_SOURCE   /* the Makefile already defines it with -D */
 #define _GNU_SOURCE
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

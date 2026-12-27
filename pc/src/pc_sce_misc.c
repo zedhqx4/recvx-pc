@@ -140,6 +140,15 @@ void sceVu0FTOI0Vector(sceVu0IVECTOR v0, sceVu0FVECTOR v1)
 /* ------------------------------------------------------------------------------------------- */
 /* EE libc extras */
 
+#ifdef _WIN32
+/* The EE libc has strcasecmp (libadxe uses it) and the MSVC CRT only has _stricmp. glibc provides it, and pc_compat.h
+ * maps _stricmp onto it, so defining it there would call itself. */
+int strcasecmp(const char* a, const char* b)
+{
+    return _stricmp(a, b);
+}
+#endif
+
 char* index(const char* s, int c)
 {
     return strchr(s, c);

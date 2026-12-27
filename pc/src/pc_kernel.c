@@ -322,7 +322,7 @@ static void switch_to(int tid)
         return;
     }
 
-cur_tid = tid;
+    cur_tid = tid;
     pcOsFiberSwitch(threads[tid].fiber);
 
     (void)from;

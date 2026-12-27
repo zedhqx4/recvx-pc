@@ -2,7 +2,10 @@
 # The executable intentionally remains i386: the game data/loader code assumes 32-bit pointers.
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 BACKEND ?= gl
-CC ?= gcc
+# make predefines CC=cc, so "CC ?= gcc" never applies: only replace make's own default and keep CC from the environment or command line.
+ifeq ($(origin CC),default)
+CC := gcc
+endif
 PKG_CONFIG ?= pkg-config
 
 ifeq ($(filter $(BACKEND),gl sdlgpu),)
