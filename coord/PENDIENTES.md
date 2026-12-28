@@ -70,3 +70,11 @@
 
 
 - [2026-12-25] Idea del usuario: ordenar por CPU (OT con orden por software, como los ports de PC de los RE antiguos) en lugar de los microajustes de profundidad. Sin hacer. Comprobaciones previas: (1) ya hay una cola con orden por CPU para lo transparente; la idea seria extenderla; (2) el orden por poligono no resuelve geometria que se cruza, asi que el z-buffer se queda y lo que se ordenaria seria el desempate; (3) no arregla los puntos blancos de doble cara (el hueco deja ver la cara interior, el orden no cambia eso). Experimento barato: simular el orden por CPU sobre las rafagas F8 ya capturadas y contar que pares de dibujos cambian de orden respecto al actual, antes de tocar el juego.
+
+## Notas 2026-12-28 (orden de trabajo acordado)
+
+1. **Ahora: pasada con UBSan en Linux** (`make SANITIZE=1`, ver `DEVELOPMENT_LOG.md`). El usuario la juega y pasa la salida de `pc/tools/ubsan_summary.py`; despues se arreglan los lugares reales.
+2. **Cerrar lo casi listo en 32 bits**: `feat/ingame-tuning` (pestanas, valores 0 a 100 con filtro NTSC; faltan los activos del atlas), ajuste de scanlines por textura, y el sistema de controles con remapeo mas completo (glifos por familia ya hechos; falta la capa de acciones y el remapeo de GameCube). Merge de `linux/build-32` a `optimizacion` cuando el usuario lo apruebe (es un avance rapido; mirar en Windows el recorte de bordes y los giros de 180 grados).
+3. **Al final: 64 bits** (decision del usuario, 2026-12-28). Misma rama y mismo codigo: 32 y 64 bits conviven, y la unica diferencia es con que se compila. Plan y cifras en `coord/AUDITORIA_64BIT.md` (red de seguridad con el hash de los `.o` de 32 bits, luego familias 1 y 4, `EXP0_PTR`, reubicacion de archivos tipo por tipo, formato de partidas guardadas, `#define long`). Mac arm64 ademas pide la capa SIMD de `coord/ANALISIS_PORTABILIDAD.md`.
+   - **Regla para el codigo nuevo desde ya:** nada de `(int)puntero` ni `(int)` sobre direcciones (usar `uintptr_t`), y nada de punteros dentro de estructuras que se leen de archivo. Asi lo nuevo no suma sitios a los 522 de la auditoria.
+   - Las partidas guardadas tienen que ser identicas en 32 y 64 bits (por auditar).
