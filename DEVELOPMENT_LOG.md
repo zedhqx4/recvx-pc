@@ -776,3 +776,10 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Cada conversion de float a entero cuyo valor no cabe (el caso de `(unsigned)(-64.0f)` del menu de titulo) se escribe con archivo, linea y pila.
 - `pc/tools/run_ubsan.sh <exe>` lo ejecuta guardando los avisos en `ubsan_report.<pid>`; `pc/tools/ubsan_summary.py ubsan_report.*` agrupa por lugar, con valores vistos y funcion.
 - Comprobado aqui: ambos backends compilan con `SANITIZE=1` (90 de 227 objetos llevan comprobaciones) y el resumen funciona con un ejemplo. No se pudo enlazar ni ejecutar el juego: falta SDL3 de 32 bits en este entorno.
+
+### 0.9.359 - cierre al abrir el inventario con gcc 16: limites de bucle sin inicializar en `KazuSet`
+- Sintoma (Arch, gcc 16, compilacion local): SEGV en `KazuSet`, llamado desde `SpriteOnOff` y `StatusMain`, al abrir el inventario. El exe de GitHub Actions (Debian, gcc 13) no fallaba.
+- Causa: `StatusMain` llama `KazuSet(st, 1)` en cada frame, tambien con el cofre cerrado (`subscreenmode & 0x4` apagado). En ese caso ninguna rama asignaba `num1` ni `num2`, y el bucle `for (; num1 < num2; ...)` los leia sin inicializar. Con gcc 13 el valor basura resultaba inofensivo por casualidad; con gcc 16 no. Clang ya lo avisaba (`-Wsometimes-uninitialized`, sub1.c:2604 y 2610).
+- Cambio: `num1 = 0; num2 = 0;` al empezar (sin iteraciones fuera del cofre). `src/ps2/veronica/prog/sub1.c`.
+- Pendiente de la misma familia (18 avisos de clang, cada uno por revisar con el contexto del juego antes de tocarlo): en01.c 3068 y 5490, en04.c 2848, en05.c 1632, en12.c 973, en26.c 1725, event.c 619, ps2_NinjaCnk.c 1686, ps2_dummy.c 1639 y 1679, ps2_sg_sd.c 1192, ranking.c 1026, sub1.c 6424 y 6426, adx_tsvr.c 174.
+- Sin comprobar aqui: no se ejecuto el juego; solo compila.

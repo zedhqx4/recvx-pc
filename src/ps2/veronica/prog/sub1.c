@@ -2573,6 +2573,12 @@ void KazuSet(S_WORK* st, unsigned char flg)
     unsigned char max;
 
     itemid = 0;
+    /* StatusMain calls KazuSet(st, 1) every frame, also when the item box is not open (subscreenmode & 0x4 clear). In
+     * that case no branch below sets the loop bounds, and they were read uninitialized: with gcc 16 (Arch) the loop ran
+     * far past parts_20b and crashed when the inventory opened. 0..0 means "nothing to draw", which is the right result
+     * outside the item box. */
+    num1 = 0;
+    num2 = 0;
     
     if ((sys->gm_flg & 0x8000000))
     { 
