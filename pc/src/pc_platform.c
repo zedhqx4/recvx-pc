@@ -774,6 +774,16 @@ void pcVideoInit(void)
     SDL_SetMainReady();
 
     /* Built with HIDAPI/libusb support: explicitly enable the Nintendo Wii U GameCube adapter. */
+    /* first line of recvx.log: which build and compiler produced it (a log alone could not tell builds apart) */
+#if defined(__GNUC__) && !defined(__clang__)
+    pcLog("recvx %s, %s, compiled with gcc %s", RECVX_VERSION_STR, gfxApiName(), __VERSION__);
+#elif defined(__clang__)
+    pcLog("recvx %s, %s, compiled with clang %s", RECVX_VERSION_STR, gfxApiName(), __clang_version__);
+#elif defined(_MSC_VER)
+    pcLog("recvx %s, %s, compiled with MSVC %d", RECVX_VERSION_STR, gfxApiName(), (int)_MSC_VER);
+#else
+    pcLog("recvx %s, %s", RECVX_VERSION_STR, gfxApiName());
+#endif
     pcLog("controller: enabling HIDAPI/libusb GameCube adapter support");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_GAMECUBE, "1");
