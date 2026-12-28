@@ -770,3 +770,9 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Causa probable: `perf_watchdog` (el muestreador de congelamientos de perf_log) empieza a los 90 ms sin frame presentado, y antes del primer frame siempre se cumple. Suspendia el hilo principal en plena carga de DLL del driver Vulkan y recorria su pila con dbghelp, que toma el bloqueo del cargador desde otro hilo: bloqueo mutuo. Vulkan carga mas DLL que Direct3D 12, de ahi que solo falle ahi y de forma intermitente. El vigilante de 2 s (0.9.357) no era el responsable: `pcOsPerfWatch` ya lo desactiva.
 - Cambio (`pc_os_win32.c`): `perf_watchdog` no muestrea mientras `heartbeat == 0` (antes del primer frame). Cuelgues posteriores se siguen registrando igual.
 - Sin probar: no se compilo para Windows aqui (revision a mano). Si sigue colgado con `perf_log=1`, la causa es otra.
+
+### Herramienta (sin cambio de version): `make SANITIZE=1` para UBSan en Linux
+- `make BACKEND=gl|sdlgpu SANITIZE=1` compila un ejecutable aparte (`recvx-ubsan`, `recvx_sdlgpu-ubsan`, objetos en `obj/<backend>-ubsan`) con `-fsanitize=float-cast-overflow -g -fno-omit-frame-pointer` y el mismo `-O2` de siempre. `SANITIZE=all` suma el resto de comprobaciones de comportamiento indefinido de GCC (mucho mas ruido). El ejecutable normal no cambia.
+- Cada conversion de float a entero cuyo valor no cabe (el caso de `(unsigned)(-64.0f)` del menu de titulo) se escribe con archivo, linea y pila.
+- `pc/tools/run_ubsan.sh <exe>` lo ejecuta guardando los avisos en `ubsan_report.<pid>`; `pc/tools/ubsan_summary.py ubsan_report.*` agrupa por lugar, con valores vistos y funcion.
+- Comprobado aqui: ambos backends compilan con `SANITIZE=1` (90 de 227 objetos llevan comprobaciones) y el resumen funciona con un ejemplo. No se pudo enlazar ni ejecutar el juego: falta SDL3 de 32 bits en este entorno.

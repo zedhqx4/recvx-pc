@@ -12,10 +12,25 @@ ifeq ($(filter $(BACKEND),gl sdlgpu),)
 $(error BACKEND must be gl or sdlgpu (got '$(BACKEND)'))
 endif
 
+# SANITIZE=1   builds a separate executable (recvx-ubsan, recvx_sdlgpu-ubsan) that reports every float-to-integer conversion whose value does not fit
+#              (the (unsigned)(-64.0f) kind: defined by hardware, folded differently by each compiler).
+# SANITIZE=all adds the rest of GCC's undefined-behaviour checks (much noisier). Objects go to their own directory, so a
+# normal build and a sanitized one never mix. Run it with pc/tools/run_ubsan.sh and read the result with pc/tools/ubsan_summary.py.
+SANITIZE ?=
+ifeq ($(SANITIZE),1)
+SAN_FLAGS := -fsanitize=float-cast-overflow
+SAN_TAG := -ubsan
+else ifeq ($(SANITIZE),all)
+SAN_FLAGS := -fsanitize=undefined,float-cast-overflow
+SAN_TAG := -ubsan
+else ifneq ($(strip $(SANITIZE)),)
+$(error SANITIZE must be empty, 1 or all (got '$(SANITIZE)'))
+endif
+
 BUILD := $(ROOT)/build_pc/linux
-OBJDIR := $(BUILD)/obj/$(BACKEND)
+OBJDIR := $(BUILD)/obj/$(BACKEND)$(SAN_TAG)
 CI_INC := $(BUILD)/ci_inc
-TARGET := $(BUILD)/recvx$(if $(filter gl,$(BACKEND)),,_$(BACKEND))
+TARGET := $(BUILD)/recvx$(if $(filter gl,$(BACKEND)),,_$(BACKEND))$(SAN_TAG)
 
 # Prefer the multilib pkg-config file on Arch, Debian and Ubuntu. SDL3 headers
 # are shared with the native package; the library selected here must be i386.
@@ -60,6 +75,11 @@ CFLAGS += -Wno-error=implicit-function-declaration \
 	-Wno-error=int-conversion \
 	-Wno-error=return-type
 LDFLAGS += -m32
+ifneq ($(strip $(SANITIZE)),)
+# -g and frame pointers give file:line and a readable stack in each report; -O2 stays so the code is the one that ships
+CFLAGS += $(SAN_FLAGS) -g -fno-omit-frame-pointer
+LDFLAGS += $(SAN_FLAGS)
+endif
 
 GAME_SOURCES := $(sort \
 	$(wildcard src/ps2/veronica/prog/*.c) \
@@ -133,6 +153,6 @@ info:
 	@echo "Target:     $(TARGET)"
 
 clean:
-	rm -rf "$(BUILD)/obj/$(BACKEND)" "$(BUILD)/recvx" "$(BUILD)/recvx_sdlgpu"
+	rm -rf "$(BUILD)/obj/$(BACKEND)" "$(BUILD)/obj/$(BACKEND)-ubsan" "$(BUILD)/recvx" "$(BUILD)/recvx_sdlgpu" "$(BUILD)/recvx-ubsan" "$(BUILD)/recvx_sdlgpu-ubsan"
 
 -include $(DEPFILES)
