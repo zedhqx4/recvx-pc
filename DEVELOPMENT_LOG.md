@@ -783,3 +783,9 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - Cambio: `num1 = 0; num2 = 0;` al empezar (sin iteraciones fuera del cofre). `src/ps2/veronica/prog/sub1.c`.
 - Pendiente de la misma familia (18 avisos de clang, cada uno por revisar con el contexto del juego antes de tocarlo): en01.c 3068 y 5490, en04.c 2848, en05.c 1632, en12.c 973, en26.c 1725, event.c 619, ps2_NinjaCnk.c 1686, ps2_dummy.c 1639 y 1679, ps2_sg_sd.c 1192, ranking.c 1026, sub1.c 6424 y 6426, adx_tsvr.c 174.
 - Sin comprobar aqui: no se ejecuto el juego; solo compila.
+
+### 0.9.360 - brazo al apuntar (mezcla de angulos) y volumen MIDI fuera de rango; UBSan por stderr
+- **`playpch.c`** (mezcla de rotaciones de la animacion del jugador, `hokan`): `*srcP = 32768 + *srcP++; ...` es el mismo patron sin secuencia que ya arreglamos en tres sitios de `Motion.c` en 0.9.354. Con gcc 16 el brazo se movia mal durante la mezcla al apuntar. Ahora usa `srcP[0..2]` explicitos. Era el unico sitio que quedaba en `src/` y `pc/src/` (busqueda por patron).
+- **`sdc.c:333`** (primer aviso real de UBSan): `SetVolumeMidiEx` pasa un `float` que el desvanecimiento deja en -129 a un `signed char`. Ahora se convierte via `int` (`(signed char)(int)`), que da lo mismo que x86 y MSVC (-129 pasa a +127) y deja de depender del compilador. No se cambia el comportamiento en x86; en ARM se evita la saturacion. Posible bug heredado: un frame de volumen +127 al final de un fundido, sin tocar por ahora.
+- **`pc/tools/run_ubsan.sh`**: `log_path` de UBSan no escribia nada con gcc 16.2; ahora redirige stderr a `ubsan_stderr.txt` (el resumen lee ese archivo igual).
+- Sin comprobar aqui: solo compila; el brazo no se vio en ejecucion.

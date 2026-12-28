@@ -1,10 +1,11 @@
 #!/bin/sh
-# Runs the SANITIZE=1 build and keeps every UBSan report in ubsan_report.<pid> files in the current directory.
+# Runs the SANITIZE=1 build and keeps every UBSan report in ubsan_stderr.txt in the current directory (stderr).
 #   make SANITIZE=1 BACKEND=gl        (or BACKEND=sdlgpu)
 #   cd <folder with recvx.ini and data/>
 #   /path/to/pc/tools/run_ubsan.sh /path/to/build_pc/linux/recvx-ubsan
-# Play for a while (menus, a few rooms, a movie, the map). Then: python3 pc/tools/ubsan_summary.py ubsan_report.*
-# UBSan prints each source location once per run, so the files stay small. The game keeps running after a report.
+# Play for a while (menus, a few rooms, a movie, the map). Then: python3 pc/tools/ubsan_summary.py ubsan_stderr.txt
+# UBSan prints each source location once per run, so the file stays small. The game keeps running after a report.
+# (UBSan's own log_path option wrote nothing with gcc 16, so stderr is redirected instead.)
 # Without an argument: the sanitized build that sits next to this script's repo (sdlgpu first, then gl)
 here="$(cd "$(dirname "$0")" && pwd)"
 build="$here/../../build_pc/linux"
@@ -23,6 +24,6 @@ if [ -z "$exe" ] || [ ! -x "$exe" ]; then
     echo "  It ends up in: $build/" >&2
     exit 1
 fi
-echo "run_ubsan.sh: running $exe from $PWD (reports: $PWD/ubsan_report.<pid>)"
-UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=0:log_path=$PWD/ubsan_report${UBSAN_OPTIONS:+:$UBSAN_OPTIONS}" \
-    exec "$exe" "$@"
+echo "run_ubsan.sh: running $exe from $PWD (reports: $PWD/ubsan_stderr.txt)"
+UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=0${UBSAN_OPTIONS:+:$UBSAN_OPTIONS}" \
+    "$exe" "$@" 2> "$PWD/ubsan_stderr.txt"

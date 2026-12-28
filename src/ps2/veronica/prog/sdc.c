@@ -330,7 +330,10 @@ void SetVolumeMidiEx(unsigned int SlotNo, float Volume, short DelayTime, int Fla
             
             MidiInfo[SlotNo].Volume = Volume;
         case 2:
-            sdMidiSetVol(MidiHandle[SlotNo], MidiInfo[SlotNo].Volume, 0);
+            /* Volume is a float that the fade can push below -128 (UBSan saw -129). Converting it straight to a signed char is
+             * undefined: x86 and MSVC wrap it (-129 -> +127), ARM saturates it. Going through int makes the x86 result the same
+             * everywhere. */
+            sdMidiSetVol(MidiHandle[SlotNo], (signed char)(int)MidiInfo[SlotNo].Volume, 0);
             break;
         }
     }

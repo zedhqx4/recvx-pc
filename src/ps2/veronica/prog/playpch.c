@@ -290,9 +290,13 @@ static void SetOneObjectMotion(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, int* ang)
             
             srcP = objP->ang;
             
-            *srcP = 32768 + *srcP++;
-            *srcP = 32768 - *srcP;
-            *srcP = 32768 + *++srcP;
+            /* (x, y, z) -> (x + 180 deg, 180 deg - y, z + 180 deg): the same rotation as another Euler triple, so that the
+             * blend below goes the short way round. `*srcP = 32768 + *srcP++;` modifies and reads srcP with no sequence
+             * point; gcc 16 left x alone and stored garbage in y (the aiming arm moved wrongly while blending), so the
+             * indices are explicit. Same fix as the three sites in Motion.c. srcP is not used afterwards. */
+            srcP[0] = 32768 + srcP[0];
+            srcP[1] = 32768 - srcP[1];
+            srcP[2] = 32768 + srcP[2];
         }
         
         AngZyxToYzx(objP->ang, tmpS);
