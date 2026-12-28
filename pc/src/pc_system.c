@@ -112,3 +112,34 @@ int pcGameInStatusScreen(void)
 
     return ((sys->tk_flg & ~sys->ts_flg) & (1 << 9)) != 0;
 }
+
+/* atan2f for the game (pc_prefix.h renames its calls to this). With INI atan2_pos_zero=1 a zero argument loses its sign
+ * first, like on the EE where -0.0 and +0.0 compare equal. Off by default: the result of atan2f(-0.0, x < 0) is -pi
+ * instead of +pi, which only changes the int angle by 65536 but makes angle blends (SetOneObjectMotion) take another path. */
+int pcIniGetInt(const char* key, int def);
+
+#undef atan2f   /* from here on atan2f is the C library function again */
+
+float pc_atan2f(float y, float x)
+{
+    static int unsigned_zero = -1;
+
+    if (unsigned_zero < 0)
+    {
+        unsigned_zero = (pcIniGetInt("atan2_pos_zero", 0) != 0);
+    }
+
+    if (unsigned_zero)
+    {
+        if (y == 0.0f)
+        {
+            y = 0.0f;
+        }
+        if (x == 0.0f)
+        {
+            x = 0.0f;
+        }
+    }
+
+    return atan2f(y, x);
+}
