@@ -747,3 +747,20 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
   convierten a un tipo sin signo. El barrido encontro solo estos 10 sitios (la misma busqueda sobre el adv.c anterior da 10). No
   cubre conversiones de negativos que no pasen por una constante, asi que no garantiza que no haya mas.
 - Windows no cambia: MSVC ya daba 191. Compilan los dos backends sin errores. No se ejecuto el juego aqui.
+
+### 0.9.357 - Windows: el vigilante de congelamientos ya no actua durante el arranque (hipotesis, sin confirmar)
+
+- Sintoma (Windows, SDL_GPU con Vulkan, rama `linux/build-32`): a veces el exe no termina de arrancar; con `gpu_driver=direct3d12`
+  siempre arranca, y un build de `optimizacion` arranca. En el `recvx.log` de un arranque fallido solo hay 3 lineas, sin la
+  linea `sdlgpu: driver=...` que crea el dispositivo; el `perf_env.txt` de ese directorio era de una corrida anterior (version 0.9.354).
+- Hipotesis (NO confirmada): `pcOsInstallDiagnostics` arranca un vigilante que, si pasan 2 segundos sin presentar un frame, suspende el
+  hilo principal y recorre su pila con dbghelp. Antes del primer frame un arranque lento es normal (crear el dispositivo Vulkan carga
+  varias DLL de driver), y si el hilo principal esta dentro de una carga de DLL cuando se suspende, el recorrido de pila puede quedar
+  esperando el bloqueo del cargador de Windows y el proceso se cuelga sin escribir nada. Vulkan tarda mas que Direct3D12 en iniciar,
+  y el vigilante no cambio entre ramas, asi que esto solo explica la diferencia si el arranque de esta rama cae mas cerca de los 2 s.
+- Cambios (`pc_os_win32.c`): antes del primer frame el limite es 15 s (2 s despues, como antes); se escribe
+  `watchdog: no frame presented for N seconds, reading the main thread's stack` ANTES de suspender el hilo, de modo que si el
+  proceso se cuelga tras esa linea queda probado que la causa es el recorrido de pila; y el INI `watchdog=0` apaga el vigilante por completo
+  para comprobarlo. Windows no se pudo compilar aqui: revisado solo a mano.
+- Como interpretar la prueba: si deja de colgarse, era el vigilante. Si se cuelga y NO aparece la linea `watchdog:` en el log, la causa
+  es otra (y el log seguira sin decir donde); en ese caso arrancar con `watchdog=0` descarta del todo esta hipotesis.

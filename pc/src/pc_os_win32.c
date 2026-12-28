@@ -187,6 +187,7 @@ static CRITICAL_SECTION sym_lock;
 
 void pcLog(const char* fmt, ...);
 void pcLogFlush(void);
+int pcIniGetInt(const char* key, int def);
 
 /* the watchdog walks the main thread's stack while that thread is suspended: it may hold the
  * heap or the log's lock then, so the lines are collected here and logged after it resumes */
@@ -331,8 +332,15 @@ static DWORD WINAPI watchdog(LPVOID param)
 {
     LONG last = -1;
     int stalled = 0;
+    int limit;
 
     (void)param;
+
+    /* INI watchdog=0 turns the watchdog off (to tell whether it is the cause of a hang) */
+    if (pcIniGetInt("watchdog", 1) == 0)
+    {
+        return 0;
+    }
 
     for (;;)
     {
@@ -345,12 +353,19 @@ static DWORD WINAPI watchdog(LPVOID param)
             continue;
         }
 
-        /* checked 4 times a second: a stall of 2 seconds logs the main thread's stack */
-        if ((++stalled == 8) && !watchdog_reported)
+        /* checked 4 times a second. Once frames are being presented, a stall of 2 seconds logs the main thread's
+         * stack. Before the first frame (window, GPU device, game data) a slow start is normal, and the thread is
+         * often inside a driver DLL load: reading its stack then risks a deadlock on the loader lock, so wait 15 seconds */
+        limit = (heartbeat == 0) ? 60 : 8;
+
+        if ((++stalled == limit) && !watchdog_reported)
         {
             CONTEXT ctx;
 
             watchdog_reported = 1;
+
+            /* written before the main thread is suspended: if the process hangs after this line, the stack walk is the cause */
+            pcLog("watchdog: no frame presented for %d seconds, reading the main thread's stack", limit / 4);
 
             stack_len = 0;
             stack_text[0] = 0;
