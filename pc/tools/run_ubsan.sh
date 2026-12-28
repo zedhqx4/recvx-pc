@@ -5,8 +5,24 @@
 #   /path/to/pc/tools/run_ubsan.sh /path/to/build_pc/linux/recvx-ubsan
 # Play for a while (menus, a few rooms, a movie, the map). Then: python3 pc/tools/ubsan_summary.py ubsan_report.*
 # UBSan prints each source location once per run, so the files stay small. The game keeps running after a report.
-exe="${1:-build_pc/linux/recvx-ubsan}"
-[ -x "$exe" ] || { echo "run_ubsan.sh: '$exe' not found or not executable (build it with make SANITIZE=1)" >&2; exit 1; }
-shift
+# Without an argument: the sanitized build that sits next to this script's repo (sdlgpu first, then gl)
+here="$(cd "$(dirname "$0")" && pwd)"
+build="$here/../../build_pc/linux"
+if [ $# -ge 1 ]; then
+    exe="$1"
+    shift
+else
+    exe=""
+    for c in "$build/recvx_sdlgpu-ubsan" "$build/recvx-ubsan"; do
+        [ -x "$c" ] && { exe="$c"; break; }
+    done
+fi
+if [ -z "$exe" ] || [ ! -x "$exe" ]; then
+    echo "run_ubsan.sh: no sanitized executable found${exe:+ ('$exe')}." >&2
+    echo "  Build one from the repo folder:  make BACKEND=sdlgpu SANITIZE=1 -j8   (or BACKEND=gl)" >&2
+    echo "  It ends up in: $build/" >&2
+    exit 1
+fi
+echo "run_ubsan.sh: running $exe from $PWD (reports: $PWD/ubsan_report.<pid>)"
 UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=0:log_path=$PWD/ubsan_report${UBSAN_OPTIONS:+:$UBSAN_OPTIONS}" \
     exec "$exe" "$@"
