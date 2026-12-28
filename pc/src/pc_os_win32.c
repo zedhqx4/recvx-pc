@@ -500,6 +500,15 @@ static DWORD WINAPI perf_watchdog(LPVOID param)
             continue;
         }
 
+        /* Before the first presented frame the main thread is creating the window and the GPU device, and is often
+         * inside a driver DLL load (Vulkan loads many). Suspending it there and walking its stack takes the loader
+         * lock from this thread and can deadlock the whole process, so nothing is sampled until frames are presented. */
+        if (heartbeat == 0)
+        {
+            t_change = pcOsTime();
+            continue;
+        }
+
         stalled_ms = (pcOsTime() - t_change) * 1000.0;
 
         if ((stalled_ms >= 90.0 + (double)samples * 40.0) && (samples < 120))

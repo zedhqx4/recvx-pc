@@ -764,3 +764,9 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
   para comprobarlo. Windows no se pudo compilar aqui: revisado solo a mano.
 - Como interpretar la prueba: si deja de colgarse, era el vigilante. Si se cuelga y NO aparece la linea `watchdog:` en el log, la causa
   es otra (y el log seguira sin decir donde); en ese caso arrancar con `watchdog=0` descarta del todo esta hipotesis.
+
+### 0.9.358 - perf_log=1 ya no cuelga el arranque con Vulkan en Windows
+- Sintoma: con `perf_log=1` y `gpu_driver=vulkan` el exe se quedaba tras la linea `perf_log=1: ...` sin llegar a `sdlgpu: driver=...`; con `perf_log=0` arranca (dato del usuario).
+- Causa probable: `perf_watchdog` (el muestreador de congelamientos de perf_log) empieza a los 90 ms sin frame presentado, y antes del primer frame siempre se cumple. Suspendia el hilo principal en plena carga de DLL del driver Vulkan y recorria su pila con dbghelp, que toma el bloqueo del cargador desde otro hilo: bloqueo mutuo. Vulkan carga mas DLL que Direct3D 12, de ahi que solo falle ahi y de forma intermitente. El vigilante de 2 s (0.9.357) no era el responsable: `pcOsPerfWatch` ya lo desactiva.
+- Cambio (`pc_os_win32.c`): `perf_watchdog` no muestrea mientras `heartbeat == 0` (antes del primer frame). Cuelgues posteriores se siguen registrando igual.
+- Sin probar: no se compilo para Windows aqui (revision a mano). Si sigue colgado con `perf_log=1`, la causa es otra.
