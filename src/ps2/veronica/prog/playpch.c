@@ -147,6 +147,81 @@ void PlyPchMain(BH_PWORK* ewP)
 }
 
 // 100% matching!
+/* INI joint_log=1: diagnostic for the one-frame glitch of the aiming arm. The Euler angles above are read back from a matrix
+ * with atan2f/asinf; close to +-90 degrees on Y (m[2] near +-1) that read-back is ill-conditioned, so the x and z it returns
+ * depend on the last bits of the matrix. Logs a line when the matrix is within 1.8 degrees of that pole, or when an angle jumps
+ * by more than 0x1000 (22 degrees) since the last call for the same arm. Off by default; at most 400 lines. */
+int pcIniGetInt(const char* key, int def);
+void pcLog(const char* fmt, ...);
+
+static void JointRotDiag(const char* rutP, int yaw, const float* m, const int* out)
+{
+    static int on = -1, lines, tick;
+    static const char* arm[2];
+    static int prev[2][3], have[2];
+    int side, k, jump = 0;
+    float pole;
+
+    if (on < 0)
+    {
+        on = (pcIniGetInt("joint_log", 0) != 0);
+    }
+
+    if (!on)
+    {
+        return;
+    }
+
+    /* rutP has moved to the end of its route; each arm always ends at the same address, so that tells the two arms apart */
+    for (side = 0; side < 2; side++)
+    {
+        if (arm[side] == NULL)
+        {
+            arm[side] = rutP;
+        }
+        if (arm[side] == rutP)
+        {
+            break;
+        }
+    }
+
+    if (side == 2)
+    {
+        return;
+    }
+
+    tick++;
+    pole = (m[2] < 0.0f) ? -m[2] : m[2];
+
+    for (k = 0; k < 3; k++)
+    {
+        int d = (short)(out[k] - prev[side][k]);
+
+        if (d < 0)
+        {
+            d = -d;
+        }
+        if (have[side] && (d > 0x1000))
+        {
+            jump = 1;
+        }
+    }
+
+    if (((pole > 0.9995f) || jump) && (lines < 400))
+    {
+        lines++;
+        pcLog("joint_log: call %d arm %d yaw %d m[0]=%.7g m[1]=%.7g m[2]=%.7g m[6]=%.7g m[10]=%.7g ang=(%d,%d,%d) prev=(%d,%d,%d)%s%s",
+              tick, side, yaw, m[0], m[1], m[2], m[6], m[10], out[0], out[1], out[2], prev[side][0], prev[side][1], prev[side][2],
+              (pole > 0.9995f) ? " NEAR_POLE" : "", jump ? " JUMP" : "");
+    }
+
+    for (k = 0; k < 3; k++)
+    {
+        prev[side][k] = out[k];
+    }
+    have[side] = 1;
+}
+
 static void MixSetToJointRot(NJS_CNK_OBJECT* basP, char* rutP, NJS_CNK_OBJECT* objP, int yaw)
 {
     NJS_MATRIX* mtx0P, *mtx1P;    
@@ -179,6 +254,8 @@ static void MixSetToJointRot(NJS_CNK_OBJECT* basP, char* rutP, NJS_CNK_OBJECT* o
     basP->ang[0] = (int)(10430.381f * atan2f(mtx0P[0][6], mtx0P[0][10]));
     basP->ang[1] = (int)(10430.381f * asinf(-mtx0P[0][2]));
     basP->ang[2] = (int)(10430.381f * atan2f(mtx0P[0][1], mtx0P[0][0]));
+
+    JointRotDiag(rutP, yaw, mtx0P[0], basP->ang);
 }
 
 // 100% matching!
