@@ -54,14 +54,6 @@ static __inline int pc_rand_impl(int seed, int set)
 #define rand() pc_rand_impl(0, 0)
 #define srand(s) ((void)pc_rand_impl((int)(s), 1))
 
-/* atan2f over an optional "zero has no sign" rule (INI atan2_pos_zero=1, off by default). The EE's libm compares, so -0.0
- * and +0.0 behave alike there; glibc and MSVC return -pi for atan2f(-0.0, x < 0) and +pi for +0.0. The angle blends in the
- * game (njSinCos returns -0.0 for 180 degree flips) then pick another rotation path; see pc_system.c. math.h is already
- * included above, so only the game's calls are renamed. */
-float pc_atan2f(float y, float x);
-/* object-like on purpose: the katana headers also declare "extern float atan2f(float,float);", which becomes pc_atan2f too */
-#define atan2f pc_atan2f
-
 /* GCC's va_list name used by some CRI sources */
 #include <stdarg.h>
 typedef va_list __gnuc_va_list;

@@ -826,3 +826,16 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - **Windows tambien lo tiene:** `recvx.log` de Windows (0.9.365, MSVC 1944) con `joint_log=1`: 5 glitches en 48 inicios de apuntado (~10 %), mismo brazo, misma pose de origen `(2418,-2696,9450)` y mismo resultado malo `(27897..27899, 690..692, 21494..21495)`; diferencias de eje 1: 32768, 32777, 32768, 32771, 32768. En Linux/gcc 16 fueron 9 de 38 (~24 %). Es un defecto de la mezcla, no del compilador.
 - **Cambio:** `BLEND_TIE_MIN = 32768 - 1024`; con `blend_tie=1` cualquier eje cuya diferencia `(short)` caiga a esa distancia de medio giro prueba los dos lados y se queda con el de rotacion mas cercana al origen y al destino. Repeticion numerica de los casos 32777 y 32780: el lado alterno da `(-4873,-694,11272)`, la pose normal, con puntaje 3.9 contra -0.4 del lado malo (dos convenciones de Euler).
 - Sigue siendo opt-in. Por confirmar en juego antes de dejarlo por defecto y retirar `pc_atan2f`.
+
+### 0.9.367 - `blend_tie` activo por defecto; se retira `pc_atan2f`/`atan2_pos_zero`
+- **Resultado en juego (0.9.366):** con `blend_tie=1`, 0 glitches del brazo en 50 inicios de apuntado en Linux (gcc 16.2) y 0 en 60 en Windows (MSVC 1944). Sin el arreglo eran 9 de 38 (~24 %) y 5 de 48 (~10 %).
+- **Por defecto activo:** `blend_tie=0` lo apaga. Solo afecta a `SetOneObjectMotion` (la mezcla del brazo del jugador al apuntar). El mismo patron en `Motion.c:566-571` (mezcla general de animaciones con `owP->flg & 0x8`) NO se ha tocado: no hay evidencia de que alli se llegue a medio giro.
+- **Criterio conocido como limitado:** elige el lado cuyo resultado queda mas cerca del origen y del destino a la vez; solo esta verificado con `rate 0.5`. Antes de usarlo en `Motion.c` hay que hacerlo sensible a la proporcion de la mezcla.
+- **`joint_log=1`:** ahora escribe una linea `blend_tie:` por cada empate resuelto (maximo 100), con el lado elegido. `blend_log` no ve esos casos, porque con el arreglo ya no hay saltos grandes.
+- **Retirado:** `pc_atan2f`, el `#define atan2f` de `pc_prefix.h` y la clave `atan2_pos_zero`. La hipotesis del cero con signo quedo descartada; el arreglo de las escaleras es `MapPurgeZero`, que no dependia de eso. `pc/tools/angle_blend_check.c` se queda como evidencia numerica.
+- **Defecto original:** segun el usuario, las versiones HD oficiales tienen el mismo glitch del brazo.
+
+### 0.9.368 - UBSan: `sys->ef.ay` (short) recibia un float fuera de rango (3 sitios)
+- UBSan (`ubsan_stderr.txt`) en `bhEff023`, `effsub1.c:5159`: `34195.4 is outside the range of representable values of type 'short int'`. La asignacion `sys->ef.ay = 182.04445f * (360.0f * r)` da hasta 65520, y `ef.ay` es `short`. En x86 el compilador pasa por `int` y el resultado se envuelve, asi que en PC no cambia nada; en ARM la conversion satura a 32767 y los angulos de 180 a 360 grados se amontonarian en un solo valor.
+- **Arreglo:** `(int)(...)` antes de asignar, como ya hacia `weapon.c:1799`. Sitios: `effsub1.c:5159`, `effsub1.c:9887`, `weapon.c:1861`. Sin cambio en x86.
+- El resto de angulos aleatorios de 360 grados del codigo ya pasan por `(int)(...) & 0xFFFF` o por un `float` local.

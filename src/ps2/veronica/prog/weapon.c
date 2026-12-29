@@ -1858,7 +1858,7 @@ void bhSetExplosionEffect(NJS_POINT3* pos)
         sys->ef.sy = sys->ef.sx;
         sys->ef.sz = 0;
         
-        sys->ef.ay = 182.04445f * (360.0f * (-rand() / -2.1474836e9f));
+        sys->ef.ay = (int)(182.04445f * (360.0f * (-rand() / -2.1474836e9f)));
         sys->ef.ax = 182.04445f * (80.0f * (-rand() / -2.1474836e9f));
         
         njUnitMatrix(NULL);

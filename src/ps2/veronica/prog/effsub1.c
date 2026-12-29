@@ -5156,7 +5156,7 @@ void bhEff023(O_WRK* op)
         sys->ef.sy = sys->ef.sx;
         sys->ef.sz = 0;
         
-        sys->ef.ay = 182.04445f * (360.0f * (-rand() / -2.1474836E9f));
+        sys->ef.ay = (int)(182.04445f * (360.0f * (-rand() / -2.1474836E9f)));
         sys->ef.ax = 182.04445f * (80.0f  * (-rand() / -2.1474836E9f));
         
         njUnitMatrix(NULL);
@@ -9884,7 +9884,7 @@ void bhEff130(O_WRK* op)
                         sys->ef.sy = 3.0f + (-rand() / -2.1474836E9f);
                         sys->ef.sz = 3.0f;
                         
-                        sys->ef.ay = 182.04445f * (360.0f * (-rand() / -2.1474836E9f));
+                        sys->ef.ay = (int)(182.04445f * (360.0f * (-rand() / -2.1474836E9f)));
                         sys->ef.ax = 182.04445f * (90.0f  * (-rand() / -2.1474836E9f));
                         
                         njUnitMatrix(NULL);

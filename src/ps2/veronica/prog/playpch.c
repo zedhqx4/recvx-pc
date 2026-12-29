@@ -366,10 +366,10 @@ static float RotCloseness(const int* a, const int* b)
     return sum;
 }
 
-/* INI blend_tie=1: when the short-way-round difference of a YZX angle is about half a turn (see BLEND_TIE_MIN), the
+/* INI blend_tie (on by default, blend_tie=0 turns it off): when the short-way-round difference of a YZX angle is about half a turn (see BLEND_TIE_MIN), the
  * (short) cast picks a side by accident: -32768 sends the blend the long way, +32767 the short way. Which one the integers land
  * on depends on the last bit of atan2f/asinf, so it can differ between libms (glibc vs the Windows CRT). The result is a
- * one-to-four-frame pose of the aiming arm turned about 180 degrees. With blend_tie=1 both sides are tried and the one whose
+ * one-to-four-frame pose of the aiming arm turned about 180 degrees. With it on both sides are tried and the one whose
  * result is closest to the source and the target rotation is used. Only blends with such a tie are touched. */
 /* Distance from half a turn (32768) within which a difference counts as a tie. The logged glitches had 32768, 32777 and 32780, so
  * +-1 is not enough; 1024 units is about 1.4 degrees and the choice below is made by closeness anyway. */
@@ -381,7 +381,7 @@ static int BlendTieOn(void)
 
     if (on < 0)
     {
-        on = (pcIniGetInt("blend_tie", 0) != 0);
+        on = (pcIniGetInt("blend_tie", 1) != 0);
     }
     return on;
 }
@@ -506,6 +506,18 @@ static void SetOneObjectMotion(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, int* ang)
                     tmpS[k] = (scoreAlt > scoreCur) ? altS[k] : curS[k];
                 }
                 tieUsed = (scoreAlt > scoreCur);
+
+                if (pcIniGetInt("joint_log", 0) != 0)
+                {
+                    static int tieLines;
+
+                    if (tieLines < 100)
+                    {
+                        tieLines++;
+                        pcLog("blend_tie: obj %p mtn %d frm %d rate %.4f tie axes %d scoreCur %.3f scoreAlt %.3f -> %s",
+                              (void*)objP, (int)ewP->mtn_no, (int)ewP->frm_no, rate, tie, scoreCur, scoreAlt, tieUsed ? "other side" : "kept");
+                    }
+                }
             }
             else
             {
