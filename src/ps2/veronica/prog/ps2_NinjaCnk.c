@@ -1669,7 +1669,7 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
     unsigned short* uspCnk;
     VU1_STRIP_BUF* pV0;    
     VU1_STRIP_BUF* pV1;     
-    VU1_STRIP_BUF* pV2;     
+    VU1_STRIP_BUF* pV2 = NULL; /* stays NULL when the chunk has no polygons */
     CNK_PRIM_BUF* pP;       
     unsigned short usNext;  
     unsigned short usPoly;  
@@ -1828,7 +1828,10 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
         } while (usPoly != 0);
     }
 
-    Ps2_shadow_fog = pV2->fFog;
+    if (pV2 != NULL)
+    {
+        Ps2_shadow_fog = pV2->fFog;
+    }
 
     return (CHUNK_HEAD*)uspCnk;
 }

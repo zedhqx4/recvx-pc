@@ -1592,7 +1592,7 @@ int Ps2CheckTextureAlpha(void* pp)
 {
     unsigned int *cp;  
     unsigned int num;  
-    unsigned int flag; 
+    unsigned int flag = 0;  /* unknown colour type */
     unsigned int temp; // not from the debugging symbols
     TIM2_PICTUREHEADER_EX* temp2; // not from the debugging symbols
 

@@ -972,6 +972,9 @@ void bhEne12_MV04(BH_PWORK* epw)
 
         default:
             dist = 0;
+            /* the original left angx/angz unset here and read them below; the target is the enemy itself, so ofx is 0 */
+            angx = epw->px;
+            angz = epw->pz;
             break;
         }
 

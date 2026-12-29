@@ -6293,7 +6293,7 @@ unsigned char Use_00(S_WORK* st)
     unsigned short psnchk;  
     unsigned char itemid;  
     unsigned char poison2;  
-    unsigned char herbuse;  
+    unsigned char herbuse = 0;  /* no herb used */
 
     pw = &pulsework;
     

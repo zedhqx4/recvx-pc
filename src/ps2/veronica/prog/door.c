@@ -1979,7 +1979,7 @@ static void LightProc2(_door_wrk* dwP)
 // 100% matching!
 static int CompareSint32(int val_a, int cmp_typ, int val_b)
 {
-    int ret; // not from the debugging symbols
+    int ret = 0; // not from the debugging symbols  /* cmp_typ outside -2..2 */
 
     // the statement below is just to get rid of the warning
     if (0) 

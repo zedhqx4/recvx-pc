@@ -839,3 +839,14 @@ segunda ejecucion sin mover nada). NO probado: las pantallas del juego con dos t
 - UBSan (`ubsan_stderr.txt`) en `bhEff023`, `effsub1.c:5159`: `34195.4 is outside the range of representable values of type 'short int'`. La asignacion `sys->ef.ay = 182.04445f * (360.0f * r)` da hasta 65520, y `ef.ay` es `short`. En x86 el compilador pasa por `int` y el resultado se envuelve, asi que en PC no cambia nada; en ARM la conversion satura a 32767 y los angulos de 180 a 360 grados se amontonarian en un solo valor.
 - **Arreglo:** `(int)(...)` antes de asignar, como ya hacia `weapon.c:1799`. Sitios: `effsub1.c:5159`, `effsub1.c:9887`, `weapon.c:1861`. Sin cambio en x86.
 - El resto de angulos aleatorios de 360 grados del codigo ya pasan por `(int)(...) & 0xFFFF` o por un `float` local.
+
+### 0.9.369 - variables locales sin inicializar (clang `-Wsometimes-uninitialized`), 15 sitios
+Con gcc 16 estas lecturas ya dieron un cierre real (`KazuSet`, 0.9.359), asi que se les da un valor definido. En todos el original leia basura de la pila; el valor elegido es el neutro o el que el codigo ya implica. **Ninguno se ha probado en juego.**
+- `adx_tsvr.c:146` `dlen2 = 0`: solo se copia a `temp2`; no se usa si el segundo escaneo no se ejecuto.
+- `effsub2.c:1850` `px/py/pz = 0.0f`: centro de las particulas (se suman los puntos y se divide entre `num`); el original sumaba sobre basura. El centro alimenta la prueba de colision con el agua del jugador.
+- `en01.c:3040`, `en26.c:1682` `mtn_no = 0`: ninguna animacion coincidio, se usa la primera fila de la tabla. `en01.c:5420-5421` `mtn_no1/2 = 15/215`: el primer caso de la cadena.
+- `en02.c:2268` `ang = 0` (el comentario ya decia que los autores no lo inicializaron en el caso 8). `en04.c:2828` `d_tmp = 0`. `en05.c:1530` `rate = 1.0f` (con distancia 0, `10 / dist` es infinito y despues se limita a 1). `en12.c` caso `default`: `angx/angz` = posicion del propio enemigo, para que `ofx` sea 0 como `dist = 0`.
+- `door.c:1982` `ret = 0`, `ps2_dummy.c:1595` `flag = 0`, `ranking.c:1009` `ply_id = 0`, `sub1.c:6296` `herbuse = 0`.
+- `event.c`: `a0` apunta a una variable local estatica (`sink`) cuando el tipo es 0 o desconocido, para que las escrituras que siguen no caigan en basura.
+- `ps2_NinjaCnk.c`: `pV2 = NULL` y `Ps2_shadow_fog = pV2->fFog` solo si `pV2 != NULL` (un chunk sin poligonos leia un puntero sin asignar).
+- **No tocado, necesita decision:** `ps2_sg_sd.c:1192` `Volume_Control`. Cuando el volumen sube (`vol_old <= vol`) la rama no asigna `dvol` pero la funcion lo devuelve. Ademas esa rama escribe en `set_snd_work->vol` (el destino) en vez de calcular `dvol`. Parece un error de la decompilacion (97.52 % matching), pero el valor correcto no esta verificado.

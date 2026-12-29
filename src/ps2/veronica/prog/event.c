@@ -554,7 +554,8 @@ unsigned int bhCk()
 unsigned int bhSet()
 {
     int v0;             
-    int* a0;            
+    static int sink; /* case 0 and unknown types leave no target: writes land here instead of on stack garbage */
+    int* a0 = &sink;            
     unsigned int v1;   
     unsigned short* a1; 
     

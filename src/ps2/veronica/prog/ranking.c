@@ -1006,7 +1006,7 @@ int GameClearScore(int time)
         { 8250,  7550, 7000, 6450, 5500, 5000, 2500, 2000 },
         { 10000, 8000, 6000, 4000, 0,    0,    0,    0    }
     };
-    unsigned int ply_id; // not from DWARF
+    unsigned int ply_id = 0; // not from DWARF  /* gm_mode other than 0 and 3 */
 
     gm_mode = sys->gm_mode;
     

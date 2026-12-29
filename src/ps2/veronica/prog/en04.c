@@ -2825,7 +2825,7 @@ void bhEne04_MV12(BH_PWORK* epw)
 // 100% matching!
 int bhEne04_Escape(BH_PWORK* epw, int res, int r) {
     ATR_WORK* hp;
-    int d_tmp;
+    int d_tmp = 0;  /* case 1 left it unset when the wall was not hit */
     int rot;
     // not present in DWARF
     short temp_v0;

@@ -143,7 +143,7 @@ void adxt_nlp_trap_entry(void *obj)
 	Sint32 ret2;
 	Sint32 pos;
 	Sint16 dlen;
-	Sint16 dlen2;
+	Sint16 dlen2 = 0;  /* only copied; not read when the second scan did not run */
     short temp, temp2;
 
     adxt = obj;
