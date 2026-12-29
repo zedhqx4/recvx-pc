@@ -339,10 +339,47 @@ static void BlendDiag(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, const int* in, const 
     if (big)
     {
         lines++;
-        pcLog("blend_log: obj %p mtn %d frm %d hokan_count %u rate_in %d rate %.4f sum1 %d flipped %d src=(%d,%d,%d) target=(%d,%d,%d) tmpS=(%d,%d,%d) tmpD=(%d,%d,%d) out=(%d,%d,%d)",
+        pcLog("blend_log: obj %p mtn %d frm %d hokan_count %u rate_in %d rate %.4f sum1 %d flipped %d (bit1 = blend_tie used) src=(%d,%d,%d) target=(%d,%d,%d) tmpS=(%d,%d,%d) tmpD=(%d,%d,%d) out=(%d,%d,%d)",
               (void*)objP, (int)ewP->mtn_no, (int)ewP->frm_no, (unsigned)ewP->hokan_count, (int)ewP->hokan_rate, rate, sum1, flipped,
               in[0], in[1], in[2], ang[0], ang[1], ang[2], sIn[0], sIn[1], sIn[2], dIn[0], dIn[1], dIn[2], out[0], out[1], out[2]);
     }
+}
+
+/* Similarity of two rotations given as ZYX Euler angles: the sum of the products of the 3x3 parts of their matrices, which is
+ * 1 + 2 cos(angle between them) for the rotation that takes one to the other. Larger means closer. */
+static float RotCloseness(const int* a, const int* b)
+{
+    NJS_MATRIX ma, mb;
+    static const int idx[9] = { 0, 1, 2, 4, 5, 6, 8, 9, 10 };
+    float sum = 0.0f;
+    int k;
+
+    njUnitMatrix(ma);
+    njRotateXYZ(ma, a[0], a[1], a[2]);
+    njUnitMatrix(mb);
+    njRotateXYZ(mb, b[0], b[1], b[2]);
+
+    for (k = 0; k < 9; k++)
+    {
+        sum += ma[idx[k]] * mb[idx[k]];
+    }
+    return sum;
+}
+
+/* INI blend_tie=1: when the short-way-round difference of a YZX angle is exactly half a turn (32768, or one unit off it), the
+ * (short) cast picks a side by accident: -32768 sends the blend the long way, +32767 the short way. Which one the integers land
+ * on depends on the last bit of atan2f/asinf, so it can differ between libms (glibc vs the Windows CRT). The result is a
+ * one-to-four-frame pose of the aiming arm turned about 180 degrees. With blend_tie=1 both sides are tried and the one whose
+ * result is closest to the source and the target rotation is used. Only blends with such a tie are touched. */
+static int BlendTieOn(void)
+{
+    static int on = -1;
+
+    if (on < 0)
+    {
+        on = (pcIniGetInt("blend_tie", 0) != 0);
+    }
+    return on;
 }
 
 static void SetOneObjectMotion(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, int* ang) 
@@ -352,7 +389,7 @@ static void SetOneObjectMotion(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, int* ang)
     short dlt;   
     int sum1;    
     static int tmpS[3], tmpD[3]; 
-    int in[3], sIn[3], dIn[3], flipped;
+    int in[3], sIn[3], dIn[3], flipped, tieUsed = 0;
     
     if (ewP->hokan_count != 0) 
     {
@@ -432,13 +469,51 @@ static void SetOneObjectMotion(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, int* ang)
         
         rate = 0.000015258789f * (65536 - ewP->hokan_rate);
         
-        tmpS[0] += (int)(rate * (short)(tmpD[0] - tmpS[0]));
-        tmpS[1] += (int)(rate * (short)(tmpD[1] - tmpS[1]));
-        tmpS[2] += (int)(rate * (short)(tmpD[2] - tmpS[2]));
+        {
+            int dl[3], k, tie = 0;
+
+            for (k = 0; k < 3; k++)
+            {
+                dl[k] = (short)(tmpD[k] - tmpS[k]);
+                if ((dl[k] >= 32767) || (dl[k] <= -32767))
+                {
+                    tie |= (1 << k);
+                }
+            }
+
+            if (tie && BlendTieOn())
+            {
+                int altS[3], altO[3], curS[3], curO[3];
+                float scoreCur, scoreAlt;
+
+                for (k = 0; k < 3; k++)
+                {
+                    curS[k] = tmpS[k] + (int)(rate * dl[k]);
+                    /* the other side of the tie, as an int so that +32768 is representable */
+                    altS[k] = (tie & (1 << k)) ? tmpS[k] + (int)(rate * ((dl[k] < 0) ? dl[k] + 65536 : dl[k] - 65536)) : curS[k];
+                }
+                AngYzxToZyx(curS, curO);
+                AngYzxToZyx(altS, altO);
+                scoreCur = RotCloseness(curO, objP->ang) + RotCloseness(curO, ang);
+                scoreAlt = RotCloseness(altO, objP->ang) + RotCloseness(altO, ang);
+
+                for (k = 0; k < 3; k++)
+                {
+                    tmpS[k] = (scoreAlt > scoreCur) ? altS[k] : curS[k];
+                }
+                tieUsed = (scoreAlt > scoreCur);
+            }
+            else
+            {
+                tmpS[0] += (int)(rate * dl[0]);
+                tmpS[1] += (int)(rate * dl[1]);
+                tmpS[2] += (int)(rate * dl[2]);
+            }
+        }
         
         AngYzxToZyx(tmpS, objP->ang);
         
-        BlendDiag(ewP, objP, in, ang, sum1, flipped, sIn, dIn, rate, objP->ang);
+        BlendDiag(ewP, objP, in, ang, sum1, flipped | (tieUsed << 1), sIn, dIn, rate, objP->ang);
     }
     else 
     {
