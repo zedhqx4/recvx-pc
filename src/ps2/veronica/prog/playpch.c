@@ -305,6 +305,46 @@ static void GetOneObjectMotion(BH_PWORK* ewP, int obj_no, int* ang)
 }
 
 // 100% matching!
+/* INI joint_log=1: one line for a blend step that moves any angle by more than 0x3000 (67 degrees) in one call, with the whole
+ * state of the step (see JointRotDiag). At most 200 lines. */
+static void BlendDiag(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, const int* in, const int* ang, int sum1, int flipped, const int* sIn, const int* dIn, float rate, const int* out)
+{
+    static int on = -1, lines;
+    int k, big = 0;
+
+    if (on < 0)
+    {
+        on = (pcIniGetInt("joint_log", 0) != 0);
+    }
+
+    if (!on || (lines >= 200))
+    {
+        return;
+    }
+
+    for (k = 0; k < 3; k++)
+    {
+        int d = (short)(out[k] - in[k]);
+
+        if (d < 0)
+        {
+            d = -d;
+        }
+        if (d > 0x3000)
+        {
+            big = 1;
+        }
+    }
+
+    if (big)
+    {
+        lines++;
+        pcLog("blend_log: obj %p mtn %d frm %d hokan_count %u rate_in %d rate %.4f sum1 %d flipped %d src=(%d,%d,%d) target=(%d,%d,%d) tmpS=(%d,%d,%d) tmpD=(%d,%d,%d) out=(%d,%d,%d)",
+              (void*)objP, (int)ewP->mtn_no, (int)ewP->frm_no, (unsigned)ewP->hokan_count, (int)ewP->hokan_rate, rate, sum1, flipped,
+              in[0], in[1], in[2], ang[0], ang[1], ang[2], sIn[0], sIn[1], sIn[2], dIn[0], dIn[1], dIn[2], out[0], out[1], out[2]);
+    }
+}
+
 static void SetOneObjectMotion(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, int* ang) 
 {
     int* srcP;  
@@ -312,10 +352,16 @@ static void SetOneObjectMotion(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, int* ang)
     short dlt;   
     int sum1;    
     static int tmpS[3], tmpD[3]; 
+    int in[3], sIn[3], dIn[3], flipped;
     
     if (ewP->hokan_count != 0) 
     {
         srcP = objP->ang;
+        
+        in[0] = srcP[0];
+        in[1] = srcP[1];
+        in[2] = srcP[2];
+        flipped = 0;
         
         dlt = ang[0] - srcP[0];
         
@@ -374,10 +420,15 @@ static void SetOneObjectMotion(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, int* ang)
             srcP[0] = 32768 + srcP[0];
             srcP[1] = 32768 - srcP[1];
             srcP[2] = 32768 + srcP[2];
+            
+            flipped = 1;
         }
         
         AngZyxToYzx(objP->ang, tmpS);
         AngZyxToYzx(ang,       tmpD);
+        
+        sIn[0] = tmpS[0]; sIn[1] = tmpS[1]; sIn[2] = tmpS[2];
+        dIn[0] = tmpD[0]; dIn[1] = tmpD[1]; dIn[2] = tmpD[2];
         
         rate = 0.000015258789f * (65536 - ewP->hokan_rate);
         
@@ -386,6 +437,8 @@ static void SetOneObjectMotion(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, int* ang)
         tmpS[2] += (int)(rate * (short)(tmpD[2] - tmpS[2]));
         
         AngYzxToZyx(tmpS, objP->ang);
+        
+        BlendDiag(ewP, objP, in, ang, sum1, flipped, sIn, dIn, rate, objP->ang);
     }
     else 
     {
