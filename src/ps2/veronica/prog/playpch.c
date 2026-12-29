@@ -366,11 +366,15 @@ static float RotCloseness(const int* a, const int* b)
     return sum;
 }
 
-/* INI blend_tie=1: when the short-way-round difference of a YZX angle is exactly half a turn (32768, or one unit off it), the
+/* INI blend_tie=1: when the short-way-round difference of a YZX angle is about half a turn (see BLEND_TIE_MIN), the
  * (short) cast picks a side by accident: -32768 sends the blend the long way, +32767 the short way. Which one the integers land
  * on depends on the last bit of atan2f/asinf, so it can differ between libms (glibc vs the Windows CRT). The result is a
  * one-to-four-frame pose of the aiming arm turned about 180 degrees. With blend_tie=1 both sides are tried and the one whose
  * result is closest to the source and the target rotation is used. Only blends with such a tie are touched. */
+/* Distance from half a turn (32768) within which a difference counts as a tie. The logged glitches had 32768, 32777 and 32780, so
+ * +-1 is not enough; 1024 units is about 1.4 degrees and the choice below is made by closeness anyway. */
+#define BLEND_TIE_MIN (32768 - 1024)
+
 static int BlendTieOn(void)
 {
     static int on = -1;
@@ -475,7 +479,7 @@ static void SetOneObjectMotion(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, int* ang)
             for (k = 0; k < 3; k++)
             {
                 dl[k] = (short)(tmpD[k] - tmpS[k]);
-                if ((dl[k] >= 32767) || (dl[k] <= -32767))
+                if ((dl[k] >= BLEND_TIE_MIN) || (dl[k] <= -BLEND_TIE_MIN))
                 {
                     tie |= (1 << k);
                 }
