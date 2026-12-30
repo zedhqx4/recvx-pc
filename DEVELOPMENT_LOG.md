@@ -884,3 +884,7 @@ Del `ubsan_stderr.txt` de la partida larga en Linux. En x86 se comportan como an
 ### 0.9.375 - sin mensajes de depuracion del juego en la consola
 
 El codigo decompilado imprimia con `printf` un texto por cada textura convertida (`ARGB1555`, `RGB565`, `ARGB4444`, `ARGB8888`), uno por cada archivo ADX leido (`read file = ...`), uno por modelo en un camino de recorte de `ps2_NinjaCnk.c` (`POS = ...`), otro al ver `Texture Flip` y otro en `njChangeSystem`. En Windows no se ven (no hay consola), pero en Linux salen a la terminal y escribir ahi cuesta tiempo justo durante las cargas de cuarto, donde ya se suben decenas de texturas en un frame. Se quitan esas lineas. Los `printf` de error (`ERROR ...`, `sndque overflow`, etc.) se dejan.
+
+### 0.9.376 - los printf de depuracion vuelven, apagados por defecto
+
+La 0.9.375 los habia borrado. Ahora el codigo original queda intacto: los nueve `printf` (formatos de textura, `read file`, `POS`, `Texture Flip`, `ChangeSystem`) pasan por `PC_DEBUG_PRINTF` (`pc_prefix.h`), que solo imprime si `recvx.ini` tiene `game_debug_prints=1` (`pcGameDebugPrints()` en `pc_platform.c`, valor leido una vez). Por defecto no sale nada. Los `printf` de error no cambian.

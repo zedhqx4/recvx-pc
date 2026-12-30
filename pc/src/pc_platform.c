@@ -458,6 +458,19 @@ void pcIniSet(const char* key, const char* value)
     free(out);
 }
 
+/* game_debug_prints=1 turns on the debug printf lines of the original game code (see PC_DEBUG_PRINTF). */
+int pcGameDebugPrints(void)
+{
+    static int on = -1;
+
+    if (on < 0)
+    {
+        on = (pcIniGetInt("game_debug_prints", 0) != 0);
+    }
+
+    return on;
+}
+
 int pcIniGetInt(const char* key, int def)
 {
     char v[64];
