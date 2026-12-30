@@ -482,22 +482,24 @@ void ADXT_SetAutoRcvr(ADXT adxt, Sint32 rmode)
     adxt->autorcvr = rmode;
 }
 
-/* PC diagnostic, INI adx_diag=1: once per 120 server passes (about 2 s) one line per playing stream with the state of each stage:
- * status, bytes waiting in the file joint (input of the decoder), samples the decoder has produced in total and samples queued in
- * the output. Tells whether a voice that runs dry is short of file data, short of decoding, or short of both. Max 80 lines. */
+/* PC diagnostic, INI adx_diag=1: once per 30 server passes (about 0.5 s) one line per playing stream with the state of each
+ * stage: status, bytes waiting in the file joint (input of the decoder), samples the decoder has produced in total and samples
+ * queued in the output. Tells whether a voice that runs dry is short of file data, short of decoding, or short of both.
+ * Only a starving stream is logged (output queue under 50 ms or fewer than 4 KB of file data), at most 300 lines; healthy
+ * streams get 10 lines in all, so a long music stream cannot use up the budget before the voice appears. */
 extern int pcIniGetInt(const char* key, int def);
 extern void pcLog(const char* fmt, ...);
 
 static void PcAdxDiag(void)
 {
-    static int on = -1, passes, lines;
+    static int on = -1, passes, lines, healthy;
     int no;
 
     if (on < 0)
     {
         on = (pcIniGetInt("adx_diag", 0) != 0);
     }
-    if (!on || (lines >= 80) || (++passes % 120 != 0))
+    if (!on || (lines >= 300) || (++passes % 30 != 0))
     {
         return;
     }
@@ -507,10 +509,18 @@ static void PcAdxDiag(void)
 
         if ((adxt->used == TRUE) && (ADXT_GetStat(adxt) == ADXT_STAT_PLAYING))
         {
+            int bytes = (int)SJ_GetNumData(adxt->sjf, 1);
+            int queued = (int)ADXRNA_GetNumData(adxt->rna);
+            int starving = (queued < 2400) || (bytes < 4096);
+
+            if (!starving && (healthy >= 10))
+            {
+                continue;
+            }
+            healthy += !starving;
             lines++;
-            pcLog("adx_diag: stream %d stat %d file joint %d bytes, decoded %d samples, queued in the output %d samples",
-                  no, (int)ADXT_GetStat(adxt), (int)SJ_GetNumData(adxt->sjf, 1), (int)ADXSJD_GetDecNumSmpl(adxt->sjd),
-                  (int)ADXRNA_GetNumData(adxt->rna));
+            pcLog("adx_diag: stream %d stat %d file joint %d bytes, decoded %d samples, queued in the output %d samples%s",
+                  no, (int)ADXT_GetStat(adxt), bytes, (int)ADXSJD_GetDecNumSmpl(adxt->sjd), queued, starving ? " STARVING" : "");
         }
     }
 }
