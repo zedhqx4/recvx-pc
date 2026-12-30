@@ -864,3 +864,9 @@ Del `ubsan_stderr.txt` de la partida larga en Linux. En x86 se comportan como an
 - `pc_ps2gfx.c:71-73` (`pcPs2Prim3DCore`): vertices muy fuera de pantalla (particulas junto al plano de camara) daban un float fuera del rango de `int`. `Fx16()` satura; antes x86 devolvia INT_MIN con cualquier signo. Un vertice lejano a la derecha ahora queda a la derecha y no del lado contrario; ambos casos quedan fuera de pantalla.
 - `pc_kernel.c:944` (`pcHwRcnt0`): un `double` mayor que UINT_MAX no se puede convertir directo a `unsigned int`; pasa por 64 bits y el contador se envuelve igual que el de la EE.
 - **Sin probar en juego.**
+
+### 0.9.372 - `Volume_Control` (`ps2_sg_sd.c`): la rama de fade-up devuelve el volumen calculado
+- Al pedir un cambio de volumen con fundido, los llamadores hacen `vol_old = vol` (el volumen actual) y `vol = destino`, con `vol_timer = vol_set_time = fade_time` (lineas ~685-700 y ~1160). Cada frame `Volume_Control` interpola de `vol_old` a `vol`.
+- **Defecto:** la rama de bajada devuelve el paso en `dvol`, pero la de subida (`vol_old <= vol`) lo escribia en `vol` (el destino) y la funcion devolvia `dvol` sin asignar. Un fundido hacia arriba devolvia basura y perdia su destino. Parece un error de la decompilacion (97.52 % matching) por copiar la rama de bajada.
+- **Arreglo:** la rama de subida asigna `dvol = vol_old + fade_vol * (vol_set_time - vol_timer)` y no toca `vol`. Es el comportamiento que describio el usuario (partir del volumen actual y subir hasta el deseado).
+- Sin probar en juego. Si algun fundido de musica o efecto suena distinto, es el primer sitio a mirar.
