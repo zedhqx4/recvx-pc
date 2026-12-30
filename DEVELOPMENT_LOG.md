@@ -899,3 +899,15 @@ tira, que el log no veia.
 - Con `burst_dump_verts=1` cada draw de la rafaga lista hasta 64 vertices como `d<k>: xy z uv q rgba fog`, a continuacion de su linea
   `native draw #N`. Se pide junto a `log=1` y `burst_log_frames`; con 8 frames el log pasa de las 12 000 lineas a unas 50 000.
 
+### 0.9.378 - `adc_filter=0|1|2`: interruptor de diagnostico del filtro ADC de `pcSubmitStrip3D`
+
+Diagnostico, por defecto 1 (comportamiento de siempre). Para la cuña clara de la pared izquierda en la cinematica de la caja y la bocina.
+El filtro de `pcSubmitStrip3D` (0.9.123) descarta el triangulo entero si alguno de los 3 ultimos vertices sale de la ventana de la GS
+(x o y fuera de [1, 4095)) o del rango Z (z < 1.0, o z > ~3854); lo hace sin comprobar que el juego vaya a dibujar el poligono recortado.
+El juego solo lo dibuja si algun vertice esta fuera del area de pantalla (`_Check_DisplayAreaPoint`: z en [1, 65535)) Y fuera del volumen de
+vista (`clipflag & 0x3FFFF`), y ademas `_Get_ClipVolumePlane() != 0` y `_Check_ScissorPlane() != 0`. Los dos criterios no coinciden en Z
+(1..3854 contra 1..65535) ni en unidades, asi que un triangulo con un vertice a z < 1 que quede dentro del volumen de vista se descarta
+y nadie lo sustituye. El recorte en si (`pcScissorClipPlane`, `pcTriScissorPlane`) se valido bit a bit contra el transpilado (0.9.171, 0.9.175).
+- `adc_filter=1`: el filtro completo (defecto). `2`: solo la ventana x/y, sin el rango Z. `0`: sin filtro del port; solo valen los
+  descartes del juego (`ulKick`). Con 0 puede volver el triangulo original ademas del recortado (escaleras de la pantalla de carga).
+
