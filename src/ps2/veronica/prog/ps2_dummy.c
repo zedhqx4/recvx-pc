@@ -1614,12 +1614,10 @@ int Ps2CheckTextureAlpha(void* pp)
         case 0:                                     
             flag = 0x8000;
             
-            printf("ARGB1555\n", temp2->OrgColorType);
             break;
         case 1:                                    
             flag = 0x8000;
             
-            printf("RGB565\n", temp2->OrgColorType);
             break;
         case 2:                                    
             flag = 0x8000;
@@ -1627,14 +1625,12 @@ int Ps2CheckTextureAlpha(void* pp)
             Ps2Alpha4to8(cp, num);
             Ps2AlphaIsHalf(cp, num);
             
-            printf("ARGB4444\n");
             break;
         case 6:                                  
             flag = 0x8000;
             
             Ps2AlphaIsHalf(cp, num);
             
-            printf("ARGB8888\n");
             break;
         default:                                   
             printf("ERROR ERROR ERROR ERROR ERROR %04x\n", temp2->OrgColorType);
@@ -1650,14 +1646,12 @@ int Ps2CheckTextureAlpha(void* pp)
             
             Ps2AlphaIs000(cp, num);
             
-            printf("ARGB1555\n");
             break;
         case 1:
             flag = 0x8000;
             
             Ps2AlphaIs000(cp, num);
             
-            printf("RGB565\n");
             break;
         case 2:
             flag = 0x8000;
@@ -1666,7 +1660,6 @@ int Ps2CheckTextureAlpha(void* pp)
             Ps2Alpha4to8(cp, num);
             Ps2AlphaIsHalf(cp, num);
             
-            printf("ARGB4444\n");
             break;
         case 6:
             flag = 0x8000;
@@ -1674,7 +1667,6 @@ int Ps2CheckTextureAlpha(void* pp)
             Ps2AlphaIs000(cp, num);
             Ps2AlphaIsHalf(cp, num);
             
-            printf("ARGB8888\n");
             break;
         default:
             printf("ERROR ERROR ERROR ERROR ERROR %04x\n", temp2->OrgColorType);

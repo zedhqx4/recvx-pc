@@ -880,3 +880,7 @@ Del `ubsan_stderr.txt` de la partida larga en Linux. En x86 se comportan como an
 - **Fallo de la 0.9.373:** el tope de 80 lineas se agoto en el primer minuto con el stream 0 (la musica estereo, siempre sana: ~250 KB en el joint de archivo y ~12 000 muestras en cola, es decir ~250 ms) y el log nunca llego a rm_5001, que estaba despues. No se obtuvo ningun dato de las voces.
 - **Cambio:** cada ~0.5 s (30 pases) se registra solo un stream con la cola de salida por debajo de 50 ms o con menos de 4 KB en el joint de archivo (marcado `STARVING`), hasta 300 lineas; los streams sanos tienen 10 lineas en total.
 - **Dato util de ese log:** la musica llega sin problemas (decodificacion de ~96 000 muestras por muestreo de 2 s, cola estable), asi que el decodificador y la lectura funcionan para un stream grande y estereo.
+
+### 0.9.375 - sin mensajes de depuracion del juego en la consola
+
+El codigo decompilado imprimia con `printf` un texto por cada textura convertida (`ARGB1555`, `RGB565`, `ARGB4444`, `ARGB8888`), uno por cada archivo ADX leido (`read file = ...`), uno por modelo en un camino de recorte de `ps2_NinjaCnk.c` (`POS = ...`), otro al ver `Texture Flip` y otro en `njChangeSystem`. En Windows no se ven (no hay consola), pero en Linux salen a la terminal y escribir ahi cuesta tiempo justo durante las cargas de cuarto, donde ya se suben decenas de texturas en un frame. Se quitan esas lineas. Los `printf` de error (`ERROR ...`, `sndque overflow`, etc.) se dejan.

@@ -272,7 +272,6 @@ int OpenAfsIsoFile(char* FileName)
             while (TRUE);
         }
         
-        printf("read file = %s\n", chg_FileName);
         
         ADXPS2_Lock();
         

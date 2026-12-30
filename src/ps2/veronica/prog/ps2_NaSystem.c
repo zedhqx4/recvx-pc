@@ -445,7 +445,6 @@ void    njSetSystemAttr(NJS_SYS_ATTR *attr)
 // 100% matching! 
 void    njChangeSystem( Int mode, Int frame, Int count )
 {
-    printf("ChangeSystem\n");
 }
 
 // 100% matching!

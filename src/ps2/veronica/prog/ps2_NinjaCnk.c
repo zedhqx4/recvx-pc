@@ -861,7 +861,6 @@ int njCnkDrawModelLocalMod(NJS_CNK_MODEL* pModel)
 
             temp3 = Center.z;
             
-            printf("POS = %f\n", temp3);
             
             if ((temp3 + temp) < _fNaViwClipNear) 
             {
@@ -964,7 +963,7 @@ CHUNK_HEAD* njCnkCtTid(CHUNK_HEAD* pCnk)
 {
     if (((pCnk->ucHeadBits >> 6) & 0x3)) 
     {
-        printf("'Texture Flip' Exist in 'CNK-DATA' !!\n");
+        /* PC: the original only printed a debug line here (texture flip is not used) */
     }
 
     njSetTextureNumSys(pCnk->usSize & 0xFFF);
