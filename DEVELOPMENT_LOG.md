@@ -923,3 +923,15 @@ entero desaparece aunque se vea, con borde recto y solo para algunas posiciones 
 - `nz_cull=1`: la regla original (defecto). `0`: sin descarte; las caras traseras tambien se dibujan. `2`: solo se descarta si `fNz` supera
   `nz_cull_eps_pct/100` (defecto 25, es decir 0.25) en los tres vertices, para los rozantes.
 
+### 0.9.380 - `draw_step_debug=1`: paso a paso de draws para localizar a ojo un artefacto
+
+Diagnostico, desactivado por defecto; con la clave en 0 las teclas llegan al juego como siempre. Para la cuña clara de la pared izquierda de la
+cinematica de la caja y la bocina. Con `aspect=16:9` la cuña no cambia: solo se ve antes y mas grande, asi que esta en la propia pared (espacio del
+mundo) y no es un artefacto del borde de pantalla; `adc_filter` (0.9.378) y `nz_cull` (0.9.379) tampoco la tocan. En vez de seguir con hipotesis,
+esto deja localizar el draw que la produce.
+- Con `draw_step_debug=1`, `RePag` / `AvPag` muestran un draw mas / menos de cada frame (Shift x10, Ctrl x100) e `Inicio` los muestra todos. El
+  orden es el de llegada a `draw_immediate`: primero lo opaco y el 2D, luego el flush de las capas con mezcla. La barra de titulo dice el ultimo draw
+  dibujado (`DRAW n/total tex= n= topo= blend= screen=`) y tambien queda en el log. `draw_limit=N` arranca con ese limite.
+- El draw en el que la cuña aparece o desaparece al subir o bajar el limite es el culpable. Los indices pueden correrse unos pocos puestos entre
+  frames si el juego cambia el numero de draws (en esta escena pasa de 762 a 758 entre el frame 3 y el 4).
+

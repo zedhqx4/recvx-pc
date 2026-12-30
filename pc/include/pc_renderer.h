@@ -114,6 +114,8 @@ void pcRendererCopyScreenToRenderTexture(int sx0, int sy0, int sx1, int sy1, int
 void pcRendererBindRenderTexture(void);
 uint64_t pcRendererFrameNumber(void);
 void pcRendererCaptureBurst(int frames);   /* guarda los N frames siguientes como recvx_burst_K.bmp (F8) */
+int pcRendererDrawStepEnabled(void);       /* INI draw_step_debug=1: paso a paso de draws (diagnostico) */
+int pcRendererDrawStep(int delta, int reset, char* out, size_t size);   /* mueve el limite de draws; escribe el texto del aviso; 0 si esta desactivado */
 int pcRendererReadScreenRect(int x, int y, int w, int h, unsigned char* rgba);
 /* Copy a screen rectangle directly into a persistent GPU texture; no CPU readback. */
 int pcRendererCopyScreenRectToTexture(unsigned int* texture, int x, int y, int w, int h, int image_width, int image_height);

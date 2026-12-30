@@ -113,6 +113,47 @@ static unsigned long long frame_number;
 uint64_t pcRendererFrameNumber(void) { return (uint64_t)frame_number; }
 static void flush_pending_deletes(void);
 static unsigned stat_immediate, stat_queued, stat_vertices, stat_screen_space;
+
+/* ---- Paso a paso de draws (INI draw_step_debug=1, diagnostico) ----------------------------------------------------------------------
+ * Con dbg_step_limit >= 0 solo se dibujan los primeros N draws de cada frame (en el orden en que llegan a draw_immediate: primero lo opaco y
+ * 2D, luego el flush de las capas con mezcla). Las teclas AvPag/RePag/Inicio del juego mueven N (pcRendererDrawStep) y la barra de titulo
+ * dice cual es el ultimo draw dibujado, para encontrar a ojo el draw que produce un artefacto: el que hace aparecer o desaparecer la mancha.
+ * INI draw_limit=N arranca con ese limite. Los indices pueden correrse unos pocos puestos entre frames si el juego cambia el numero de draws. */
+#define DBG_STEP_MAX 4096
+typedef struct { unsigned tex; int n, topo, blend, screen; } DbgStepDesc;
+static int dbg_step_on = -1, dbg_step_limit = -1, dbg_step_total;
+static DbgStepDesc dbg_step_desc[DBG_STEP_MAX];
+int pcIniGetInt(const char* key, int def);
+static int dbg_step_active(void)
+{
+    if (dbg_step_on < 0) {
+        dbg_step_on = pcIniGetInt("draw_step_debug", 0) != 0;
+        dbg_step_limit = dbg_step_on ? pcIniGetInt("draw_limit", -1) : -1;
+        if (dbg_step_on) pcLog("native renderer: draw_step_debug=1 (PageUp/PageDown +-1, Shift x10, Ctrl x100, Home = todos), draw_limit=%d", dbg_step_limit);
+    }
+    return dbg_step_on;
+}
+int pcRendererDrawStepEnabled(void) { return dbg_step_active(); }
+int pcRendererDrawStep(int delta, int reset, char* out, size_t size)
+{
+    int shown;
+    if (!dbg_step_active()) return 0;
+    if (reset) dbg_step_limit = -1;
+    else {
+        int cur = dbg_step_limit < 0 ? dbg_step_total : dbg_step_limit;
+        cur += delta;
+        if (cur < 0) cur = 0;
+        if (cur >= dbg_step_total) cur = dbg_step_total;
+        dbg_step_limit = (cur >= dbg_step_total) ? -1 : cur;
+    }
+    shown = dbg_step_limit < 0 ? dbg_step_total : dbg_step_limit;
+    if (shown >= 1 && shown <= DBG_STEP_MAX) {
+        const DbgStepDesc* d = &dbg_step_desc[shown - 1];
+        snprintf(out, size, "DRAW %d/%d  tex=%u n=%d topo=%d blend=%d screen=%d", shown, dbg_step_total, d->tex, d->n, d->topo, d->blend, d->screen);
+    } else snprintf(out, size, "DRAW %d/%d", shown, dbg_step_total);
+    pcLog("native renderer: draw_step limite=%d de %d: %s", dbg_step_limit, dbg_step_total, out);
+    return 1;
+}
 static int debug_magenta = -1;
 
 /* INI model_precise=1 (opt-in): modelos 3D (modos 3 y 4) con XY y Z de vertice SIN redondeo de la GS (12.4 / entero). Causa raiz medida del
@@ -480,6 +521,7 @@ void pcRendererBeginFrame(void)
         pcLog("native renderer: ALPHA registers set in the last frame: %s", line);
     }
     alpha_histogram_used = 0;
+    dbg_step_total = (int)stat_immediate;
     stat_immediate = stat_queued = stat_vertices = stat_screen_space = stat_batches = 0;
     flush_pending_deletes();
     active_target = TARGET_SCREEN;
@@ -833,6 +875,13 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
     typedef char pc_vertex_layout_check[(sizeof(PcNativeVertex) == sizeof(NativeGpuVertex)) ? 1 : -1];
     upload = (NativeGpuVertex*)vertices;
     stat_immediate++; stat_vertices += (unsigned)count; if (state && state->screen_space) stat_screen_space++;
+    if (dbg_step_active()) {
+        if (stat_immediate <= DBG_STEP_MAX && state) {
+            DbgStepDesc* d = &dbg_step_desc[stat_immediate - 1];
+            d->tex = state->texture; d->n = count; d->topo = (int)topology; d->blend = state->blend; d->screen = state->screen_space;
+        }
+        if (dbg_step_limit >= 0 && (int)stat_immediate > dbg_step_limit) return;   /* paso a paso: este draw no se dibuja */
+    }
     if (((pcLogDebug() && frame_number % 120 == 119 && stat_immediate <= 150) || (burst_remaining > 0 && !burst_ot_only && burst_index < burst_log_frames && burst_wait == 0 && stat_immediate <= 2500)) && state) {
         const PcNativeVertex* last = &vertices[count - 1];
         pcLog("native draw #%u: topo=0x%x n=%d tex=%u(%gx%g) fn=%d ta=%d textured=%d blend=%d screen=%d depth=%d/%d scissor=%d v0=(%.1f,%.1f,%.3f) vN=(%.1f,%.1f) uv0=(%.1f,%.1f) uvN=(%.1f,%.1f) rgba=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f",
