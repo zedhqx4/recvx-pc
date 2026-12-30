@@ -78,3 +78,11 @@
 3. **Al final: 64 bits** (decision del usuario, 2026-12-28). Misma rama y mismo codigo: 32 y 64 bits conviven, y la unica diferencia es con que se compila. Plan y cifras en `coord/AUDITORIA_64BIT.md` (red de seguridad con el hash de los `.o` de 32 bits, luego familias 1 y 4, `EXP0_PTR`, reubicacion de archivos tipo por tipo, formato de partidas guardadas, `#define long`). Mac arm64 ademas pide la capa SIMD de `coord/ANALISIS_PORTABILIDAD.md`.
    - **Regla para el codigo nuevo desde ya:** nada de `(int)puntero` ni `(int)` sobre direcciones (usar `uintptr_t`), y nada de punteros dentro de estructuras que se leen de archivo. Asi lo nuevo no suma sitios a los 522 de la auditoria.
    - Las partidas guardadas tienen que ser identicas en 32 y 64 bits (por auditar).
+- [2026-12-30] Cuña clara en la pared izquierda de la cinematica de la caja y la bocina (rm_3230, aparece en la imagen 5 de la rafaga). Descartado:
+  (1) draws que aparecen o cambian: del frame 4 al 5 los 758 draws son los mismos (firma, posicion a <0.3 px, rgba0, uv); solo sube la niebla (fade-in);
+  (2) `adc_filter=0` y `=2` (0.9.378): sin efecto, no es el filtro ADC de pcSubmitStrip3D;
+  (3) `nz_cull=0` y `=2` (0.9.379): sin efecto, no es el descarte de caras traseras por fNz;
+  (4) aritmetica del recorte: pcScissorClipPlane y pcTriScissorPlane validados bit a bit contra el transpilado (0.9.171, 0.9.175).
+  Sin descartar: color por vertice dentro de una tira (el log solo trae v0 y vN; `burst_dump_verts=1`, 0.9.377, los lista todos); color del poligono
+  recortado (siempre abanico Gouraud); y que sea comportamiento del original. Falta comparar la misma cinematica en PCSX2 o en Dreamcast.
+  Los interruptores `adc_filter` y `nz_cull` quedan en el codigo (defecto = comportamiento original); quitarlos al cerrar el tema.
