@@ -282,6 +282,27 @@ void DrawScissorPolygonOpaque(SCISSOR* scissor, unsigned long ulType)
     Ps2AddPrim3DEx(ulType, vu1ScessorBuf, in->nodeNum);
 }
 
+extern int pcIniGetInt(const char* key, int def);
+
+/* Caras traseras de las tiras "Single": el juego descarta el triangulo si las tres normales de vertice miran hacia atras (fNz > 0, la Z de la
+ * normal en espacio de vista). La prueba es ortografica: compara con el eje de la camara y no con la direccion real al vertice, asi que en
+ * paredes casi paralelas al eje (se ven por la perspectiva en el borde de la pantalla) fNz queda cerca de 0 y cambia de signo con un giro
+ * minimo de camara: el triangulo desaparece aunque se vea. INI nz_cull (diagnostico, defecto 1): 1 = la regla original; 0 = sin descarte
+ * (las caras traseras se dibujan); 2 = solo se descarta si fNz supera nz_cull_eps_pct/100 (defecto 25), para rozantes dudosos. */
+static int pcNzCulled(const VU1_STRIP_BUF* a, const VU1_STRIP_BUF* b, const VU1_STRIP_BUF* c)
+{
+    static int mode = -1;
+    static float thr;
+    if (mode < 0)
+    {
+        mode = pcIniGetInt("nz_cull", 1);
+        if (mode < 0 || mode > 2) mode = 1;
+        thr = mode == 2 ? (float)pcIniGetInt("nz_cull_eps_pct", 25) / 100.0f : 0.0f;
+    }
+    if (mode == 0) return 0;
+    return thr < a->fNz && thr < b->fNz && thr < c->fNz;
+}
+
 // 100% matching! 
 void vu1DrawTriangleStripOpaqueSingle(unsigned long ulType, VU1_STRIP_BUF* pStripTop, unsigned short usStripMax, unsigned short usMode)
 {
@@ -377,7 +398,7 @@ void vu1DrawTriangleStripOpaqueSingle(unsigned long ulType, VU1_STRIP_BUF* pStri
         
         clipflag = _Get_ClipViewVolume2();
         
-        if ((0 < pS0->fNz) && (0 < pS1->fNz) && (0 < pS2->fNz))  
+        if (pcNzCulled(pS0, pS1, pS2))
         {
             pP->ulKick = 32768;
         }
@@ -614,7 +635,7 @@ void vu1DrawTriangleStripTransSingle(unsigned long ulType, VU1_STRIP_BUF* pStrip
         
         clipflag = _Get_ClipViewVolume2();
         
-        if ((0 < pS0->fNz) && (0 < pS1->fNz) && (0 < pS2->fNz))  
+        if (pcNzCulled(pS0, pS1, pS2))
         {
             pP->ulKick = 32768;
         }

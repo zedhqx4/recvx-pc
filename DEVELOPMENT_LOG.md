@@ -911,3 +911,15 @@ y nadie lo sustituye. El recorte en si (`pcScissorClipPlane`, `pcTriScissorPlane
 - `adc_filter=1`: el filtro completo (defecto). `2`: solo la ventana x/y, sin el rango Z. `0`: sin filtro del port; solo valen los
   descartes del juego (`ulKick`). Con 0 puede volver el triangulo original ademas del recortado (escaleras de la pantalla de carga).
 
+### 0.9.379 - `nz_cull=0|1|2`: interruptor de diagnostico del descarte de caras traseras por normal de vertice
+
+Diagnostico, por defecto 1 (regla original, sin cambio). `adc_filter=0` y `=2` (0.9.378) no cambiaron la cuña clara de la pared izquierda
+de la cinematica de la caja y la bocina, asi que el filtro del port no la causa. Queda el descarte propio del juego: en
+`vu1DrawTriangleStripOpaqueSingle` y su variante translucida, un triangulo se descarta si `0 < fNz` en sus tres vertices, donde `fNz` es la Z de
+la normal del vertice rotada al espacio de vista (`ps2_NinjaCnk.c`, `f28 = R02*nx + R12*ny + R22*nz`). Es una prueba ortografica: compara con el
+eje de la camara, no con la direccion real hacia el vertice. En una pared casi paralela al eje de vision, que con una lente ancha se ve por
+la perspectiva en el borde de la pantalla, `fNz` queda cerca de 0 y cambia de signo con un giro minimo de la camara; entonces el triangulo
+entero desaparece aunque se vea, con borde recto y solo para algunas posiciones de camara.
+- `nz_cull=1`: la regla original (defecto). `0`: sin descarte; las caras traseras tambien se dibujan. `2`: solo se descarta si `fNz` supera
+  `nz_cull_eps_pct/100` (defecto 25, es decir 0.25) en los tres vertices, para los rozantes.
+
