@@ -888,3 +888,14 @@ El codigo decompilado imprimia con `printf` un texto por cada textura convertida
 ### 0.9.376 - los printf de depuracion vuelven, apagados por defecto
 
 La 0.9.375 los habia borrado. Ahora el codigo original queda intacto: los nueve `printf` (formatos de textura, `read file`, `POS`, `Texture Flip`, `ChangeSystem`) pasan por `PC_DEBUG_PRINTF` (`pc_prefix.h`), que solo imprime si `recvx.ini` tiene `game_debug_prints=1` (`pcGameDebugPrints()` en `pc_platform.c`, valor leido una vez). Por defecto no sale nada. Los `printf` de error no cambian.
+
+### 0.9.377 - `burst_dump_verts=1`: todos los vertices de cada draw de la rafaga
+
+Diagnostico, desactivado por defecto; no cambia el dibujo. El volcado de la rafaga (F8, `log=1`, `burst_log_frames=N`) solo traia el
+primer y el ultimo vertice de cada draw (`v0`, `vN`) y el `rgba` del primero. Con la cinematica de la caja y la bocina eso no alcanzo: del
+frame 4 (sin la cuña clara en la pared izquierda) al 5 (con ella) los 758 draws son los mismos (misma firma, posiciones a menos de 0.3 px,
+mismo `rgba0` y UV) y solo cambia la niebla, de forma continua (fade-in). Lo que cambie tiene que estar en los vertices intermedios de una
+tira, que el log no veia.
+- Con `burst_dump_verts=1` cada draw de la rafaga lista hasta 64 vertices como `d<k>: xy z uv q rgba fog`, a continuacion de su linea
+  `native draw #N`. Se pide junto a `log=1` y `burst_log_frames`; con 8 frames el log pasa de las 12 000 lineas a unas 50 000.
+

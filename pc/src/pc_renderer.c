@@ -92,6 +92,7 @@ static int burst_remaining, burst_index;   /* captura en rafaga (F8), ver pcRend
 static int burst_wait, burst_every = 1;    /* INI burst_every: solo se guarda/loguea 1 de cada N frames de la rafaga */
 static int burst_ot_only = 0;              /* INI burst_ot_only=1: la rafaga solo vuelca el OT (no los draws inmediatos): log ~10 veces menor */
 static int burst_log_frames = 2;           /* INI burst_log_frames (defecto 2, max 240): cuantos frames de la rafaga vuelcan el detalle al log */
+static int burst_dump_verts;                   /* INI burst_dump_verts (defecto 0): ademas vuelca TODOS los vertices de cada draw de la rafaga (xy, z, uv, rgba, niebla) */
 
 /* diagnostico para codigo del juego: hay una rafaga F8 en sus dos primeros frames */
 int pcRendererBurstDiag(void) { return burst_remaining > 0 && burst_index < burst_log_frames && burst_wait == 0; }
@@ -241,6 +242,7 @@ int pcRendererInit(int width, int height)
     burst_log_frames = pcIniGetInt("burst_log_frames", 2);
     if (burst_log_frames < 1) burst_log_frames = 1;
     if (burst_log_frames > 240) burst_log_frames = 240;
+    burst_dump_verts = pcIniGetInt("burst_dump_verts", 0) != 0;
     pcLog("native renderer: model_precise=%d", model_precise);
     line_quads = pcIniGetInt("line_quads", 0) != 0;
     pcLog("native renderer: line_quads=%d", line_quads);
@@ -840,6 +842,15 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
               last->x, last->y, vertices[0].u, vertices[0].v, last->u, last->v,
               vertices[0].r, vertices[0].g, vertices[0].b, vertices[0].a,
               (unsigned)gs_blend.equation, (unsigned)gs_blend.src, (unsigned)gs_blend.dst, gs_blend.fix);
+        if (burst_dump_verts && burst_remaining > 0 && !burst_ot_only && burst_index < burst_log_frames && burst_wait == 0) {
+            /* diagnostico (burst_dump_verts=1): el resumen de arriba solo trae el primer y el ultimo vertice; aqui salen todos, con el color y la
+             * niebla de cada uno, para ver si un triangulo de una tira cambia de color o de posicion entre dos frames de la rafaga */
+            int k;
+            for (k = 0; k < count && k < 64; k++)
+                pcLog("      d%d: xy=(%.1f,%.1f) z=%.3f uv=(%.2f,%.2f) q=%.4f rgba=(%.2f,%.2f,%.2f,%.2f) fog=%.0f", k, vertices[k].x, vertices[k].y,
+                      vertices[k].z, vertices[k].u, vertices[k].v, vertices[k].q, vertices[k].r, vertices[k].g, vertices[k].b, vertices[k].a,
+                      vertices[k].fog * 255.0f);
+        }
         {   /* diagnostico de niebla: FGE del draw, niebla global y rango de F de sus vertices (255 = sin niebla, 0 = FOGCOL) */
             float fmin = 1.0f, fmax = 0.0f;
             int k;
