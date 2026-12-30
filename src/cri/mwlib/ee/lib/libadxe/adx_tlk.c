@@ -482,6 +482,39 @@ void ADXT_SetAutoRcvr(ADXT adxt, Sint32 rmode)
     adxt->autorcvr = rmode;
 }
 
+/* PC diagnostic, INI adx_diag=1: once per 120 server passes (about 2 s) one line per playing stream with the state of each stage:
+ * status, bytes waiting in the file joint (input of the decoder), samples the decoder has produced in total and samples queued in
+ * the output. Tells whether a voice that runs dry is short of file data, short of decoding, or short of both. Max 80 lines. */
+extern int pcIniGetInt(const char* key, int def);
+extern void pcLog(const char* fmt, ...);
+
+static void PcAdxDiag(void)
+{
+    static int on = -1, passes, lines;
+    int no;
+
+    if (on < 0)
+    {
+        on = (pcIniGetInt("adx_diag", 0) != 0);
+    }
+    if (!on || (lines >= 80) || (++passes % 120 != 0))
+    {
+        return;
+    }
+    for (no = 0; no < ADXT_MAX_OBJ; no++)
+    {
+        ADXT adxt = &adxt_obj[no];
+
+        if ((adxt->used == TRUE) && (ADXT_GetStat(adxt) == ADXT_STAT_PLAYING))
+        {
+            lines++;
+            pcLog("adx_diag: stream %d stat %d file joint %d bytes, decoded %d samples, queued in the output %d samples",
+                  no, (int)ADXT_GetStat(adxt), (int)SJ_GetNumData(adxt->sjf, 1), (int)ADXSJD_GetDecNumSmpl(adxt->sjd),
+                  (int)ADXRNA_GetNumData(adxt->rna));
+        }
+    }
+}
+
 // 100% matching!
 void ADXT_ExecServer(void) 
 {
@@ -511,6 +544,7 @@ void ADXT_ExecServer(void)
     adxt_svrcnt_hndl = 0;
     
     adxt_svrcnt = 0;
+    PcAdxDiag();
 }
 
 // 100% matching!
