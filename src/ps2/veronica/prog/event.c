@@ -7575,7 +7575,7 @@ unsigned int bhHEffectSet2()
         v3 = -v3;
     }
     
-    eft->ay = v3 * (65536.0f / 360.0f);
+    eft->ay = (int)(v3 * (65536.0f / 360.0f));
     
     bhScePtr++;
     

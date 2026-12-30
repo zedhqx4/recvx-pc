@@ -386,6 +386,13 @@ static int BlendTieOn(void)
     return on;
 }
 
+/* Radians to 16-bit angle units for the arm IK. acosf/asinf of an argument a hair outside -1..1 (rounding) is NaN, and (int)NaN is
+ * undefined: x86 gives 0x80000000, whose low 16 bits are 0 (the angle every caller ends up using), ARM gives 0. Say 0 outright. */
+static int IkAngle(float v)
+{
+    return (v != v) ? 0 : (int)v;
+}
+
 static void SetOneObjectMotion(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, int* ang) 
 {
     int* srcP;  
@@ -1486,7 +1493,7 @@ void bhArmIkMdk(BH_PWORK* ewP, int bas_no, NJS_POINT3* effP, int rot)
     
     njRotateZ(lcmat, rot);
     
-    njSinCos((int)(10430.381f * acosf(((((lb1 * lb1) + (lb0 * lb0)) - (l01 * l01)) / ((2.0f * lb1) * lb0)))), &vtP->x, &vtP->z);
+    njSinCos(IkAngle(10430.381f * acosf(((((lb1 * lb1) + (lb0 * lb0)) - (l01 * l01)) / ((2.0f * lb1) * lb0)))), &vtP->x, &vtP->z);
     
     vtP->x *= lb0;
     vtP->y = 0;
@@ -1502,7 +1509,7 @@ void bhArmIkMdk(BH_PWORK* ewP, int bas_no, NJS_POINT3* effP, int rot)
     obj0P->ang[1] = (int)(10430.381f * asinf(-vtP->z));
     
     obj0P->ang[0] = (int)(10430.381f * atan2f(vyP->z, vb1P->z));
-    obj1P->ang[1] = (int)(10430.381f * acosf((((lb1 * lb1) - (lb0 * lb0)) - (l01 * l01)) / ((2.0f * lb0) * l01)));
+    obj1P->ang[1] = IkAngle(10430.381f * acosf((((lb1 * lb1) - (lb0 * lb0)) - (l01 * l01)) / ((2.0f * lb0) * l01)));
     
     njPopMatrixEx();
 }

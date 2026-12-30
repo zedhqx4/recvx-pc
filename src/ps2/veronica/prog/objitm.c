@@ -2275,7 +2275,7 @@ void bhObjClpn(O_WRK* op)
                 
                 njCalcPoint(NULL, &ps1, &ps3);
                 
-                ay = 10430.381f * atan2f(ps3.x, 0.1f + ps3.z);
+                ay = (int)(10430.381f * atan2f(ps3.x, 0.1f + ps3.z));
                 ry -= ay;
                 
                 op->mlwP->objP[i].ang[1] = ay;

@@ -850,3 +850,17 @@ Con gcc 16 estas lecturas ya dieron un cierre real (`KazuSet`, 0.9.359), asi que
 - `event.c`: `a0` apunta a una variable local estatica (`sink`) cuando el tipo es 0 o desconocido, para que las escrituras que siguen no caigan en basura.
 - `ps2_NinjaCnk.c`: `pV2 = NULL` y `Ps2_shadow_fog = pV2->fFog` solo si `pV2 != NULL` (un chunk sin poligonos leia un puntero sin asignar).
 - **No tocado, necesita decision:** `ps2_sg_sd.c:1192` `Volume_Control`. Cuando el volumen sube (`vol_old <= vol`) la rama no asigna `dvol` pero la funcion lo devuelve. Ademas esa rama escribe en `set_snd_work->vol` (el destino) en vez de calcular `dvol`. Parece un error de la decompilacion (97.52 % matching), pero el valor correcto no esta verificado.
+
+### 0.9.370 - cache de texturas nativas: se expulsa la menos usada cuando se llena
+- **Sintoma (Linux, sesion larga, ~mitad del juego):** `native texture: cache full (Gindex=...)` 41 896 veces seguidas y una camara lentisima. En ese momento `sdlgpu: ... 4082 textures alive`.
+- **Causa:** `texture_cache` tiene `PC_TEX_CACHE_MAX = 4096` entradas por (Gindex, bank) y nada las libera al salir de un cuarto, asi que tras unas horas todas son de cuartos que ya no existen. Con la tabla llena, cada bind decodificaba y subia la textura, la borraba al no encontrar hueco y devolvia 0: se dibujaba sin textura y se repetia en cada frame.
+- **Arreglo:** cada entrada guarda `last_frame`; si no hay hueco se expulsa la que lleva mas tiempo sin enlazarse (solo si hace mas de 8 frames, para no tocar nada que el frame actual dibuje). Un `pcLog` avisa la primera vez. Sin efecto mientras la tabla no se llene.
+- **No cambia** que nada libere por cuarto; es un cache de verdad ahora.
+
+### 0.9.371 - UBSan: cinco sitios de conversion float -> entero
+Del `ubsan_stderr.txt` de la partida larga en Linux. En x86 se comportan como antes; en ARM saturan o dan 0, asi que se les da un resultado definido.
+- `event.c:7578` (`eft->ay`) y `objitm.c:2278` (`ay`, `short`): un angulo de exactamente 180 grados (32768) no cabe en `short`; en x86 se envuelve a -32768 (el mismo angulo). `(int)(...)` antes de asignar, como en 0.9.368.
+- `playpch.c:1489` y `1505` (`bhArmIkMdk`): `acosf` de un argumento apenas fuera de -1..1 da NaN y `(int)NaN` es indefinido. x86 da 0x80000000 (bajos 16 bits = 0), ARM da 0. `IkAngle()` devuelve 0 para NaN. Sin cambio en x86.
+- `pc_ps2gfx.c:71-73` (`pcPs2Prim3DCore`): vertices muy fuera de pantalla (particulas junto al plano de camara) daban un float fuera del rango de `int`. `Fx16()` satura; antes x86 devolvia INT_MIN con cualquier signo. Un vertice lejano a la derecha ahora queda a la derecha y no del lado contrario; ambos casos quedan fuera de pantalla.
+- `pc_kernel.c:944` (`pcHwRcnt0`): un `double` mayor que UINT_MAX no se puede convertir directo a `unsigned int`; pasa por 64 bits y el contador se envuelve igual que el de la EE.
+- **Sin probar en juego.**

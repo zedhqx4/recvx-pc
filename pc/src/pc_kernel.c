@@ -941,5 +941,6 @@ char _gp[4];
 /* EE timer 0 as the game configures it (bus clock / 256, ~576 kHz) */
 unsigned int pcHwRcnt0(void)
 {
-    return (unsigned int)(pcOsTime() * (147456000.0 / 256.0));
+    /* through 64 bits: the counter is 32-bit and wraps, but a double above UINT_MAX cannot be cast to unsigned int directly */
+    return (unsigned int)(unsigned long long)(pcOsTime() * (147456000.0 / 256.0));
 }

@@ -24,6 +24,7 @@ typedef struct {
     unsigned short width, height;
     unsigned char image_type, clut_type, pict_format;
     unsigned int texture;
+    unsigned int last_frame;   /* frame of the last bind, for evicting the oldest entry when the table is full */
     int used;
 } PcNativeTextureEntry;
 
@@ -534,12 +535,35 @@ static PcNativeTextureEntry* find_entry(unsigned int gindex, unsigned int bank)
     return NULL;
 }
 
+/* Entries are keyed by Gindex and bank and nothing frees them when a room is left, so after a few hours of play (about half
+ * the game) the 4096 slots are all taken by textures of rooms that are gone. A full table used to make every later texture
+ * fail: it was decoded, uploaded and thrown away again on every bind, and drawn with no texture (a room ran at a crawl). Now
+ * the entry that was bound longest ago is evicted. Entries bound in the last 8 frames are never taken, so nothing the current
+ * frame still draws goes away. */
 static PcNativeTextureEntry* allocate_entry(void)
 {
-    unsigned int i;
+    unsigned int i, now, oldest_age = 0;
+    PcNativeTextureEntry* oldest = NULL;
+    static unsigned int evictions;
+
     for (i = 0; i < PC_TEX_CACHE_MAX; i++)
         if (!texture_cache[i].used) return &texture_cache[i];
-    return NULL;
+
+    now = pcRendererFrameNumber();
+    for (i = 0; i < PC_TEX_CACHE_MAX; i++) {
+        unsigned int age = now - texture_cache[i].last_frame;
+        if (age > 8u && (oldest == NULL || age > oldest_age)) {
+            oldest = &texture_cache[i];
+            oldest_age = age;
+        }
+    }
+    if (oldest == NULL) return NULL;
+
+    if (evictions++ == 0)
+        pcLog("native texture: the %d-entry cache is full; evicting the least recently bound texture from now on", PC_TEX_CACHE_MAX);
+    if (oldest->texture != 0) pcRendererDeleteTexture(oldest->texture);
+    memset(oldest, 0, sizeof(*oldest));
+    return oldest;
 }
 
 /* log each (gindex, reason) once: the same texture is requested every frame */
@@ -789,6 +813,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         entry->image_type == ph->ImageType && entry->clut_type == ph->ClutType &&
         entry->pict_format == ph->PictFormat) {
         texture = entry->texture;
+        entry->last_frame = pcRendererFrameNumber();
     } else {
         double tn0 = pcGameProfileEnabled() ? pcGameProfileNowMs() : 0.0;
         double new_t0 = pcOsTime();
@@ -921,6 +946,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         entry->clut_type = ph->ClutType;
         entry->pict_format = ph->PictFormat;
         entry->texture = texture;
+        entry->last_frame = pcRendererFrameNumber();
         if (tn0 != 0.0) { tex_ms_new += pcGameProfileNowMs() - tn0; tex_calls_new++; }
         {
             double dt = (pcOsTime() - new_t0) * 1000.0;
