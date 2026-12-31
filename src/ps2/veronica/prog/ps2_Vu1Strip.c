@@ -16,6 +16,7 @@
 #include "pc_clip.h"
 #include "pc_scissor.h"
 #include "pc_tri_scissor.h"
+#include "pc_renderer.h"
 static struct { double total, submit; unsigned int strips, verts; } pcsp_acc[4];
 static unsigned int pcsp_count;
 static void pcStripProfRecord(int kind, double t0, double t1, double t2, unsigned int verts)
@@ -90,11 +91,25 @@ extern void VU0_CLIP_VIEW_VOLUME_ALL() __attribute__((section(".vutext")));
 extern void VU0_CALC_COLOR() __attribute__((section(".vutext")));
 extern void VU0_INIT_CALC_COLOR() __attribute__((section(".vutext")));
 
+/* The native CNK geometry path emits view-space positions. Keep the native
+ * renderer's projection in step with the same VU1 state used by the legacy
+ * projected-vertex path. */
+static void pcVu1SyncNativeProjection(void)
+{
+    pcRendererSetProjection(fVu1Projection > 0.0f ? fVu1Projection : 1.0f,
+                            fVu1AspectW > 0.0f ? fVu1AspectW : 1.0f,
+                            fVu1AspectH > 0.0f ? fVu1AspectH : 1.0f,
+                            fVu1OffsetX, fVu1OffsetY,
+                            fVu1NearClip > 0.0f ? fVu1NearClip : 1.0f,
+                            fVu1FarClip > fVu1NearClip ? fVu1FarClip : 65535.0f);
+}
+
 // PC: los registros VU0 que escribia (vf23) ya no se leen; la proyeccion queda en pcScreen()
 void vu1SetScreenProjection(float fProjection)
 {
     fVu1Projection = fProjection;
     pcScreenSetProjection(fProjection);
+    pcVu1SyncNativeProjection();
 
     _Make_ClipMatrix(ClipMatrix2, fVu1Projection, _fNaViwClipNear, _fNaViwClipFar);
 }
@@ -106,6 +121,7 @@ void vu1SetNearFarClip(float fNear, float fFar)
     fVu1FarClip = fFar;
 
     fVu1InvNearClip = 1.0f / fVu1NearClip;
+    pcVu1SyncNativeProjection();
 
     _Make_ClipMatrix(ClipMatrix2, fVu1Projection, _fNaViwClipNear, _fNaViwClipFar);
 }
@@ -116,6 +132,7 @@ void vu1SetScreenOffset(float fOffsetX, float fOffsetY)
     fVu1OffsetX = fOffsetX;
     fVu1OffsetY = fOffsetY;
     pcScreenSetOffset(fOffsetX, fOffsetY);
+    pcVu1SyncNativeProjection();
 }
 
 // PC: el aspecto queda en pcScreen() (antes vf17)
@@ -124,6 +141,7 @@ void vu1SetScreenAspect(float fAspectW, float fAspectH)
     fVu1AspectW = fAspectW;
     fVu1AspectH = fAspectH;
     pcScreenSetAspect(fAspectW, fAspectH);
+    pcVu1SyncNativeProjection();
 }
 
 // PC: el color lo calcula pc_clip.c con estos materiales (vf20 ya no se lee)
@@ -301,6 +319,16 @@ static int pcNzCulled(const VU1_STRIP_BUF* a, const VU1_STRIP_BUF* b, const VU1_
     }
     if (mode == 0) return 0;
     return thr < a->fNz && thr < b->fNz && thr < c->fNz;
+}
+
+void pcVu1CnkCalcColor(unsigned short mode, VU1_STRIP_BUF* src, VU1_PRIM_BUF* dst)
+{
+    pColorCalcFuncTbl[mode & 0xF](src, dst);
+}
+
+int pcVu1CnkFaceCulled(const VU1_STRIP_BUF* a, const VU1_STRIP_BUF* b, const VU1_STRIP_BUF* c)
+{
+    return pcNzCulled(a, b, c);
 }
 
 // 100% matching! 

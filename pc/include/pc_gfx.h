@@ -79,6 +79,7 @@ typedef struct GfxVertex {
     float u, v;
     float q;
     float fog;
+    float nx, ny, nz;
 } GfxVertex;
 /* Capacity of the circular vertex stream, in vertices; one draw can never carry more. */
 #define GFX_STREAM_VERTICES (1u << 18)

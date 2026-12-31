@@ -5,6 +5,8 @@
 
 void pcLog(const char* fmt, ...);
 void pcLogFlush(void);
+int pcCnkTraceEnabled(void);
+void pcCnkTrace(const char* fmt, ...); /* INI cnk_winding_trace=1: recvx_cnk_trace.log, separate live diagnostic stream */
 int pcPerfOn(void);      /* INI perf_log=1 */
 void pcPerfEvent(const char* what, double ms, const char* detail);   /* line in perf_events.txt (thread safe; no-op unless perf_log=1) */
 int pcLogOn(void);      /* INI log=1 */

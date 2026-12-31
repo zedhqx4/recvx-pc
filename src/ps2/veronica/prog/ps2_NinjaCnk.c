@@ -10,6 +10,8 @@
 #include "../../../ps2/veronica/prog/ps2_NaView.h"
 #include "../../../ps2/veronica/prog/ps2_Vu1Strip.h"
 #include "../../../../pc/include/pc_game_profile.h"
+#include "../../../../pc/include/pc_cnk_winding.h"
+#include "../../../../pc/include/pc_renderer.h"
 #include <emmintrin.h>
 #include <stdlib.h>
 #include "../../../../pc/include/pc_vu.h"
@@ -36,6 +38,224 @@ static void pcCnkCount(unsigned int verts, int culled)
 
 static VU1_STRIP_BUF* pNaCnkVerBufTop;
 static int iNaCnkVerBufMax;
+static float (*pcCnkOptNormals)[3];
+static PcNativeVertex* pcCnkOptVertices;
+static unsigned char* pcCnkOptNormalValid;
+static int pcCnkOptNormalCapacity;
+static unsigned short* pcCnkOptIndexScratch;
+static PcNativeVertex* pcCnkOptVertexScratch;
+static unsigned int pcCnkOptStripCapacity;
+static void pcCnkOptDraw(unsigned long prim, PcNativeVertex* vertices, unsigned int count, int cull);
+extern unsigned int ulNaCnkFlagConstMaterial;
+extern CNK_LIGHTING* pNaCnkCrntLighting;
+extern VU1_COLOR NaCnkConstantMaterial;
+extern float fNaCnkConstantA;
+extern float fNaCnkAlphaMaterial;
+static int pcCnkGeometryOpt(void)
+{
+    static int enabled = -1;
+    if (enabled < 0)
+    {
+        enabled = pcIniGetInt("geometry_opt", 0) != 0;
+        if (enabled) pcCnkTrace("CNK_GEOMETRY option=1 runtime route markers follow");
+    }
+    return enabled;
+}
+
+static int pcCnkOptEnsureNormals(int count)
+{
+    float (*normals)[3];
+    PcNativeVertex* vertices;
+    unsigned char* valid;
+    if (count <= 0) return 0;
+    if (pcCnkOptNormals != NULL && pcCnkOptNormalValid != NULL && count <= pcCnkOptNormalCapacity) return 1;
+    normals = (float (*)[3])realloc(pcCnkOptNormals, (size_t)count * sizeof(*normals));
+    if (normals == NULL) return 0;
+    pcCnkOptNormals = normals;
+    vertices = (PcNativeVertex*)realloc(pcCnkOptVertices, (size_t)count * sizeof(*vertices));
+    if (vertices == NULL) return 0;
+    pcCnkOptVertices = vertices;
+    valid = (unsigned char*)realloc(pcCnkOptNormalValid, (size_t)count);
+    if (valid == NULL) return 0;
+    pcCnkOptNormalValid = valid;
+    memset(pcCnkOptNormalValid, 0, (size_t)count);
+    pcCnkOptNormalCapacity = count;
+    return 1;
+}
+
+static int pcCnkOptEnsureStrip(unsigned int count)
+{
+    unsigned short* indices;
+    PcNativeVertex* vertices;
+    if (count <= pcCnkOptStripCapacity && pcCnkOptIndexScratch != NULL && pcCnkOptVertexScratch != NULL) return 1;
+    indices = (unsigned short*)realloc(pcCnkOptIndexScratch, (size_t)count * sizeof(*indices));
+    if (indices == NULL) return 0;
+    pcCnkOptIndexScratch = indices;
+    vertices = (PcNativeVertex*)realloc(pcCnkOptVertexScratch, (size_t)(count - 2u) * 3u * sizeof(*vertices));
+    if (vertices == NULL) return 0;
+    pcCnkOptVertexScratch = vertices;
+    pcCnkOptStripCapacity = count;
+    return 1;
+}
+
+/* Native CNK shading. This consumes the solver's light accumulation and CNK
+ * material state directly; the opt path never builds a VU1_STRIP_BUF or calls
+ * the VU1 color/cull helpers. Values are in the renderer's legacy 0..255
+ * vertex-color scale. */
+static float pcCnkOptClamp01(float x)
+{
+    if (!(x > 0.0f)) return 0.0f;
+    return x < 1.0f ? x : 1.0f;
+}
+
+static void pcCnkOptShade(unsigned short mode, const PcNativeVertex* in, PcNativeVertex* out)
+{
+    const VU1_COLOR* diffuse = ulNaCnkFlagConstMaterial ? &NaCnkConstantMaterial : pNaCnkCrntLighting->pDiffuse;
+    const VU1_COLOR* ambient = ulNaCnkFlagConstMaterial ? &NaCnkConstantMaterial : pNaCnkCrntLighting->pAmbient;
+    const VU1_COLOR* specular = ulNaCnkFlagConstMaterial ? &NaCnkConstantMaterial : pNaCnkCrntLighting->pSpecula;
+    const float c[3] = { in->r, in->g, in->b };
+    const float vertex_alpha = in->a;
+    const float amb[3] = { ambient->fR, ambient->fG, ambient->fB };
+    const float dif[3] = { diffuse->fR, diffuse->fG, diffuse->fB };
+    const float spe[3] = { specular->fR, specular->fG, specular->fB };
+    float rgb[3];
+    int k;
+    for (k = 0; k < 3; ++k)
+    {
+        const float x = c[k];
+        float a = 0.0f, b = 0.0f;
+        switch (mode & 15)
+        {
+        case 0: a = x * 128.0f; break;
+        case 1: a = dif[k] * 128.0f; break;
+        case 2: a = 128.0f; break;
+        case 3: a = pcCnkOptClamp01(x) * dif[k] * 128.0f; break;
+        case 4: a = pcCnkOptClamp01(x + amb[k]) * dif[k] * 128.0f; break;
+        case 5: a = (pcCnkOptClamp01(x) + pcCnkOptClamp01(x - 1.0f)) * x * 128.0f; break;
+        case 6: a = pcCnkOptClamp01(x) * dif[k] * 128.0f + pcCnkOptClamp01(x + amb[k] - 1.0f) * spe[k] * 128.0f; break;
+        case 7: { float p = 1.0f; int n; for (n = 0; n < 17; ++n) p *= x; a = pcCnkOptClamp01(x) * dif[k] * 128.0f + pcCnkOptClamp01(p) * spe[k] * 128.0f; break; }
+        case 8: a = pcCnkOptClamp01(x - 1.0f) * spe[k] * 128.0f + pcCnkOptClamp01(x + amb[k]) * dif[k] * 128.0f; break;
+        case 9: b = x + amb[k]; a = pcCnkOptClamp01(b) * dif[k] * 128.0f + pcCnkOptClamp01(b - 1.0f) * spe[k] * 128.0f; break;
+        case 10: { float d = x + amb[k], p = 1.0f; int n; for (n = 0; n < 17; ++n) p *= d; a = pcCnkOptClamp01(d) * dif[k] * 128.0f + pcCnkOptClamp01(p) * spe[k] * 128.0f; break; }
+        default: a = 128.0f; break;
+        }
+        rgb[k] = a;
+    }
+    out->r = rgb[0] / 255.0f;
+    out->g = rgb[1] / 255.0f;
+    out->b = rgb[2] / 255.0f;
+    out->a = (mode & 15) == 0 ? vertex_alpha * 2.0f :
+             (ulNaCnkFlagConstMaterial ? fNaCnkConstantA : fNaCnkAlphaMaterial);
+}
+
+/* Keep the strip's source winding and classify from its unprojected view-space
+ * positions. Screen clipping/projection is deliberately absent from this test. */
+static float pcCnkOptFaceZ(const PcNativeVertex* a, const PcNativeVertex* b, const PcNativeVertex* c)
+{
+    return pcCnkFaceOrientation(a->x, a->y, a->z,
+                                b->x, b->y, b->z,
+                                c->x, c->y, c->z);
+}
+
+/* Match the CNK clip AND used by njCnkDrawModelLocal's type-51 vlist test,
+ * directly from the already transformed view positions. */
+static unsigned int pcCnkOptClipFlags(const float* view, float x, float y, float z)
+{
+    const float cx = view[0] * x + view[4] * y + view[8] * z + view[12];
+    const float cy = view[1] * x + view[5] * y + view[9] * z + view[13];
+    const float cz = view[2] * x + view[6] * y + view[10] * z + view[14];
+    const float cw = view[3] * x + view[7] * y + view[11] * z + view[15];
+    const float aw = fabsf(cw);
+    unsigned int flags = 0;
+    if (cx > aw) flags |= 0x01;
+    if (cx < -aw) flags |= 0x02;
+    if (cy > aw) flags |= 0x04;
+    if (cy < -aw) flags |= 0x08;
+    if (cz > aw) flags |= 0x10;
+    if (cz < -aw) flags |= 0x20;
+    return flags;
+}
+
+static void pcCnkOptEmitUvStrip(unsigned short* data, unsigned int count, float uv_scale,
+                                unsigned short color_mode, int single, unsigned long prim)
+{
+    unsigned int i, emitted = 0;
+    static unsigned int trace_drops, trace_draws;
+    float texture_width = 1.0f, texture_height = 1.0f;
+    if (count < 3) return;
+    if (!pcCnkOptEnsureStrip(count))
+    {
+        if (trace_drops++ < 16) pcCnkTrace("CNK_GEOMETRY strip_drop reason=scratch-allocation count=%u", count);
+        return;
+    }
+    pcRendererCurrentTextureSize(&texture_width, &texture_height);
+    for (i = 2; i < count; ++i)
+    {
+        unsigned int a = (i & 1u) ? i - 1u : i - 2u;
+        unsigned int b = (i & 1u) ? i - 2u : i - 1u;
+        unsigned int c = i;
+        PcNativeVertex tri[3];
+        const unsigned int ids[3] = { data[3u * a], data[3u * b], data[3u * c] };
+        unsigned int k;
+        for (k = 0; k < 3; ++k)
+        {
+            if (ids[k] >= (unsigned int)pcCnkOptNormalCapacity || !pcCnkOptNormalValid[ids[k]])
+            {
+                if (trace_drops++ < 16) pcCnkTrace("CNK_GEOMETRY strip_drop reason=missing-source-vertex strip_count=%u source_index=%u capacity=%d valid=%d",
+                                                    count, ids[k], pcCnkOptNormalCapacity,
+                                                    ids[k] < (unsigned int)pcCnkOptNormalCapacity ? pcCnkOptNormalValid[ids[k]] : 0);
+                return;
+            }
+            tri[k] = pcCnkOptVertices[ids[k]];
+            tri[k].u = (float)data[3u * (k == 0 ? a : (k == 1 ? b : c)) + 1u] * uv_scale * texture_width;
+            tri[k].v = (float)data[3u * (k == 0 ? a : (k == 1 ? b : c)) + 2u] * uv_scale * texture_height;
+        }
+        if (single && !pcCnkSingleFaceVisible(pcCnkOptFaceZ(&tri[0], &tri[1], &tri[2]))) continue;
+        pcCnkOptShade(color_mode, &tri[0], &tri[0]);
+        pcCnkOptShade(color_mode, &tri[1], &tri[1]);
+        pcCnkOptShade(color_mode, &tri[2], &tri[2]);
+        pcCnkOptVertexScratch[emitted++] = tri[0];
+        pcCnkOptVertexScratch[emitted++] = tri[1];
+        pcCnkOptVertexScratch[emitted++] = tri[2];
+    }
+    if (emitted)
+    {
+        if (trace_draws++ < 16) pcCnkTrace("CNK_GEOMETRY strip_draw count=%u emitted=%u uv_scale=%.9g color_mode=%u single=%d first=(%.3f,%.3f,%.3f rgba=%.3f,%.3f,%.3f,%.3f uv=%.4f,%.4f)",
+                                           count, emitted, uv_scale, color_mode, single,
+                                           pcCnkOptVertexScratch[0].x, pcCnkOptVertexScratch[0].y, pcCnkOptVertexScratch[0].z,
+                                           pcCnkOptVertexScratch[0].r, pcCnkOptVertexScratch[0].g,
+                                           pcCnkOptVertexScratch[0].b, pcCnkOptVertexScratch[0].a,
+                                           pcCnkOptVertexScratch[0].u, pcCnkOptVertexScratch[0].v);
+        pcCnkOptDraw(prim, pcCnkOptVertexScratch, emitted, 0);
+    }
+    else if (single && trace_drops++ < 16)
+        pcCnkTrace("CNK_GEOMETRY strip_drop reason=backface-or-degenerate count=%u", count);
+}
+
+static void pcCnkOptDraw(unsigned long prim, PcNativeVertex* vertices, unsigned int count, int cull)
+{
+    PcNativeDrawState state;
+    unsigned int texture = pcRendererCurrentTexture();
+    memset(&state, 0, sizeof(state));
+    state.texture = texture;
+    pcRendererCurrentTextureSize(&state.texture_width, &state.texture_height);
+    pcRendererCurrentTextureCombine(&state.texture_function, &state.texture_alpha);
+    state.textured = (prim & PC_PRIM_TME) != 0 && texture != 0;
+    state.blend = (prim & PC_PRIM_ABE) != 0;
+    /* Keep blended CNK draws in the native OT queue. Its opaque-alpha pass
+     * writes depth for alpha-128 surfaces; the translucent pass tests depth
+     * but leaves it untouched, so additive lights remain occluded correctly. */
+    state.depth_test = 1;
+    state.depth_write = !state.blend;
+    state.alpha_test = 1;
+    state.alpha_ref = 0.004f;
+    state.linear_filter = 1;
+    state.screen_space = 0;
+    state.cull_backfaces = cull;
+    state.fog = (prim & PC_PRIM_FGE) != 0;
+    state.cnk_geometry = 1;
+    pcRendererDrawTriangles(vertices, (int)count, &state);
+}
 static VU1_STRIP_BUF NaCnkStrBufTop[200];
 static unsigned int Vu0ClipFlag;
 static unsigned int Ps2_chunk_buff_flip;
@@ -215,6 +435,7 @@ void	njInit3D( NJS_VERTEX_BUF *vbuf, Int vn )
     pNaCnkVerBufTop = (VU1_STRIP_BUF*)vbuf; 
     
     iNaCnkVerBufMax = vn; 
+    if (pcCnkGeometryOpt()) pcCnkOptEnsureNormals(vn);
     
     _Init_ScissorSystem(); 
 }
@@ -784,6 +1005,13 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
         if (pCnk->ucType == 51)
         {
             modelclipflag = 1;
+            if (pcCnkGeometryOpt())
+            {
+                static unsigned int trace_cv_vnps2_models;
+                if (trace_cv_vnps2_models++ < 32)
+                    pcCnkTrace("CNK_GEOMETRY model_vlist type=51 size=%u clip_and=before:%02x",
+                               (unsigned)pCnk->usSize, Vu0ClipFlag & 0x3F);
+            }
         }
         
         pCnkFuncTbl[pCnk->ucType](pCnk);
@@ -798,6 +1026,13 @@ int njCnkDrawModelLocal(NJS_CNK_MODEL* pModel)
     
     if ((modelclipflag != 0) && (Vu0ClipFlag != 0)) 
     {
+        if (pcCnkGeometryOpt())
+        {
+            static unsigned int trace_clip_skips;
+            if (trace_clip_skips++ < 32)
+                pcCnkTrace("CNK_GEOMETRY model_list status=skipped clip_and=%02x",
+                           Vu0ClipFlag & 0x3F);
+        }
         if (profile_cnk)
             pcGameProfileRecordCnk(profile_scope, profile_vlist_ms, 0.0, 1, 0);
         return 1;  
@@ -1374,7 +1609,66 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
     pLightTop = pNaCnkCrntLighting->pLightTop;
     lLightMax = pNaCnkCrntLighting->lLightMax;
     ulIndex = ((unsigned short*)&pCnk[1])[1];
-
+    if (pcCnkGeometryOpt())
+    {
+        unsigned int i;
+        static int logged_opt_cv_vn;
+        if (!logged_opt_cv_vn) { logged_opt_cv_vn = 1; pcCnkTrace("CNK_GEOMETRY vertex_route=CvVn status=active frame=%lu", (unsigned long)pcRendererFrameNumber()); }
+        if (!pcCnkOptEnsureNormals(iNaCnkVerBufMax))
+        {
+            pcCnkTrace("CNK_GEOMETRY vertex_route=CvVn status=allocation-failed count=%u", ulIndex);
+            return (CHUNK_HEAD*)(fpCnk + (size_t)ulIndex * 6u);
+        }
+        for (i = 0; i < ulIndex; i++)
+        {
+            const unsigned int vi = (unsigned int)(pBuffer - pNaCnkVerBufTop) + i;
+            const float x = fpCnk[6u * i], y = fpCnk[6u * i + 1u], z = fpCnk[6u * i + 2u];
+            const float nx = fpCnk[6u * i + 3u], ny = fpCnk[6u * i + 4u], nz = fpCnk[6u * i + 5u];
+            PcNativeVertex* out = &pcCnkOptVertices[vi];
+            float lr = 0.0f, lg = 0.0f, lb = 0.0f;
+            int light;
+            out->x = fTRX + fR00 * x + fR10 * y + fR20 * z;
+            out->y = fTRY + fR01 * x + fR11 * y + fR21 * z;
+            out->z = fTRZ + fR02 * x + fR12 * y + fR22 * z;
+            out->nx = fR00 * nx + fR10 * ny + fR20 * nz;
+            out->ny = fR01 * nx + fR11 * ny + fR21 * nz;
+            out->nz = fR02 * nx + fR12 * ny + fR22 * nz;
+            out->q = 1.0f / out->z;
+            out->fog = njCalcFogPower(out->z) / 255.0f;
+            out->u = out->v = 0.0f;
+            out->a = 1.0f;
+            for (light = 0; light < lLightMax; light++)
+            {
+                const CNK_LIGHT* lp = &pLightTop[light];
+                float dot;
+                if (lp->ulState == 0) continue;
+                if (lp->ulMode == 0)
+                {
+                    dot = out->nx * lp->fCx + out->ny * lp->fCy + out->nz * lp->fCz;
+                    if (dot > 0.0f) dot *= lp->fI; else continue;
+                }
+                else
+                {
+                    float dx = lp->fCx - out->x, dy = lp->fCy - out->y, dz = lp->fCz - out->z;
+                    float rr = dx * dx + dy * dy + dz * dz;
+                    float inv;
+                    if (rr >= lp->fFarRR) continue;
+                    inv = njInvertSqrt(rr);
+                    dot = (out->nx * dx + out->ny * dy + out->nz * dz) * inv;
+                    if (dot <= 0.0f) continue;
+                    if (lp->fNearRR < rr) dot *= lp->fNearRR / rr;
+                    dot *= lp->fI;
+                }
+                lr += dot * lp->fR; lg += dot * lp->fG; lb += dot * lp->fB;
+            }
+            out->r = lr; out->g = lg; out->b = lb;
+            pcCnkOptNormals[vi][0] = out->nx;
+            pcCnkOptNormals[vi][1] = out->ny;
+            pcCnkOptNormals[vi][2] = out->nz;
+            pcCnkOptNormalValid[vi] = 1;
+        }
+        return (CHUNK_HEAD*)(fpCnk + (size_t)ulIndex * 6u);
+    }
     if (ulIndex >= 8 && pcCnkCvVnDirectionalOnly(pLightTop, lLightMax))
     {
         pcProcessed = pcCnkCvVnDirectionalBatch(fpCnk, pBuffer, ulIndex,
@@ -1423,7 +1717,6 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
         f28 = (fR02 * fNSX) + (fR12 * fNSY) + (fR22 * fNSZ);
 
         pBuffer->fNz = f28;
-
         pLightPtr = (CNK_LIGHT*)pLightTop;
         
         for (lLightCnt = lLightMax; lLightCnt != 0; lLightCnt--, pLightPtr++) 
@@ -1486,6 +1779,11 @@ CHUNK_HEAD* njCnkCvVn(CHUNK_HEAD* pCnk)
 // 98.11% matching
 CHUNK_HEAD* njCnkCvVnPs2(CHUNK_HEAD* pCnk)
 {
+    if (pcCnkGeometryOpt())
+    {
+        static int logged;
+        if (!logged) { logged = 1; pcCnkTrace("CNK_GEOMETRY vertex_route=CvVnPs2 status=active frame=%lu", (unsigned long)pcRendererFrameNumber()); }
+    }
     VU1_STRIP_BUF* pBuffer;
     unsigned int ulIndex;
     float* fpCnk;
@@ -1562,6 +1860,69 @@ CHUNK_HEAD* njCnkCvVnPs2(CHUNK_HEAD* pCnk)
     fpCnk += 14;
     pBuffer = &pNaCnkVerBufTop[*(unsigned short*)&pCnk[0]];
 
+    if (pcCnkGeometryOpt())
+    {
+        const unsigned int first = (unsigned int)(pBuffer - pNaCnkVerBufTop);
+        const float* m = pNaMatMatrixStuckPtr[0];
+        const float* clip_matrix = pcViewClipMatrix();
+        unsigned int clip_and = 0x3F;
+        unsigned int i;
+        if (!pcCnkOptEnsureNormals(iNaCnkVerBufMax) || first + ulIndex > (unsigned int)iNaCnkVerBufMax)
+        {
+            pcCnkTrace("CNK_GEOMETRY vertex_route=CvVnPs2 status=invalid-range start=%u count=%u capacity=%d", first, ulIndex, iNaCnkVerBufMax);
+            return (CHUNK_HEAD*)(fpCnk + (size_t)8 * ulIndex);
+        }
+        for (i = 0; i < ulIndex; ++i)
+        {
+            const float* src = fpCnk + (size_t)8 * i;
+            const float x = src[0], y = src[1], z = src[2];
+            const float nx = src[4], ny = src[5], nz = src[6];
+            const unsigned int vi = first + i;
+            PcNativeVertex* out = &pcCnkOptVertices[vi];
+            int light;
+            float lr = 0.0f, lg = 0.0f, lb = 0.0f;
+            out->x = m[12] + m[0] * x + m[4] * y + m[8] * z;
+            out->y = m[13] + m[1] * x + m[5] * y + m[9] * z;
+            out->z = m[14] + m[2] * x + m[6] * y + m[10] * z;
+            clip_and &= pcCnkOptClipFlags(clip_matrix, out->x, out->y, out->z);
+            out->nx = m[0] * nx + m[4] * ny + m[8] * nz;
+            out->ny = m[1] * nx + m[5] * ny + m[9] * nz;
+            out->nz = m[2] * nx + m[6] * ny + m[10] * nz;
+            out->q = out->z != 0.0f ? 1.0f / out->z : 0.0f;
+            out->fog = njCalcFogPower(out->z) / 255.0f;
+            out->u = out->v = 0.0f;
+            out->a = 1.0f;
+            for (light = 0; light < pNaCnkCrntLighting->lLightMax; ++light)
+            {
+                const CNK_LIGHT* lp = &pNaCnkCrntLighting->pLightTop[light];
+                float dot;
+                if (!lp->ulState) continue;
+                if (!lp->ulMode)
+                    dot = out->nx * lp->fCx + out->ny * lp->fCy + out->nz * lp->fCz;
+                else
+                {
+                    const float dx = lp->fCx - out->x, dy = lp->fCy - out->y, dz = lp->fCz - out->z;
+                    const float rr = dx * dx + dy * dy + dz * dz;
+                    if (rr >= lp->fFarRR) continue;
+                    dot = (out->nx * dx + out->ny * dy + out->nz * dz) * njInvertSqrt(rr);
+                    if (dot > 0.0f && lp->fNearRR < rr) dot *= lp->fNearRR / rr;
+                }
+                if (dot <= 0.0f) continue;
+                dot *= lp->fI;
+                lr += dot * lp->fR; lg += dot * lp->fG; lb += dot * lp->fB;
+            }
+            out->r = lr; out->g = lg; out->b = lb;
+            pcCnkOptNormals[vi][0] = out->nx; pcCnkOptNormals[vi][1] = out->ny; pcCnkOptNormals[vi][2] = out->nz;
+            pcCnkOptNormalValid[vi] = 1;
+        }
+        if (ulIndex >= 2) Vu0ClipFlag = clip_and;
+        {
+            static int logged;
+            if (!logged) { logged = 1; pcCnkTrace("CNK_GEOMETRY vertex_route=CvVnPs2 status=active frame=%lu count=%u clip_and=0x%02x", (unsigned long)pcRendererFrameNumber(), ulIndex, clip_and); }
+        }
+        return (CHUNK_HEAD*)(fpCnk + (size_t)8 * ulIndex);
+    }
+
     njSetMatrixCN(pNaMatMatrixStuckPtr);
 
     n = (int)ulIndex;
@@ -1607,6 +1968,41 @@ CHUNK_HEAD* njCnkCvVMod(CHUNK_HEAD* pCnk)
     ulIndex = ((unsigned short*)&pCnk[1])[1];
     
     fpCnk = &((float*)&pCnk[1])[1];
+
+    if (pcCnkGeometryOpt())
+    {
+        const unsigned int first = (unsigned int)(pBuffer - pNaCnkVerBufTop);
+        const float* m = pNaMatMatrixStuckPtr[0];
+        unsigned int i;
+        if (!pcCnkOptEnsureNormals(iNaCnkVerBufMax) || first + ulIndex > (unsigned int)iNaCnkVerBufMax)
+            return (CHUNK_HEAD*)fpCnk;
+        Ps2_shadow_z = 0;
+        for (i = 0; i < ulIndex; ++i)
+        {
+            const float x = fpCnk[3u * i], y = fpCnk[3u * i + 1u], z = fpCnk[3u * i + 2u];
+            const unsigned int vi = first + i;
+            PcNativeVertex* out = &pcCnkOptVertices[vi];
+            out->x = m[12] + m[0] * x + m[4] * y + m[8] * z;
+            out->y = m[13] + m[1] * x + m[5] * y + m[9] * z;
+            out->z = m[14] + m[2] * x + m[6] * y + m[10] * z;
+            out->q = out->z != 0.0f ? 1.0f / out->z : 0.0f;
+            out->fog = njCalcFogPower(out->z) / 255.0f;
+            if (out->z < 1.0f) Ps2_shadow_z = 1;
+            if (!pcCnkOptNormalValid[vi])
+            {
+                out->nx = out->ny = out->nz = 0.0f;
+                out->r = out->g = out->b = 0.0f;
+                out->u = out->v = 0.0f;
+                out->a = 1.0f;
+                pcCnkOptNormalValid[vi] = 1;
+            }
+        }
+        {
+            static int logged;
+            if (!logged) { logged = 1; pcCnkTrace("CNK_GEOMETRY vertex_route=CvVMod status=active frame=%lu", (unsigned long)pcRendererFrameNumber()); }
+        }
+        return (CHUNK_HEAD*)(fpCnk + (size_t)3 * ulIndex);
+    }
 
     fR00 = pNaMatMatrixStuckPtr[0][0];
     fR01 = pNaMatMatrixStuckPtr[0][1];
@@ -1674,6 +2070,8 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
     unsigned short usNext;  
     unsigned short usPoly;  
     float fNormal;          
+    float fProjectedNormal;
+    PcNativeVertex opt_vertices[3];
     void *dp; // not from the debugging symbols
 
     uspCnk = (unsigned short*)&pCnk[1];
@@ -1798,7 +2196,23 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
                 Ps2_shadow_vec[3] = pP->fY;
             }
             
-            fNormal = ((pV1->fSx - pV2->fSx) * (pV0->fSy - pV2->fSy)) - ((pV0->fSx - pV2->fSx) * (pV1->fSy - pV2->fSy));
+            fProjectedNormal = ((pV1->fSx - pV2->fSx) * (pV0->fSy - pV2->fSy)) -
+                               ((pV0->fSx - pV2->fSx) * (pV1->fSy - pV2->fSy));
+            if (pcCnkGeometryOpt())
+            {
+                const unsigned int i0 = (unsigned int)(pV0 - pNaCnkVerBufTop);
+                const unsigned int i1 = (unsigned int)(pV1 - pNaCnkVerBufTop);
+                const unsigned int i2 = (unsigned int)(pV2 - pNaCnkVerBufTop);
+                if (i0 < (unsigned int)pcCnkOptNormalCapacity && i1 < (unsigned int)pcCnkOptNormalCapacity &&
+                    i2 < (unsigned int)pcCnkOptNormalCapacity && pcCnkOptNormalValid[i0] &&
+                    pcCnkOptNormalValid[i1] && pcCnkOptNormalValid[i2])
+                    fNormal = pcCnkFaceOrientation(pcCnkOptVertices[i0].x, pcCnkOptVertices[i0].y, pcCnkOptVertices[i0].z,
+                                                   pcCnkOptVertices[i1].x, pcCnkOptVertices[i1].y, pcCnkOptVertices[i1].z,
+                                                   pcCnkOptVertices[i2].x, pcCnkOptVertices[i2].y, pcCnkOptVertices[i2].z);
+                else
+                    fNormal = 0.0f;
+            }
+            else fNormal = fProjectedNormal;
 
             if (lCnkModClipFace != 0)
             {
@@ -1820,9 +2234,76 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
                 pP->ulKick = 0;
             }
 
-            uspCnk += usNext;
+            /* Separate runtime trace: records the original CNK indices, view-space and projected
+             * coordinates, both orientation signs, and the exact kick chosen by the game path. */
+            if (pcCnkTraceEnabled())
+            {
+                static unsigned int trace_count;
+                const float sx0 = fNaViwOffsetX + pV0->fSx, sy0 = fNaViwOffsetY + pV0->fSy;
+                const float sx1 = fNaViwOffsetX + pV1->fSx, sy1 = fNaViwOffsetY + pV1->fSy;
+                const float sx2 = fNaViwOffsetX + pV2->fSx, sy2 = fNaViwOffsetY + pV2->fSy;
+                const int outside = sx0 < 0.0f || sx0 > 4096.0f || sy0 < 0.0f || sy0 > 4096.0f ||
+                                    sx1 < 0.0f || sx1 > 4096.0f || sy1 < 0.0f || sy1 > 4096.0f ||
+                                    sx2 < 0.0f || sx2 > 4096.0f || sy2 < 0.0f || sy2 > 4096.0f;
+                const int near_cross = pV0->fVz <= 1.0f || pV1->fVz <= 1.0f || pV2->fVz <= 1.0f;
+                const int sign_diff = (fProjectedNormal < 0.0f) != (fNormal < 0.0f);
+                if (trace_count < 4000 && (outside || near_cross || sign_diff))
+                {
+                    trace_count++;
+                    pcCnkTrace("frame=%llu CoP3 #%u idx=%u,%u,%u view=(%.5f,%.5f,%.5f)|(%.5f,%.5f,%.5f)|(%.5f,%.5f,%.5f) screen=(%.3f,%.3f)|(%.3f,%.3f)|(%.3f,%.3f) projected=%.9g geometric=%.9g mode=%d kick=%u outside=%d near=%d sign_diff=%d",
+                               (unsigned long)pcRendererFrameNumber(), trace_count,
+                               (unsigned)(pV0 - pNaCnkVerBufTop), (unsigned)(pV1 - pNaCnkVerBufTop), (unsigned)(pV2 - pNaCnkVerBufTop),
+                               pV0->fVx, pV0->fVy, pV0->fVz, pV1->fVx, pV1->fVy, pV1->fVz, pV2->fVx, pV2->fVy, pV2->fVz,
+                               sx0, sy0, sx1, sy1, sx2, sy2, fProjectedNormal, fNormal, lCnkModClipFace,
+                               (unsigned)pP->ulKick, outside, near_cross, sign_diff);
+                }
+            }
 
-            Ps2AddPrim3DMod(PC_PRIM_SET_TOPOLOGY(PC_PRIM_TRIANGLE) | PC_PRIM_ABE | PC_PRIM_CTXT, dp = NaCnkStrBufTop, 3);
+            if (pcCnkGeometryOpt())
+            {
+                static int logged_opt_cop3;
+                VU1_STRIP_BUF* source_vertex[3] = { pV0, pV1, pV2 };
+                unsigned int k;
+                const int visible = lCnkModClipFace ? (fNormal < 0.0f) : (fNormal > 0.0f);
+                if (!logged_opt_cop3)
+                {
+                    logged_opt_cop3 = 1;
+                    pcCnkTrace("CNK_GEOMETRY route=CoP3 status=active frame=%lu", (unsigned long)pcRendererFrameNumber());
+                }
+                if (visible)
+                {
+                    for (k = 0; k < 3; k++)
+                    {
+                        VU1_STRIP_BUF* source = source_vertex[k];
+                        unsigned int vi = (unsigned int)(source - pNaCnkVerBufTop);
+                        if (vi >= (unsigned int)pcCnkOptNormalCapacity || !pcCnkOptNormalValid[vi]) break;
+                        opt_vertices[k] = pcCnkOptVertices[vi];
+                        opt_vertices[k].u = source->fU; opt_vertices[k].v = source->fV;
+                        opt_vertices[k].r = 32.0f / 255.0f; opt_vertices[k].g = 32.0f / 255.0f;
+                        opt_vertices[k].b = 32.0f / 255.0f; opt_vertices[k].a = 1.0f;
+                    }
+                    if (k == 3)
+                        pcCnkOptDraw(PC_PRIM_SET_TOPOLOGY(PC_PRIM_TRIANGLE) | PC_PRIM_ABE | PC_PRIM_CTXT,
+                                     opt_vertices, 3, 0);
+                    else
+                    {
+                        static unsigned int missing_opt_vertices;
+                        if (missing_opt_vertices++ < 16)
+                            pcCnkTrace("CNK_GEOMETRY route=CoP3 status=drop reason=missing-source-vertex indices=%u,%u,%u valid=%d,%d,%d capacity=%d",
+                                       (unsigned)(source_vertex[0] - pNaCnkVerBufTop),
+                                       (unsigned)(source_vertex[1] - pNaCnkVerBufTop),
+                                       (unsigned)(source_vertex[2] - pNaCnkVerBufTop),
+                                       (unsigned)(source_vertex[0] - pNaCnkVerBufTop) < (unsigned int)pcCnkOptNormalCapacity ? pcCnkOptNormalValid[source_vertex[0] - pNaCnkVerBufTop] : 0,
+                                       (unsigned)(source_vertex[1] - pNaCnkVerBufTop) < (unsigned int)pcCnkOptNormalCapacity ? pcCnkOptNormalValid[source_vertex[1] - pNaCnkVerBufTop] : 0,
+                                       (unsigned)(source_vertex[2] - pNaCnkVerBufTop) < (unsigned int)pcCnkOptNormalCapacity ? pcCnkOptNormalValid[source_vertex[2] - pNaCnkVerBufTop] : 0,
+                                       pcCnkOptNormalCapacity);
+                    }
+                }
+            }
+            else
+                Ps2AddPrim3DMod(PC_PRIM_SET_TOPOLOGY(PC_PRIM_TRIANGLE) | PC_PRIM_ABE | PC_PRIM_CTXT, dp = NaCnkStrBufTop, 3);
+
+            uspCnk += usNext;
 
             usPoly--;
         } while (usPoly != 0);
@@ -1853,7 +2334,7 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
     unsigned short usCnt;
     unsigned short* uspCnk;                                                        
     unsigned short usStrip;                                                      
-    unsigned short pcIdx[64]; int pcN;
+    unsigned short pcIdx[200]; int pcN;
     unsigned short usColorCalc2; // not from the debugging symbols
     void (*pVu1Func)(unsigned long, VU1_STRIP_BUF*, unsigned short, unsigned short); 
 
@@ -1869,7 +2350,11 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
         ulType |= 0x4000000000000;
     }
     
-    if (ulNaCnkFlagConstMaterial != 0) 
+    if (pcCnkGeometryOpt())
+    {
+        usColorCalc = ulNaCnkFlagConstMaterial ? 1 : usCnkCsPolColorCalcFunc[ulMode & 0x7];
+    }
+    else if (ulNaCnkFlagConstMaterial != 0)
     {
         vu1SetDiffuseMaterial(&NaCnkConstantMaterial); 
         vu1SetAlphaRatio(fNaCnkConstantA); 
@@ -1906,6 +2391,73 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
         usCnt = usMax = usClip ? ~*uspCnk + 1 : *uspCnk; 
         
         uspCnk++;
+
+        if (pcCnkGeometryOpt() && usMax >= 3)
+        {
+            unsigned short* source_indices;
+            PcNativeVertex* opt_vertices;
+            unsigned int source_count, opt_count = 0, tri;
+            int single = pVu1Func == vu1DrawTriangleStripOpaqueSingle || pVu1Func == vu1DrawTriangleStripTransSingle;
+            int have_normals = pcCnkOptEnsureStrip(usMax);
+            int consumed = 0;
+            source_indices = pcCnkOptIndexScratch;
+            opt_vertices = pcCnkOptVertexScratch;
+            if (have_normals)
+            {
+                for (source_count = 0; source_count < usMax; source_count++)
+                {
+                    source_indices[source_count] = *uspCnk++;
+                    if (source_count >= 2) uspCnk += usNext;
+                    if (source_indices[source_count] >= (unsigned short)iNaCnkVerBufMax ||
+                        source_indices[source_count] >= (unsigned short)pcCnkOptNormalCapacity ||
+                        !pcCnkOptNormalValid[source_indices[source_count]]) have_normals = 0;
+                }
+                consumed = 1;
+            }
+            if (have_normals)
+            {
+                static int logged_opt_cs;
+                for (tri = 2; tri < usMax; tri++)
+                {
+                    unsigned int ids[3];
+                    PcNativeVertex base[3];
+                    unsigned int k;
+                    ids[0] = (tri & 1u) ? tri - 1 : tri - 2;
+                    ids[1] = (tri & 1u) ? tri - 2 : tri - 1;
+                    ids[2] = tri;
+                    for (k = 0; k < 3; ++k)
+                        base[k] = pcCnkOptVertices[source_indices[ids[k]]];
+                    if (single && !pcCnkSingleFaceVisible(pcCnkOptFaceZ(&base[0], &base[1], &base[2]))) continue;
+                    for (k = 0; k < 3; k++)
+                    {
+                        const unsigned int vi = source_indices[ids[k]];
+                        opt_vertices[opt_count] = pcCnkOptVertices[vi];
+                        pcCnkOptShade(usColorCalc2, &base[k], &opt_vertices[opt_count]);
+                        opt_count++;
+                    }
+                }
+                if (!logged_opt_cs)
+                {
+                    logged_opt_cs = 1;
+                    pcCnkTrace("CNK_GEOMETRY route=Cs status=active frame=%lu strip_vertices=%u emitted_vertices=%u",
+                               (unsigned long)pcRendererFrameNumber(), (unsigned)usMax, opt_count);
+                }
+                if (opt_count != 0) pcCnkOptDraw(ulType, opt_vertices, opt_count, 0);
+                continue;
+            }
+            {
+                static int logged_opt_cs_fallback;
+                if (!logged_opt_cs_fallback)
+                {
+                    logged_opt_cs_fallback = 1;
+                    pcCnkTrace("CNK_GEOMETRY route=Cs status=fallback reason=full source normals unavailable");
+                }
+            }
+            /* An opt draw cannot silently jump back into the VU1 geometry chain. */
+            if (consumed) uspCnk -= (unsigned int)usMax * (1u + usNext) - 2u * usNext;
+            pcCnkTrace("CNK_GEOMETRY route=Cs status=unsupported reason=source vertex payload missing; draw suppressed");
+            continue;
+        }
         
         pcN = 0; pcIdx[pcN++] = *uspCnk;
         pV = &pNaCnkVerBufTop[*uspCnk];
@@ -1931,7 +2483,7 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
         
         for (usCnt = usMax - 2; usCnt; usCnt--) 
         {
-            if (pcN < 64) pcIdx[pcN++] = *uspCnk;
+            if (pcN < 200) pcIdx[pcN++] = *uspCnk;
             pV = &pNaCnkVerBufTop[*uspCnk];
 
             uspCnk++;
@@ -1962,6 +2514,56 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
                           k, (unsigned)pcIdx[k], NaCnkStrBufTop[k].fVx, NaCnkStrBufTop[k].fVy, NaCnkStrBufTop[k].fVz,
                           NaCnkStrBufTop[k].fSx, NaCnkStrBufTop[k].fSy, NaCnkStrBufTop[k].fIz, NaCnkStrBufTop[k].fNz,
                           NaCnkStrBufTop[k].fU, NaCnkStrBufTop[k].fV, NaCnkStrBufTop[k].fIr, NaCnkStrBufTop[k].fIg, NaCnkStrBufTop[k].fIb);
+            }
+        }
+
+        /* Runtime memory hook for candidate CNK strip faces anywhere in the active scene.
+         * Log the original source data before the VU1 draw path applies its kick. */
+        if (pcCnkTraceEnabled())
+        {
+            static unsigned int trace_triangles;
+            const char* route = pVu1Func == vu1DrawTriangleStripOpaqueSingle ? "opaque-single" :
+                                pVu1Func == vu1DrawTriangleStripOpaqueDouble ? "opaque-double" :
+                                pVu1Func == vu1DrawTriangleStripTransSingle ? "trans-single" : "other";
+            unsigned int tri;
+            for (tri = 2; tri < usMax && trace_triangles < 8000; tri++)
+            {
+                unsigned int a, b, c;
+                VU1_STRIP_BUF* t0;
+                VU1_STRIP_BUF* t1;
+                VU1_STRIP_BUF* t2;
+                float x0, y0, x1, y1, x2, y2;
+                float projected, geometric;
+                int outside, near_cross, sign_diff;
+                pcCnkStripTriangleIndices(tri, &a, &b, &c);
+                if (c >= (unsigned int)pcN || a >= (unsigned int)pcN || b >= (unsigned int)pcN)
+                    continue;
+                t0 = &NaCnkStrBufTop[a]; t1 = &NaCnkStrBufTop[b]; t2 = &NaCnkStrBufTop[c];
+                x0 = fNaViwOffsetX + t0->fSx; y0 = fNaViwOffsetY + t0->fSy;
+                x1 = fNaViwOffsetX + t1->fSx; y1 = fNaViwOffsetY + t1->fSy;
+                x2 = fNaViwOffsetX + t2->fSx; y2 = fNaViwOffsetY + t2->fSy;
+                projected = ((t1->fSx - t2->fSx) * (t0->fSy - t2->fSy)) -
+                            ((t0->fSx - t2->fSx) * (t1->fSy - t2->fSy));
+                geometric = pcCnkFaceOrientation(t0->fVx, t0->fVy, t0->fVz,
+                                                 t1->fVx, t1->fVy, t1->fVz,
+                                                 t2->fVx, t2->fVy, t2->fVz);
+                outside = x0 < 0.0f || x0 > 4096.0f || y0 < 0.0f || y0 > 4096.0f ||
+                          x1 < 0.0f || x1 > 4096.0f || y1 < 0.0f || y1 > 4096.0f ||
+                          x2 < 0.0f || x2 > 4096.0f || y2 < 0.0f || y2 > 4096.0f;
+                near_cross = t0->fVz <= 1.0f || t1->fVz <= 1.0f || t2->fVz <= 1.0f;
+                sign_diff = (projected < 0.0f) != (geometric < 0.0f);
+                if (outside || near_cross || sign_diff || usClip != 0)
+                {
+                    trace_triangles++;
+                    pcCnkTrace("frame=%llu Cs #%u route=%s mode=%d usClip=0x%x tri_end=%u source_order=%u,%u,%u view=(%.5f,%.5f,%.5f)|(%.5f,%.5f,%.5f)|(%.5f,%.5f,%.5f) screen=(%.3f,%.3f)|(%.3f,%.3f)|(%.3f,%.3f) projected=%.9g geometric=%.9g iz=%.7f,%.7f,%.7f nz=%.7f,%.7f,%.7f uv=(%.5f,%.5f)|(%.5f,%.5f)|(%.5f,%.5f) outside=%d near=%d sign_diff=%d",
+                               (unsigned long)pcRendererFrameNumber(), trace_triangles, route,
+                               (int)((ulMode & 0x18) | ulCnkCurrentDrawMode), (unsigned)usClip, tri,
+                               (unsigned)pcIdx[a], (unsigned)pcIdx[b], (unsigned)pcIdx[c],
+                               t0->fVx, t0->fVy, t0->fVz, t1->fVx, t1->fVy, t1->fVz, t2->fVx, t2->fVy, t2->fVz,
+                               x0, y0, x1, y1, x2, y2, projected, geometric,
+                               t0->fIz, t1->fIz, t2->fIz, t0->fNz, t1->fNz, t2->fNz,
+                               t0->fU, t0->fV, t1->fU, t1->fV, t2->fU, t2->fV);
+                }
             }
         }
         pVu1Func(ulType, NaCnkStrBufTop, usMax, usClip | usColorCalc2);
@@ -2006,6 +2608,11 @@ int _CVV(float* v0)
 // 99.22% matching
 CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
 {
+    if (pcCnkGeometryOpt())
+    {
+        static int logged;
+        if (!logged) { logged = 1; pcCnkTrace("CNK_GEOMETRY route=CsUvh status=entered frame=%lu", (unsigned long)pcRendererFrameNumber()); }
+    }
     unsigned char ucFlag;                                                           
     unsigned long ulType, ulType2;                                     
     unsigned short* uspCnk;                                                       
@@ -2048,7 +2655,11 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
         ulType2 |= PC_PRIM_IIP;
     }
     
-    if (ulNaCnkFlagConstMaterial != 0)
+    if (pcCnkGeometryOpt())
+    {
+        usColorCalc = ulNaCnkFlagConstMaterial ? 1 : uspCnkCrntTexColCalcTbl[ucFlag & 0x7];
+    }
+    else if (ulNaCnkFlagConstMaterial != 0)
     {
         vu1SetDiffuseMaterial(&NaCnkConstantMaterial);
         vu1SetAlphaRatio(fNaCnkConstantA);    
@@ -2081,6 +2692,19 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
             usNum = (usClip != 0) ? ~*uspCnk + 1 : *uspCnk; 
             
             uspCnk++;
+
+            if (pcCnkGeometryOpt())
+            {
+                static int logged_opt_uvh;
+                const int single = pVu1Func == vu1DrawTriangleStripOpaqueSingle ||
+                                   pVu1Func == vu1DrawTriangleStripTransSingle;
+                if (!logged_opt_uvh) { logged_opt_uvh = 1; pcCnkTrace("CNK_GEOMETRY route=CsUvh status=active frame=%lu", (unsigned long)pcRendererFrameNumber()); }
+                pcCnkOptEmitUvStrip(uspCnk, usNum, 0.0009775171f, usColorCalc, single, ulType);
+                uspCnk += (unsigned int)usNum * 3u;
+                /* A CNK chunk can contain multiple strips. Continue the outer usStrip loop so the
+                 * parser consumes every payload before returning the next chunk pointer. */
+                continue;
+            }
             
             sExit = 0;
             
@@ -2147,6 +2771,11 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
 // 99.22% matching
 CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
 {
+    if (pcCnkGeometryOpt())
+    {
+        static int logged;
+        if (!logged) { logged = 1; pcCnkTrace("CNK_GEOMETRY route=CsUvn status=entered frame=%lu", (unsigned long)pcRendererFrameNumber()); }
+    }
     unsigned char ucFlag;                                                           
     unsigned long ulType, ulType2;                                     
     unsigned short* uspCnk;                                                       
@@ -2189,7 +2818,11 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
         ulType2 |= PC_PRIM_IIP;
     }
     
-    if (ulNaCnkFlagConstMaterial != 0)
+    if (pcCnkGeometryOpt())
+    {
+        usColorCalc = ulNaCnkFlagConstMaterial ? 1 : uspCnkCrntTexColCalcTbl[ucFlag & 0x7];
+    }
+    else if (ulNaCnkFlagConstMaterial != 0)
     {
         vu1SetDiffuseMaterial(&NaCnkConstantMaterial);
         vu1SetAlphaRatio(fNaCnkConstantA);    
@@ -2222,6 +2855,18 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
             usNum = (usClip != 0) ? ~*uspCnk + 1 : *uspCnk; 
             
             uspCnk++;
+
+            if (pcCnkGeometryOpt())
+            {
+                static int logged_opt_uvn;
+                const int single = pVu1Func == vu1DrawTriangleStripOpaqueSingle ||
+                                   pVu1Func == vu1DrawTriangleStripTransSingle;
+                if (!logged_opt_uvn) { logged_opt_uvn = 1; pcCnkTrace("CNK_GEOMETRY route=CsUvn status=active frame=%lu", (unsigned long)pcRendererFrameNumber()); }
+                pcCnkOptEmitUvStrip(uspCnk, usNum, 0.003921569f, usColorCalc, single, ulType);
+                uspCnk += (unsigned int)usNum * 3u;
+                /* Consume all strips in this chunk before yielding the next chunk pointer. */
+                continue;
+            }
             
             sExit = 0;
             

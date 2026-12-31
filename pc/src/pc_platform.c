@@ -73,6 +73,7 @@ static int pc_sdl_show_cursor(int toggle)
 #define SDL_ShowCursor(toggle) pc_sdl_show_cursor(toggle)
 
 static FILE* log_file;
+static FILE* cnk_trace_file;
 
 /* ------------------------------------------------------------------------------------------- */
 /* file output on a thread of its own: recvx.log and the input recording are written there, so a
@@ -86,7 +87,7 @@ typedef struct
     size_t len, cap;
 } OutQueue;
 
-static OutQueue out_q[2];   /* 0 = log, 1 = input recording */
+static OutQueue out_q[3];   /* 0 = log, 1 = input recording, 2 = CNK winding trace */
 static SDL_Mutex* out_lock;
 static SDL_Condition* out_wake;
 static int out_busy;
@@ -101,14 +102,14 @@ static int out_thread(void* param)
 
         SDL_LockMutex(out_lock);
 
-        while ((out_q[0].len == 0) && (out_q[1].len == 0))
+        while ((out_q[0].len == 0) && (out_q[1].len == 0) && (out_q[2].len == 0))
         {
             SDL_WaitCondition(out_wake, out_lock);
         }
 
         out_busy = 1;
 
-        for (i = 0; i < 2; i++)
+        for (i = 0; i < 3; i++)
         {
             OutQueue* q = &out_q[i];
 
@@ -191,7 +192,7 @@ void pcLogFlush(void)
         int done;
 
         SDL_LockMutex(out_lock);
-        done = (out_q[0].len == 0) && (out_q[1].len == 0) && !out_busy;
+        done = (out_q[0].len == 0) && (out_q[1].len == 0) && (out_q[2].len == 0) && !out_busy;
         SDL_UnlockMutex(out_lock);
 
         if (done)
@@ -266,6 +267,51 @@ void pcLog(const char* fmt, ...)
         line[n++] = '\n';
         out_write(0, log_file, line, (size_t)n);
     }
+}
+
+/* Dedicated live stream for orientation diagnostics. It has its own opt-in and file so
+ * high-volume CNK traces do not flood recvx.log or depend on the F8 capture burst. */
+int pcCnkTraceEnabled(void)
+{
+    static int enabled = -1;
+    if (enabled < 0)
+        enabled = pcIniGetInt("cnk_winding_trace", 0) != 0;
+    return enabled;
+}
+
+void pcCnkTrace(const char* fmt, ...)
+{
+    char line[4096];
+    va_list ap;
+    int n;
+
+    if (!pcCnkTraceEnabled() || fmt == NULL)
+        return;
+
+    if (cnk_trace_file == NULL)
+    {
+        char path[1024];
+        pcPlatformExeDir(path, (int)sizeof(path) - 32);
+        strcat(path, "/recvx_cnk_trace.log");
+        cnk_trace_file = fopen(path, "w");
+        if (cnk_trace_file == NULL)
+            return;
+        {
+            char header[128];
+            int len = snprintf(header, sizeof(header), "CNK trace: recvx %s\n", RECVX_VERSION_STR);
+            if (len > 0) out_write(2, cnk_trace_file, header, (size_t)len < sizeof(header) ? (size_t)len : sizeof(header) - 1);
+        }
+    }
+
+    va_start(ap, fmt);
+    n = vsnprintf(line, sizeof(line) - 1, fmt, ap);
+    va_end(ap);
+    if (n < 0)
+        return;
+    if (n > (int)sizeof(line) - 2)
+        n = (int)sizeof(line) - 2;
+    line[n++] = '\n';
+    out_write(2, cnk_trace_file, line, (size_t)n);
 }
 
 void pcPlatformFatal(const char* fmt, ...)

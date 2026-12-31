@@ -3,7 +3,9 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include "../../../../pc/include/pc_vu.h"
+#include "../../../../pc/include/pc_cnk_winding.h"
 #include "../../../../pc/include/pc_game_profile.h"
+#include "../../../../pc/include/pc_platform.h"
 #include "../../../ps2/veronica/prog/ps2_dummy.h"
 #include "../../../ps2/veronica/prog/ps2_loadtim2.h"
 #include "../../../ps2/veronica/prog/ps2_NaDraw2D.h"
@@ -905,7 +907,7 @@ static float pcFtoi0Sat(float x)
 
 /* Cola final: vertices ya en pantalla (+ kick y Z de la GS por vertice) -> renderer nativo.
  * La usan el empaquetador del EE (pcSubmitPrepared3D) y pcSubmitStrip3D. */
-static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices, const unsigned char* kick, const float* gs_z,
+static void pcSubmitVertices(unsigned long prim, PcNativeVertex* vertices, const unsigned char* kick, const float* gs_z,
                              unsigned int count, const PcPrim3DMode* mode, float average_z, float tex_width, float tex_height,
                              unsigned int texture, int screen_space)
 {
@@ -914,6 +916,10 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
     unsigned int i, n, topology = PC_PRIM_TOPOLOGY(prim);
     int textured = (prim & PC_PRIM_TME) != 0;
     int blend = (prim & PC_PRIM_ABE) != 0;
+
+    /* Legacy PS2 adapters have no full normal payload. Their stream slots are explicitly zeroed; the opt-in CNK path
+     * submits its view-space normals through the same native vertex layout directly. */
+    for (i = 0; i < count; i++) vertices[i].nx = vertices[i].ny = vertices[i].nz = 0.0f;
 
     assembled = (PcNativeVertex*)pcScratch(0, (size_t)count * 3u * sizeof(*assembled));
     if (assembled == NULL)

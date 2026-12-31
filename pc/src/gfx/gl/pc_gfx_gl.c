@@ -161,6 +161,7 @@ static const char* vertex_shader =
     "layout(location=2) in vec2 aTexCoord;\n"
     "layout(location=3) in float aFog;\n"
     "layout(location=4) in float aQ;\n"
+    "layout(location=5) in vec3 aNormal;\n"
     "uniform vec2 uTarget; uniform float uProjection; uniform vec2 uAspect; uniform vec2 uOffset;\n"
     "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize; uniform int uModelPrecise; uniform int uZInt;\n"
     /* La GS interpola color y niebla linealmente en pantalla (sin correccion de perspectiva); solo ST lleva Q */
@@ -287,6 +288,7 @@ static GLuint create_program(void)
     glBindAttribLocation(p, 1, "aColor");
     glBindAttribLocation(p, 2, "aTexCoord");
     glBindAttribLocation(p, 3, "aFog");
+    glBindAttribLocation(p, 5, "aNormal");
     glLinkProgram(p);
     glGetProgramiv(p, GL_LINK_STATUS, &ok);
     if (!ok) {
@@ -412,10 +414,12 @@ int gfxDrawInit(const GfxDrawInit* init)
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(GfxVertex), (void*)offsetof(GfxVertex, u));
     glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, sizeof(GfxVertex), (void*)offsetof(GfxVertex, fog));
     glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, sizeof(GfxVertex), (void*)offsetof(GfxVertex, q));
+    glVertexAttribPointer(5, 3, GL_FLOAT, GL_FALSE, sizeof(GfxVertex), (void*)offsetof(GfxVertex, nx));
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
     glEnableVertexAttribArray(2);
     glEnableVertexAttribArray(3);
+    glEnableVertexAttribArray(5);
     glEnableVertexAttribArray(4);
     glBindVertexArray(0);
     return 1;

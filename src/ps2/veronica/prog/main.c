@@ -27,6 +27,8 @@
 #include "../../../ps2/veronica/prog/sdfunc.h"
 #include "../../../ps2/veronica/prog/sync.h"
 #include "../../../ps2/veronica/prog/system.h"
+#include "../../../../pc/res/version.h"
+
 
 typedef void(*bhSysTaskJumpTab_proc)();
 
@@ -191,7 +193,6 @@ void njUserInit(void)
 Sint32 njUserMain(void) 
 { 
     int i; 
-
     Ps2_sys_cnt++; 
   
     for (i = 0; i < 23; i++) 

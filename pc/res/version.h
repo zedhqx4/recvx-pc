@@ -2,4 +2,4 @@
 #pragma once
 
 #define RECVX_VERSION_NUM 0, 9, 220, 0
-#define RECVX_VERSION_STR "0.9.380"
+#define RECVX_VERSION_STR "0.9.380B13"

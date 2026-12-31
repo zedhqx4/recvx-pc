@@ -50,6 +50,10 @@ void    njSetScreen(NJS_SCREEN *s)
     
     vu1SetScreenProjection(_nj_screen_.dist); 
     vu1SetScreenOffset(fNaViwOffsetX, fNaViwOffsetY);
+    /* Prepared 3D primitives and particles derive their GS Z from Q using
+     * these coefficients. njClipZ is optional in the game, so establish the
+     * default near/far mapping whenever the screen is initialized. */
+    CalcPs2ZbuffAB();
 } 
 
 // 93.17% matching

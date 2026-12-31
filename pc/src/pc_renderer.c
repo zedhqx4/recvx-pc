@@ -870,10 +870,24 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
 {
     NativeGpuVertex* upload;
     int i;
+    static unsigned int cnk_submit_trace_count;
     if (!ready || vertices == NULL || count <= 0 || (unsigned)count > STREAM_VERTICES) return;
     /* PcNativeVertex y NativeGpuVertex tienen el mismo diseno (11 floats): se sube directo, sin copiar vertice a vertice */
     typedef char pc_vertex_layout_check[(sizeof(PcNativeVertex) == sizeof(NativeGpuVertex)) ? 1 : -1];
     upload = (NativeGpuVertex*)vertices;
+    if (state && state->cnk_geometry && cnk_submit_trace_count < 256 && count >= 3)
+    {
+        cnk_submit_trace_count++;
+        pcCnkTrace("CNK_GEOMETRY renderer=draw_immediate #%u frame=%lu topology=%u count=%d cull=%d screen=%d v=(%.4f,%.4f,%.4f)|(%.4f,%.4f,%.4f)|(%.4f,%.4f,%.4f) n=(%.4f,%.4f,%.4f)|(%.4f,%.4f,%.4f)|(%.4f,%.4f,%.4f)",
+                   cnk_submit_trace_count, (unsigned long)frame_number, (unsigned)topology, count,
+                   state->cull_backfaces, state->screen_space,
+                   vertices[0].x, vertices[0].y, vertices[0].z,
+                   vertices[1].x, vertices[1].y, vertices[1].z,
+                   vertices[2].x, vertices[2].y, vertices[2].z,
+                   vertices[0].nx, vertices[0].ny, vertices[0].nz,
+                   vertices[1].nx, vertices[1].ny, vertices[1].nz,
+                   vertices[2].nx, vertices[2].ny, vertices[2].nz);
+    }
     stat_immediate++; stat_vertices += (unsigned)count; if (state && state->screen_space) stat_screen_space++;
     if (dbg_step_active()) {
         if (stat_immediate <= DBG_STEP_MAX && state) {

@@ -25,6 +25,8 @@ void vu1SetDiffuseMaterial(VU1_COLOR* pDiffuse);
 void vu1SetSpeculaMaterial(VU1_COLOR* pSpecula);
 void vu1SetAmbient(VU1_COLOR* pAmbient);
 void vu1SetAlphaRatio(float fAlpha);
+void pcVu1CnkCalcColor(unsigned short mode, VU1_STRIP_BUF* src, VU1_PRIM_BUF* dst);
+int pcVu1CnkFaceCulled(const VU1_STRIP_BUF* a, const VU1_STRIP_BUF* b, const VU1_STRIP_BUF* c);
 void InitNodeArraySet(SCISSOR* scissor);
 static void InitScissorPlane(SCISSOR_PLANE* sp);
 void _Init_ScissorSystem();

@@ -684,7 +684,7 @@ static SDL_GPUGraphicsPipeline* make_pipeline(const PipeKey* k)
 {
     SDL_GPUGraphicsPipelineCreateInfo pi;
     SDL_GPUVertexBufferDescription vb;
-    SDL_GPUVertexAttribute attr[5];
+    SDL_GPUVertexAttribute attr[6];
     SDL_GPUColorTargetDescription ct;
 
     SDL_zero(pi);
@@ -699,13 +699,14 @@ static SDL_GPUGraphicsPipeline* make_pipeline(const PipeKey* k)
     attr[2].location = 2; attr[2].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2; attr[2].offset = (Uint32)offsetof(GfxVertex, u);
     attr[3].location = 3; attr[3].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT;  attr[3].offset = (Uint32)offsetof(GfxVertex, fog);
     attr[4].location = 4; attr[4].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT;  attr[4].offset = (Uint32)offsetof(GfxVertex, q);
+    attr[5].location = 5; attr[5].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3; attr[5].offset = (Uint32)offsetof(GfxVertex, nx);
 
     pi.vertex_shader = vert_shader;
     pi.fragment_shader = frag_shader;
     pi.vertex_input_state.vertex_buffer_descriptions = &vb;
     pi.vertex_input_state.num_vertex_buffers = 1;
     pi.vertex_input_state.vertex_attributes = attr;
-    pi.vertex_input_state.num_vertex_attributes = 5;
+    pi.vertex_input_state.num_vertex_attributes = 6;
     pi.primitive_type = sdl_topology(k->topology);
 
     pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;

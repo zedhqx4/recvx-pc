@@ -15,6 +15,7 @@ layout(location = 1) in vec4 aColor;
 layout(location = 2) in vec2 aTexCoord;
 layout(location = 3) in float aFog;
 layout(location = 4) in float aQ;
+layout(location = 5) in vec3 aNormal;
 
 layout(set = 1, binding = 0, std140) uniform VertUniforms
 {

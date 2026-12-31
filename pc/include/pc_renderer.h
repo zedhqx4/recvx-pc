@@ -10,6 +10,7 @@ typedef struct {
     float u, v;                /* source texture coordinates, in texels */
     float q;                   /* source Q for screen-space perspective interpolation */
     float fog;                 /* fog visibility, 0..1 */
+    float nx, ny, nz;           /* CNK view-space normal; carried to the native vertex stream */
 } PcNativeVertex;
 
 typedef struct {
@@ -44,6 +45,7 @@ typedef struct {
     float uv_clamp_rect[4];    /* u0, v0, u1, v1 en texels; solo se lee con uv_clamp != 0 */
     int zq_force;              /* 1: este dibujo cuantiza la profundidad a Z16 aunque la base sea exacta (INI z_quant_local=1; ver pcRendererSetZQuantForce) */
     int z_int;                 /* 1: capa del mapa: Z de la GS entero aunque model_precise=1 (screen_space 3) y sin test ni escritura de Z; solo cuenta el orden de dibujado */
+    int cnk_geometry;          /* CNK opt path: preserve ordered source triangles through native submission */
 } PcNativeDrawState;
 
 /* 1 = los draws que se envien hasta el proximo 0 llevan z_int (ver PcNativeDrawState). Lo usa el mapa (bhControlMap). */
