@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - linux/build-32
+      - optimizacion-gpt
     paths:
       - 'src/**'
       - 'include/**'
