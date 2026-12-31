@@ -85,6 +85,7 @@ ADXRNA ADXRNA_Create(SJ* sj, Sint32 maxnch)
 
             r->voice = pcAudioOpenVoice();
             pcAudioSetVoiceLabel(r->voice, "adx");
+            pcAudioSetVoicePaused(r->voice, 1);
 
             return r;
         }
@@ -121,6 +122,8 @@ void ADXRNA_SetPlaySw(ADXRNA rna, Sint32 sw)
         pcAudioFlushVoice(r->voice);
     }
 
+    /* The decoded PCM can be queued during PREP; Play only opens the mixer gate. */
+    pcAudioSetVoicePaused(r->voice, !sw);
     r->plysw = sw;
 }
 
@@ -224,12 +227,13 @@ void ADXRNA_ExecServer(void)
         PcRna* r = &rnas[i];
         int n;
 
-        if (!r->used || !r->plysw)
+        if (!r->used || !r->trnsw)
         {
             continue;
         }
 
-        /* keep ~100 ms queued ahead of the audio device; the device paces playback */
+        /* Keep ~100 ms queued ahead. During PREP the PC voice is paused, so this is a
+         * real pre-roll: samples are already in the mixer ring when ADXT enables Play. */
         int queued = pcAudioQueuedSamples(r->voice);
         double now = pcOsTime();
         double qms = (r->sfreq > 0) ? 1000.0 * queued / r->sfreq : 0.0;

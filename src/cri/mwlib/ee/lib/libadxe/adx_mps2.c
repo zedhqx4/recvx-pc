@@ -4,6 +4,10 @@
 #include <sce_pc.h>
 #include "pc_kernel.h"
 
+extern int pcAdxHasPreparingStream(void);
+
+#define PC_ADX_PREP_BURST_PASSES 4
+
 char* volatile adxps2_build = "\nADXPS2 Ver.1.01 Build:Mar 14 2001 14:23:33\n";
 static ADXPS2_TPRM adxps2_save_tprm __attribute__((aligned(64))) = { 0 };
 int volatile adxps2_id_safe = 0;
@@ -25,11 +29,22 @@ void adxps2_adx_thrd_func(void)
 {
     while (TRUE)
     {
+        int pass;
+
         adxps2_exec_svr = 1;
 
         ADXPS2_Lock();
-        ADXT_ExecServer();
-        ADXT_ExecFsSvr();
+        for (pass = 0; pass < PC_ADX_PREP_BURST_PASSES; pass++)
+        {
+            ADXT_ExecServer();
+            ADXT_ExecFsSvr();
+
+            /* Once every stream has reached PLAYING, preserve the original one-pass cadence. */
+            if (!pcAdxHasPreparingStream())
+            {
+                break;
+            }
+        }
         ADXPS2_Unlock();
 
         adxps2_exec_svr = 0;

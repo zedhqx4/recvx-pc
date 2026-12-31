@@ -21,6 +21,7 @@
 
 typedef struct {
     int used;
+    int paused;                    /* hold predecoded PCM until the owner starts playback */
     float ring[RING_FRAMES][2];
     unsigned int head;             /* write position (frames) */
     unsigned int tail;             /* read position (frames) */
@@ -57,7 +58,7 @@ static void mix_audio(float* out, int frames)
         Voice* vc = &voices[v];
         double step;
 
-        if (!vc->used || (vc->sfreq <= 0))
+        if (!vc->used || vc->paused || (vc->sfreq <= 0))
         {
             continue;
         }
@@ -242,6 +243,8 @@ int pcAudioOpenVoice(void)
             voices[v].head = voices[v].tail = 0;
             voices[v].frac = 0;
             voices[v].sfreq = 0;
+            voices[v].paused = 0;
+            was_full[v] = 0;
             voices[v].sim_clock = pcOsTime();
             voices[v].label[0] = 0;
             voices[v].used = 1;
@@ -283,6 +286,22 @@ void pcAudioFlushVoice(int voice)
     voices[voice].tail = voices[voice].head;
     voices[voice].frac = 0;
     voices[voice].sim_clock = pcOsTime();
+    was_full[voice] = 0;
+    unlock();
+}
+
+/* Hold a voice without consuming its ring. ADX uses this to prequeue decoded PCM. */
+void pcAudioSetVoicePaused(int voice, int pause)
+{
+    if (voice < 0 || voice >= MAX_VOICES)
+    {
+        return;
+    }
+
+    lock();
+    voices[voice].paused = (pause != 0);
+    voices[voice].sim_clock = pcOsTime();
+    was_full[voice] = 0;
     unlock();
 }
 
@@ -363,7 +382,7 @@ int pcAudioQueuedSamples(int voice)
 
     lock();
 
-    if ((audio_stream == NULL) && (vc->sfreq > 0))
+    if ((audio_stream == NULL) && !vc->paused && (vc->sfreq > 0))
     {
         /* no device: "play" in real time */
         double now = pcOsTime();

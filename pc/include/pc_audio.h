@@ -8,6 +8,7 @@ void pcAudioPause(int pause);   /* stop / resume the sound output (window not ac
 int  pcAudioOpenVoice(void);
 void pcAudioCloseVoice(int voice);
 void pcAudioFlushVoice(int voice);
+void pcAudioSetVoicePaused(int voice, int pause); /* preserve queued PCM without consuming it */
 
 /* Queue n sample frames at rate sfreq. right may be NULL for mono. vol: 0..-960 (0.1 dB),
  * pans: -15 (left) .. 15 (right) for each source channel. */

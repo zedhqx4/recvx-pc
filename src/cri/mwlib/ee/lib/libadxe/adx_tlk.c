@@ -557,6 +557,25 @@ void ADXT_ExecServer(void)
     PcAdxDiag();
 }
 
+/* PC: report whether any stream is still preparing, allowing the worker to give startup
+ * decoding and file service a few extra bounded passes before normal VBLANK pacing. */
+int pcAdxHasPreparingStream(void)
+{
+    Sint32 no;
+
+    for (no = 0; no < ADXT_MAX_OBJ; no++)
+    {
+        ADXT adxt = &adxt_obj[no];
+
+        if ((adxt->used == TRUE) && (adxt->stat == ADXT_STAT_PREP))
+        {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
 // 100% matching!
 void ADXT_SetOutputMono(Sint32 flag)
 {

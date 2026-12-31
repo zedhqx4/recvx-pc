@@ -360,6 +360,7 @@ void adxt_stat_decinfo(ADXT adxt)
 void adxt_stat_prep(ADXT adxt) 
 {
     ADXRNA rna;
+    Sint32 prep_target;
 	Sint32 npoolsmpl;
 	Sint32 nroomsmpl;
 	ADXSJD sjd;
@@ -375,7 +376,15 @@ void adxt_stat_prep(ADXT adxt)
     npoolsmpl = ADXRNA_GetNumData(rna);
     nroomsmpl = ADXRNA_GetNumRoom(rna);
 
-    if ((npoolsmpl >= (adxt->maxdecsmpl * 2)) || (ADXSJD_GetBlkSmpl(sjd) >= nroomsmpl) || (ADXSJD_GetStat(adxt->sjd) == 3))
+    /* PC: do not open the mixer until at least 100 ms of decoded PCM is ready.
+     * ADXT_OBUF_SIZE is 8192 samples/channel, so this fits even at 48 kHz. */
+    prep_target = adxt->maxdecsmpl * 2;
+    if (prep_target < ADXSJD_GetSfreq(sjd) / 10)
+    {
+        prep_target = ADXSJD_GetSfreq(sjd) / 10;
+    }
+
+    if ((npoolsmpl >= prep_target) || (ADXSJD_GetBlkSmpl(sjd) >= nroomsmpl) || (ADXSJD_GetStat(adxt->sjd) == 3))
     {
         if (adxt->pstwait_flag == 0)
         {
