@@ -29,7 +29,20 @@ typedef struct {
     int pan[2];       /* -15 .. 15 */
     int bps;
     int voice;        /* pcAudio voice */
+    /* diagnostico (solo log): ventana de ~5 s */
+    double d_t0;
+    double d_minq_ms;     /* cola minima vista antes de rellenar */
+    int d_short;          /* veces que el decodificador no tenia las muestras pedidas */
+    int d_short_n;        /* muestras que faltaron (int: "long" es de 64 bits en este archivo y rompia el formato del log) */
+    int d_got;            /* muestras entregadas al mezclador en la ventana */
+    int d_episodes;       /* veces que pasa de no tener nada a tener datos */
+    int d_had;            /* la llamada anterior entrego datos */
+    int d_calls;
+    double d_gap_max_ms;  /* mayor hueco entre dos llamadas de ExecServer */
+    double d_last;
 } PcRna;
+
+extern double pcOsTime(void);
 
 static PcRna rnas[MAX_RNA];
 static int initialized;
@@ -71,6 +84,7 @@ ADXRNA ADXRNA_Create(SJ* sj, Sint32 maxnch)
             }
 
             r->voice = pcAudioOpenVoice();
+            pcAudioSetVoiceLabel(r->voice, "adx");
 
             return r;
         }
@@ -86,17 +100,6 @@ void ADXRNA_Destroy(ADXRNA rna)
     r->plysw = 0;
     pcAudioCloseVoice(r->voice);
     r->used = 0;
-}
-
-void ADXRNA_Start(ADXRNA rna)
-{
-    (void)rna;
-}
-
-void ADXRNA_Stop(ADXRNA rna)
-{
-    ADXRNA_SetTransSw(rna, 0);
-    ADXRNA_SetPlaySw(rna, 0);
 }
 
 void ADXRNA_SetTransSw(ADXRNA rna, Sint32 sw)
@@ -154,12 +157,6 @@ Sint32 ADXRNA_GetNumData(ADXRNA rna)
 Sint32 ADXRNA_GetNumRoom(ADXRNA rna)
 {
     return sj_samples(((PcRna*)rna)->sj[0], 0);
-}
-
-Sint32 ADXRNA_GetStat(ADXRNA rna)
-{
-    (void)rna;
-    return 0;
 }
 
 /* Move up to n samples per channel out of the stream joints (into pcAudio). */
@@ -233,18 +230,39 @@ void ADXRNA_ExecServer(void)
         }
 
         /* keep ~100 ms queued ahead of the audio device; the device paces playback */
-        n = r->sfreq / 10 - pcAudioQueuedSamples(r->voice);
+        int queued = pcAudioQueuedSamples(r->voice);
+        double now = pcOsTime();
+        double qms = (r->sfreq > 0) ? 1000.0 * queued / r->sfreq : 0.0;
+
+        if (r->d_t0 == 0.0) { r->d_t0 = now; r->d_minq_ms = 1e9; r->d_last = now; }
+        if (now - r->d_last > r->d_gap_max_ms / 1000.0) r->d_gap_max_ms = (now - r->d_last) * 1000.0;
+        r->d_last = now;
+        r->d_calls++;
+        if (qms < r->d_minq_ms) r->d_minq_ms = qms;
+
+        n = r->sfreq / 10 - queued;
 
         if (n > 0)
         {
-            consume(r, n);
+            int got = consume(r, n);
+
+            if (got < n) { r->d_short++; r->d_short_n += n - got; }
+            r->d_got += got;
+            if (got > 0 && !r->d_had) r->d_episodes++;
+            r->d_had = got > 0;
+        }
+
+        if (now - r->d_t0 >= 5.0)
+        {
+            if (r->d_short > 0 || r->d_minq_ms < 20.0)
+            {
+                pcLog("adx: voz %d (%d Hz, %d canal(es)), ultimos %.0f s: entrego %.0f ms de audio en %d tandas, cola minima %.0f ms, sin muestras en %d de %d llamadas, hueco maximo entre llamadas %.0f ms",
+                      r->voice, r->sfreq, r->nch, now - r->d_t0, (r->sfreq > 0) ? 1000.0 * r->d_got / r->sfreq : 0.0, r->d_episodes,
+                      r->d_minq_ms, r->d_short, r->d_calls, r->d_gap_max_ms);
+            }
+            r->d_t0 = now; r->d_minq_ms = 1e9; r->d_short = 0; r->d_short_n = 0; r->d_calls = 0; r->d_gap_max_ms = 0.0; r->d_got = 0; r->d_episodes = 0;
         }
     }
-}
-
-void ADXRNA_SetStartSmpl(ADXRNA rna, Sint32 nsmpl)
-{
-    (void)rna; (void)nsmpl;
 }
 
 void ADXRNA_SetNumChan(ADXRNA rna, Sint32 nch)
@@ -317,9 +335,4 @@ Sint32 ADXRNA_SetStmHdInfo(ADXRNA rna, void* snddat)
 {
     (void)rna; (void)snddat;
     return 0;
-}
-
-void ADXRNA_ClearBuf(ADXRNA rna)
-{
-    pcAudioFlushVoice(((PcRna*)rna)->voice);
 }

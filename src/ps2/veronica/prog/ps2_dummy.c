@@ -4,7 +4,6 @@
 #include <stdint.h>
 #include "../../../../pc/include/pc_vu.h"
 #include "../../../../pc/include/pc_game_profile.h"
-extern int Send_Tim2_dataExClutOnly(void* tim2_top_adr, unsigned long send_image_adr, unsigned long send_clut_adr);
 #include "../../../ps2/veronica/prog/ps2_dummy.h"
 #include "../../../ps2/veronica/prog/ps2_loadtim2.h"
 #include "../../../ps2/veronica/prog/ps2_NaDraw2D.h"
@@ -16,93 +15,7 @@ extern int Send_Tim2_dataExClutOnly(void* tim2_top_adr, unsigned long send_image
 #include "../../../ps2/veronica/prog/sdfunc.h"
 #include "../../../ps2/veronica/prog/main.h"
 #include "pc_renderer.h"
-
-#define PC_TIM2_FINGERPRINT_SLOTS 1024
-typedef struct {
-    int valid;
-    const void* surface;
-    unsigned int gindex;
-    unsigned int image_size, clut_size;
-    unsigned short header_size, image_width, image_height;
-    unsigned char format_id, image_type, clut_type, pict_format;
-    uint64_t image_hash, clut_hash;
-} PcTim2SourceFingerprint;
-static PcTim2SourceFingerprint pc_tim2_fingerprints[PC_TIM2_FINGERPRINT_SLOTS];
-
-typedef struct {
-    int valid;
-    uint64_t state_generation, image_hash, clut_hash, tex0;
-    unsigned int gindex, tbw, tw, th, psm;
-    unsigned int image_width, image_height, pict_format, image_type, clut_type, clamp_flag, bank, render_sub_flag;
-} PcPs2TextureBindCache;
-static PcPs2TextureBindCache pc_ps2_texture_bind_cache;
-
-static uint64_t pc_tim2_hash_bytes(const unsigned char* data, unsigned int size)
-{
-    uint64_t hash = 14695981039346656037ULL;
-    unsigned int i;
-    for (i = 0; i < size; i++)
-        hash = (hash ^ data[i]) * 1099511628211ULL;
-    return hash;
-}
-
-/* Address only memoizes a loaded immutable TIM2 source; cache identity is its content hash. */
-static int pc_tim2_source_hashes(TIM2_PICTUREHEADER_EX* tim, uint64_t* image_hash, uint64_t* clut_hash)
-{
-    TIM2_PICTUREHEADER* picture;
-    const unsigned char* image;
-    const unsigned char* clut;
-    uintptr_t surface_key;
-    unsigned int slot;
-    PcTim2SourceFingerprint* cached;
-
-    if ((tim == NULL) || (image_hash == NULL) || (clut_hash == NULL) || (tim->FormatId == 0))
-        return 0;
-
-    picture = (TIM2_PICTUREHEADER*)((unsigned char*)tim + 128);
-    if ((picture->HeaderSize < sizeof(TIM2_PICTUREHEADER)) ||
-        (picture->HeaderSize > picture->TotalSize) ||
-        (picture->ImageSize > picture->TotalSize - picture->HeaderSize) ||
-        (picture->ClutSize > picture->TotalSize - picture->HeaderSize - picture->ImageSize))
-        return 0;
-
-    surface_key = (uintptr_t)tim;
-    slot = (unsigned int)(((surface_key >> 4) ^ (surface_key >> 13) ^ tim->Gindex) &
-                          (PC_TIM2_FINGERPRINT_SLOTS - 1));
-    cached = &pc_tim2_fingerprints[slot];
-
-    if (cached->valid && cached->surface == tim && cached->gindex == tim->Gindex &&
-        cached->image_size == picture->ImageSize && cached->clut_size == picture->ClutSize &&
-        cached->header_size == picture->HeaderSize && cached->image_width == picture->ImageWidth &&
-        cached->image_height == picture->ImageHeight && cached->format_id == tim->FormatId &&
-        cached->image_type == picture->ImageType && cached->clut_type == picture->ClutType &&
-        cached->pict_format == picture->PictFormat)
-    {
-        *image_hash = cached->image_hash;
-        *clut_hash = cached->clut_hash;
-        return 1;
-    }
-
-    image = (const unsigned char*)picture + picture->HeaderSize;
-    clut = image + picture->ImageSize;
-    *image_hash = pc_tim2_hash_bytes(image, picture->ImageSize);
-    *clut_hash = pc_tim2_hash_bytes(clut, picture->ClutSize);
-    cached->valid = 1;
-    cached->surface = tim;
-    cached->gindex = tim->Gindex;
-    cached->image_size = picture->ImageSize;
-    cached->clut_size = picture->ClutSize;
-    cached->header_size = picture->HeaderSize;
-    cached->image_width = picture->ImageWidth;
-    cached->image_height = picture->ImageHeight;
-    cached->format_id = tim->FormatId;
-    cached->image_type = picture->ImageType;
-    cached->clut_type = picture->ClutType;
-    cached->pict_format = picture->PictFormat;
-    cached->image_hash = *image_hash;
-    cached->clut_hash = *clut_hash;
-    return 1;
-}
+#include "pc_uvtable.h"
 
 extern void* Ps2_tex_cache_buff[4];
 extern unsigned int Ps2_tex_cache_beflag[4];
@@ -110,9 +23,6 @@ extern unsigned int Ps2_tex_cache_beflag[4];
 void Ps2PcTextureSourceCacheReset(void)
 {
     unsigned int i;
-
-    memset(pc_tim2_fingerprints, 0, sizeof(pc_tim2_fingerprints));
-    memset(&pc_ps2_texture_bind_cache, 0, sizeof(pc_ps2_texture_bind_cache));
 
     /* Registration may reuse a source address for different bytes. The legacy pointer cache
      * must not report that new source as already transferred. */
@@ -128,7 +38,6 @@ extern unsigned long ulNaFogR;
 extern unsigned long ulNaFogG;
 extern unsigned long ulNaFogB;
 
-sceGsDBuffDc Db;
 void (*EorFunc)();
 void (*VsyncFunc)();
 unsigned int Ps2_vcount;
@@ -147,12 +56,7 @@ NJS_MATRIX lcmat[12];
 float mbuf[128][16];
 unsigned int palbuf[4096];
 unsigned char Ps2_tex_mem[10485760];
-PS2_OT* Ps2_OT[4096][2] __attribute__((aligned(128)));
 unsigned char Ps2_PBUFF[1835008] __attribute__((aligned(64)));
-void* Ps2_PP;
-PS2_OT Ps2_ot_list[8192];
-unsigned int Ps2_ot_list_no;
-PS2_TP_TAG Ps2_tp_tag[64] __attribute__((aligned(64)));
 PS2_TP_CACHE ps2_tp_cache[64];
 float Ps2_shadow_vec[4];
 float Ps2_shadow_fog;
@@ -160,7 +64,7 @@ int Ps2_shadow_z;
 void* Ps2_tex_cache_buff[4];
 unsigned int Ps2_tex_cache_beflag[4];
 unsigned int Ps2_tex_cache_num;
-PS2_GS_SAVE Ps2_gs_save __attribute__((aligned(64)));
+PS2_GS_SAVE Ps2_gs_save;
 NJS_TEXMEMLIST* Ps2_now_tex;
 unsigned int Ps2_now_bank;
 float Ps2AddPrimPrio;
@@ -177,9 +81,6 @@ int _nj_tex_count;*/
 
 unsigned char* Ps2_MOVIE = &Ps2_PBUFF[1179648]; 
 
-extern int ps2_vu0sub0 __attribute__((section(".vudata")));
-extern int ps2_vu1sub0 __attribute__((section(".vudata")));
-extern int ps2_vu1sub1 __attribute__((section(".vudata")));
 
 
 
@@ -187,563 +88,9 @@ extern int ps2_vu1sub1 __attribute__((section(".vudata")));
 
 
 
-
-// 99.92% matching 
-void PS2_swap()
-{
-    unsigned long *p;
-
-    p = (unsigned long*)WORKBASE;
-
-    D2_SyncTag();
-
-    *p++ = DMAend | 0xF;
-    *p++ = 0;
-
-    *p++ = SCE_GIF_SET_TAG(14, SCE_GS_TRUE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1);
-    *p++ = SCE_GIF_PACKED_AD;
-
-    *p++ = SCE_GS_SET_FRAME_2(150, 10, SCE_GS_PSMCT32, 0);
-    *p++ = SCE_GS_FRAME_2;
-
-    *p++ = 0;
-    *p++ = SCE_GS_TEXFLUSH;
-
-    *p++ = SCE_GS_SET_TEX1_2(0, 0, SCE_GS_NEAREST, SCE_GS_NEAREST, 0, 0, 0);
-    *p++ = SCE_GS_TEX1_2;
-
-    *p++ = SCE_GS_SET_PABE(0);
-    *p++ = SCE_GS_PABE;
-
-    if (MovieInfo.ExecMovieSystemFlag != 0)
-    {
-        *p++ = SCE_GS_SET_ALPHA_2(SCE_GS_ALPHA_CS, SCE_GS_ALPHA_CD, SCE_GS_ALPHA_FIX, SCE_GS_ALPHA_CD, 128);
-    }
-    else
-    {
-        *p++ = SCE_GS_SET_ALPHA_2(SCE_GS_ALPHA_CS, SCE_GS_ALPHA_CD, SCE_GS_ALPHA_FIX, SCE_GS_ALPHA_CD, 96);
-    }
-
-    *p++ = SCE_GS_ALPHA_2;
-
-    *p++ = SCE_GS_SET_TEST_2(0, SCE_GS_ALPHA_NEVER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_ALWAYS);
-    *p++ = SCE_GS_TEST_2;
-
-    *p++ = SCE_GS_SET_TEX0_2(0, 10, SCE_GS_PSMCT32, 10, 9, 1, SCE_GS_MODULATE, 0, SCE_GS_PSMCT32, 0, 0, 0);
-    *p++ = SCE_GS_TEX0_2;
-
-    *p++ = SCE_GS_SET_PRIM(SCE_GS_PRIM_SPRITE, 0, 1, 0, 1, 0, 1, 1, 0);
-    *p++ = SCE_GS_PRIM;
-
-    *p++ = SCE_GS_SET_RGBAQ(128, 128, 128, 128, 0);
-    *p++ = SCE_GS_RGBAQ;
-
-    *p++ = SCE_GS_SET_UV(8, 8);
-    *p++ = SCE_GS_UV;
-
-    *p++ = SCE_GS_SET_XYZF2(GS_X_COORD(0), GS_Y_COORD(-128), 256, 0);
-    *p++ = SCE_GS_XYZF2;
-
-    *p++ = SCE_GS_SET_UV(8 + (DISP_WIDTH * 16), 8 + (DISP_HEIGHT * 16));
-    *p++ = SCE_GS_UV;
-
-    *p++ = SCE_GS_SET_XYZF2(GS_X_COORD(SCR_WIDTH), GS_Y_COORD(352), 256, 0);
-    *p++ = SCE_GS_XYZF2;
-
-    *p++ = SCE_GS_SET_TEST_2(0, SCE_GS_ALPHA_NEVER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    *p++ = SCE_GS_TEST_2;
-    
-    loadImage((void*)0xF0000000);
-    
-    D2_SyncTag();
-    SyncPath();
-}
 
 // 99.93% matching
 extern int pcIniGetInt(const char* key, int def);
-extern void pcIniSet(const char* key, const char* value);
-
-/* Upscaling: 2D pieces drawn texel for pixel (UI panels, backgrounds) often start half a texel
- * into their image (u = 60.5). At the PS2's resolution the screen samples never fall in that
- * outer half texel; upscaled, the outermost sub-pixels do and pick up a sliver of the next image
- * on the sheet: thin lines at every tile edge. Moving such a piece's texture coordinates to the
- * texel boundary keeps the texels the PS2 shows and stops the bleeding. UV (integer) coordinates
- * only: U and V are 1/16 texel in words 0 and 1 of each vertex, x and y floats in words 8, 9. */
-static void pc_snap_uv(unsigned int* v, unsigned int num)
-{
-    int axis;
-    unsigned int i;
-
-    for (axis = 0; axis < 2; axis++)   /* U along x, V along y */
-    {
-        float tmin = 1e9f, tmax = -1e9f, smin = 1e9f, smax = -1e9f, t_at_smin = 0, off;
-        int k;
-
-        for (i = 0; i < num; i++)
-        {
-            float t = (v[(i * 12) + axis] & 0x3FFF) / 16.0f;
-            float sc = ((float*)v)[(i * 12) + 8 + axis];
-
-            if (t < tmin) tmin = t;
-            if (t > tmax) tmax = t;
-
-            if (sc < smin)
-            {
-                smin = sc;
-                t_at_smin = t;
-            }
-
-            if (sc > smax) smax = sc;
-        }
-
-        /* only texel-for-pixel pieces that are not mirrored */
-        if ((smax - smin < 1.0f) || (fabsf((tmax - tmin) - (smax - smin)) > 0.1f * (smax - smin)) || (t_at_smin != tmin))
-        {
-            continue;
-        }
-
-        off = floorf(tmin + 0.5f) - tmin;
-        k = (int)(off * 16.0f + 0.5f);
-
-        if (k <= 0)
-        {
-            continue;
-        }
-
-        for (i = 0; i < num; i++)
-        {
-            unsigned int w = v[(i * 12) + axis];
-
-            v[(i * 12) + axis] = (w & ~0x3FFFu) | (((w & 0x3FFF) + k) & 0x3FFF);
-        }
-    }
-}
-
-/* Per-edge UI UV crop, expressed in 1/16-texel units (8 = half a texel).
- * Runtime tuning writes these values to recvx.ini so the next launch keeps them. */
-static int pc_ui_uv_crop_values[4];
-static int pc_ui_uv_crop_rot90_cw_values[4];
-static int pc_ui_uv_crop_initialized;
-static const char* pc_ui_uv_crop_keys[4] = {
-    "ui_uv_crop_left", "ui_uv_crop_right", "ui_uv_crop_top", "ui_uv_crop_bottom"
-};
-static const char* pc_ui_uv_crop_rot90_cw_keys[4] = {
-    "ui_uv_crop_rot90_cw_left", "ui_uv_crop_rot90_cw_right",
-    "ui_uv_crop_rot90_cw_top", "ui_uv_crop_rot90_cw_bottom"
-};
-
-static int pc_ui_uv_crop_value(const char* key, int fallback)
-{
-    int value = pcIniGetInt(key, fallback);
-
-    if (value < -64) value = -64; /* max four texels per edge in either direction */
-    if (value > 64) value = 64;
-    return value;
-}
-
-static void pc_ui_uv_crop_init(void)
-{
-    if (!pc_ui_uv_crop_initialized)
-    {
-        /* Defaults are in 1/16-texel units. Explicit recvx.ini values override them. */
-        static const int automatic_defaults[4] = { -8, 16, -16, 16 };
-        static const int rot90_cw_defaults[4] = { 0, 8, 16, 1 };
-        int legacy = pc_ui_uv_crop_value("ui_uv_crop", -1);
-        int i;
-
-        for (i = 0; i < 4; i++)
-        {
-            int fallback = (legacy >= 0) ? legacy : automatic_defaults[i];
-            pc_ui_uv_crop_values[i] = pc_ui_uv_crop_value(pc_ui_uv_crop_keys[i], fallback);
-            pc_ui_uv_crop_rot90_cw_values[i] =
-                pc_ui_uv_crop_value(pc_ui_uv_crop_rot90_cw_keys[i], rot90_cw_defaults[i]);
-        }
-        pc_ui_uv_crop_initialized = 1;
-    }
-}
-
-static int* pc_ui_uv_crop_values_for_profile(int profile)
-{
-    return profile ? pc_ui_uv_crop_rot90_cw_values : pc_ui_uv_crop_values;
-}
-
-static const char* const* pc_ui_uv_crop_keys_for_profile(int profile)
-{
-    return profile ? pc_ui_uv_crop_rot90_cw_keys : pc_ui_uv_crop_keys;
-}
-
-static void pc_ui_uv_crop_save_edge_profile(int edge, int profile)
-{
-    char value[16];
-    int* values = pc_ui_uv_crop_values_for_profile(profile);
-    const char* const* keys = pc_ui_uv_crop_keys_for_profile(profile);
-
-    if (edge < 0 || edge >= 4)
-    {
-        return;
-    }
-
-    snprintf(value, sizeof(value), "%d", values[edge]);
-    pcIniSet(keys[edge], value);
-}
-
-static void pc_ui_uv_crop_amounts_from(const int values[4], int* left, int* right, int* top, int* bottom)
-{
-    *left = values[0];
-    *right = values[1];
-    *top = values[2];
-    *bottom = values[3];
-}
-
-static void pc_ui_uv_crop_amounts_profile(int profile, int* left, int* right, int* top, int* bottom)
-{
-    pc_ui_uv_crop_init();
-    pc_ui_uv_crop_amounts_from(pc_ui_uv_crop_values_for_profile(profile), left, right, top, bottom);
-}
-
-static void pc_ui_uv_crop_amounts(int* left, int* right, int* top, int* bottom)
-{
-    pc_ui_uv_crop_amounts_profile(0, left, right, top, bottom);
-}
-
-static void pc_ui_uv_crop_rot90_cw_amounts(int* left, int* right, int* top, int* bottom)
-{
-    pc_ui_uv_crop_amounts_profile(1, left, right, top, bottom);
-}
-
-/* Public PC-side controls used by the live keyboard tuner. Edge order: left, right, top, bottom. */
-void pcUiUvCropGet(int* left, int* right, int* top, int* bottom)
-{
-    pc_ui_uv_crop_amounts(left, right, top, bottom);
-}
-
-void pcUiUvCropRot90CWGet(int* left, int* right, int* top, int* bottom)
-{
-    pc_ui_uv_crop_rot90_cw_amounts(left, right, top, bottom);
-}
-
-static void pc_ui_uv_crop_adjust_profile(int profile, int edge, int delta)
-{
-    int value;
-    int* values;
-
-    pc_ui_uv_crop_init();
-    if (edge < 0 || edge >= 4)
-    {
-        return;
-    }
-
-    values = pc_ui_uv_crop_values_for_profile(profile);
-    value = values[edge] + delta;
-    if (value < -64) value = -64;
-    if (value > 64) value = 64;
-
-    if (value != values[edge])
-    {
-        values[edge] = value;
-        pc_ui_uv_crop_save_edge_profile(edge, profile);
-    }
-}
-
-void pcUiUvCropAdjust(int edge, int delta)
-{
-    pc_ui_uv_crop_adjust_profile(0, edge, delta);
-}
-
-void pcUiUvCropRot90CWAdjust(int edge, int delta)
-{
-    pc_ui_uv_crop_adjust_profile(1, edge, delta);
-}
-
-static void pc_ui_uv_crop_reset_profile(int profile, int edge)
-{
-    int i, first = (edge == -1) ? 0 : edge, last = (edge == -1) ? 3 : edge;
-    int* values = pc_ui_uv_crop_values_for_profile(profile);
-
-    pc_ui_uv_crop_init();
-    if (first < 0 || last >= 4)
-    {
-        return;
-    }
-
-    for (i = first; i <= last; i++)
-    {
-        values[i] = 0;
-        pc_ui_uv_crop_save_edge_profile(i, profile);
-    }
-}
-
-void pcUiUvCropReset(int edge)
-{
-    pc_ui_uv_crop_reset_profile(0, edge);
-}
-
-void pcUiUvCropRot90CWReset(int edge)
-{
-    pc_ui_uv_crop_reset_profile(1, edge);
-}
-
-/* Identify the specific clockwise quarter-turn mapping:
- * screen X follows V in reverse, while screen Y follows U forward. */
-static int pc_ui_uv_mapping_is_rot90_cw(const unsigned int* v, unsigned int num)
-{
-    int uv_axis_for_screen[2] = { -1, -1 };
-    int reversed_for_screen[2] = { 0, 0 };
-    const float* fv = (const float*)v;
-    int screen_axis;
-    unsigned int i;
-
-    if (num < 2)
-    {
-        return 0;
-    }
-
-    for (screen_axis = 0; screen_axis < 2; screen_axis++)
-    {
-        int uv_axis;
-
-        for (uv_axis = 0; uv_axis < 2; uv_axis++)
-        {
-            unsigned int tmin = 0x3FFFu, tmax = 0, t_at_smin = 0;
-            float smin = 1e9f, smax = -1e9f;
-            int reversed, valid = 1;
-
-            for (i = 0; i < num; i++)
-            {
-                unsigned int t = v[(i * 12) + uv_axis] & 0x3FFFu;
-                float sc = fv[(i * 12) + 8 + screen_axis];
-
-                if (t < tmin) tmin = t;
-                if (t > tmax) tmax = t;
-                if (sc < smin)
-                {
-                    smin = sc;
-                    t_at_smin = t;
-                }
-                if (sc > smax) smax = sc;
-            }
-
-            if (smax - smin < 1.0f || tmax <= tmin ||
-                fabsf(((float)(tmax - tmin) / 16.0f) - (smax - smin)) >
-                    0.1f * (smax - smin) ||
-                (t_at_smin != tmin && t_at_smin != tmax))
-            {
-                continue;
-            }
-
-            reversed = (t_at_smin == tmax);
-            for (i = 0; i < num; i++)
-            {
-                unsigned int t = v[(i * 12) + uv_axis] & 0x3FFFu;
-                float sc = fv[(i * 12) + 8 + screen_axis];
-
-                if ((t != tmin && t != tmax) ||
-                    (t == tmin && fabsf(sc - (reversed ? smax : smin)) > 0.01f) ||
-                    (t == tmax && fabsf(sc - (reversed ? smin : smax)) > 0.01f))
-                {
-                    valid = 0;
-                    break;
-                }
-            }
-
-            if (valid)
-            {
-                uv_axis_for_screen[screen_axis] = uv_axis;
-                reversed_for_screen[screen_axis] = reversed;
-                break;
-            }
-        }
-
-        if (uv_axis_for_screen[screen_axis] < 0)
-        {
-            return 0;
-        }
-    }
-
-    return uv_axis_for_screen[0] == 1 && reversed_for_screen[0] &&
-           uv_axis_for_screen[1] == 0 && !reversed_for_screen[1];
-}
-
-/* Apply left/right or top/bottom crop to whichever UV component actually follows that screen
- * axis. This handles normal, mirrored and 90-degree-rotated atlas mappings while keeping the
- * original safety checks for scaled, non-axis-aligned, and degenerate geometry. */
-static int pc_crop_uv_edges(unsigned int* v, unsigned int num, const int inset[4])
-{
-    int screen_axis, changed = 0;
-    unsigned int i;
-
-    if (num < 2)
-    {
-        return 0;
-    }
-
-    for (screen_axis = 0; screen_axis < 2; screen_axis++)
-    {
-        int low_inset = inset[screen_axis == 0 ? 0 : 2];
-        int high_inset = inset[screen_axis == 0 ? 1 : 3];
-        int found = 0, chosen_uv_axis = 0, chosen_reversed = 0;
-        unsigned int chosen_tmin = 0, chosen_tmax = 0;
-        float chosen_smin = 0.0f, chosen_smax = 0.0f;
-        int uv_axis;
-
-        if (low_inset == 0 && high_inset == 0)
-        {
-            continue;
-        }
-
-        /* U and V are candidates; choose the one whose UV coordinate follows X or Y. */
-        for (uv_axis = 0; uv_axis < 2; uv_axis++)
-        {
-            unsigned int tmin = 0x3FFFu, tmax = 0, t_at_smin = 0;
-            float smin = 1e9f, smax = -1e9f;
-            int reason = 0, reversed = 0, valid = 1;
-            int adjusted_tmin, adjusted_tmax;
-            unsigned int bad_index = 0, bad_t = 0;
-            float bad_sc = 0.0f;
-
-            for (i = 0; i < num; i++)
-            {
-                unsigned int t = v[(i * 12) + uv_axis] & 0x3FFFu;
-                float sc = ((float*)v)[(i * 12) + 8 + screen_axis];
-
-                if (t < tmin) tmin = t;
-                if (t > tmax) tmax = t;
-                if (sc < smin)
-                {
-                    smin = sc;
-                    t_at_smin = t;
-                }
-                if (sc > smax) smax = sc;
-            }
-
-            if (smax - smin < 1.0f)
-            {
-                reason = 1; /* degenerate screen span */
-            }
-            else if (tmax <= tmin)
-            {
-                reason = 4; /* degenerate UV range */
-            }
-            else if (fabsf(((float)(tmax - tmin) / 16.0f) - (smax - smin)) > 0.1f * (smax - smin))
-            {
-                reason = 2; /* this UV component follows the other screen axis or has a different scale */
-            }
-            else if (t_at_smin != tmin && t_at_smin != tmax)
-            {
-                reason = 3; /* orientation cannot be represented by a simple axis-aligned mapping */
-            }
-            else
-            {
-                reversed = (t_at_smin == tmax);
-
-                /* Select the safe UV range after applying insets at the low/high screen edges.
-                 * On a mirrored mapping, those screen edges correspond to the opposite UV ends. */
-                adjusted_tmin = (int)tmin + (reversed ? high_inset : low_inset);
-                adjusted_tmax = (int)tmax - (reversed ? low_inset : high_inset);
-                if (adjusted_tmin < 0 || adjusted_tmin > 0x3FFF ||
-                    adjusted_tmax < 0 || adjusted_tmax > 0x3FFF)
-                {
-                    reason = 5; /* inset would overflow or underflow UV */
-                }
-                else if (adjusted_tmin >= adjusted_tmax)
-                {
-                    reason = 6; /* requested crop would collapse the UV range */
-                }
-                else
-                {
-                    /* Validate the whole axis before changing anything. All vertices carrying
-                     * an endpoint UV must sit on its corresponding screen-space edge. */
-                    for (i = 0; i < num; i++)
-                    {
-                        unsigned int t = v[(i * 12) + uv_axis] & 0x3FFFu;
-                        float sc = ((float*)v)[(i * 12) + 8 + screen_axis];
-
-                        if (t != tmin && t != tmax)
-                        {
-                            valid = 0;
-                            reason = 7; /* UV is not on either edge */
-                        }
-                        else if (t == tmin && fabsf(sc - (reversed ? smax : smin)) > 0.01f)
-                        {
-                            valid = 0;
-                            reason = 8; /* UV endpoint does not match its screen edge */
-                        }
-                        else if (t == tmax && fabsf(sc - (reversed ? smin : smax)) > 0.01f)
-                        {
-                            valid = 0;
-                            reason = 8;
-                        }
-
-                        if (!valid)
-                        {
-                            bad_index = i;
-                            bad_t = t;
-                            bad_sc = sc;
-                            break;
-                        }
-                    }
-                }
-            }
-
-            if (reason == 0 && valid)
-            {
-                chosen_uv_axis = uv_axis;
-                chosen_reversed = reversed;
-                chosen_tmin = tmin;
-                chosen_tmax = tmax;
-                chosen_smin = smin;
-                chosen_smax = smax;
-                found = 1;
-                break;
-            }
-
-        }
-
-        if (!found)
-        {
-            continue;
-        }
-
-        /* Apply the named screen-edge inset to the matching UV component and direction. */
-        for (i = 0; i < num; i++)
-        {
-            unsigned int* word = &v[(i * 12) + chosen_uv_axis];
-            unsigned int w = *word;
-            unsigned int t = w & 0x3FFFu;
-            int adjusted = (int)t;
-
-            if (!chosen_reversed)
-            {
-                if (t == chosen_tmin)
-                {
-                    adjusted += low_inset;
-                }
-                else if (t == chosen_tmax)
-                {
-                    adjusted -= high_inset;
-                }
-            }
-            else
-            {
-                if (t == chosen_tmax)
-                {
-                    adjusted -= low_inset;
-                }
-                else if (t == chosen_tmin)
-                {
-                    adjusted += high_inset;
-                }
-            }
-
-            t = (unsigned int)adjusted;
-            *word = (w & ~0x3FFFu) | (t & 0x3FFFu);
-        }
-
-        changed++;
-    }
-
-    return changed;
-}
 
 int pcWide2DUnclipped;   /* widescreen: 2D drawn into the side areas on purpose (backgrounds) */
 int pcWide2DFullWidth;   /* widescreen: full-width 2D that covers the picture (screen filters) */
@@ -844,7 +191,7 @@ static void pc_wide_clip(unsigned int* v, unsigned int num, int uv)
  * CLAUDE-NOTE[N8]: la ruta nativa (clip_3d_on == 0) dibuja INMEDIATAMENTE en orden de llamada. El original metia el 2D en
  * el OT (Ps2AddOT, 4096 buckets por z) y lo pintaba en Ps2DrawOTag; esa prioridad se perdio. Los 2D con blend, ademas, se
  * difieren al flush (ver pc_renderer.c queue_transparent). Con clip_3d_on != 0 se cae al codigo PS2 original, que termina
- * en Ps2AddOT/loadImage (ambos inertes en PC): esos primitivos no se dibujan.
+ * en Ps2AddOT (inerte en PC): esos primitivos no se dibujan.
  * CLAUDE-NOTE[N11]: en la rama no-sprite de la ruta nativa, vertices[i].q no se inicializa (malloc sin memset). */
 /* pri de njDraw*2D (<= -1; -1 = mas cerca): la GS lo convertia con sz = a + b/pri, equivalente a un Z de vista = -pri */
 static float pcPriToViewZ(float pri)
@@ -860,7 +207,7 @@ static void pcPrimLog(const char* what, unsigned long prim, unsigned int num)
     static unsigned calls, drops;
     /* no "long long" / extern pcLog here: "long" is a 64-bit macro in game code under MSVC */
     unsigned int hi = (unsigned int)(prim >> 32), lo = (unsigned int)prim;
-    if (what == NULL) { if ((calls++ % 300) < 6) pcLog("Ps2AddPrim: prim=%08x%08x num=%u tex=%s", hi, lo, num, Ps2_now_tex ? "set" : "NULL"); }
+    if (what == NULL) { if (pcLogDebug() && (calls++ % 300) < 6) pcLog("Ps2AddPrim: prim=%08x%08x num=%u tex=%s", hi, lo, num, Ps2_now_tex ? "set" : "NULL"); }
     else if (drops++ < 40) pcLog("Ps2AddPrim DROP (%s): prim=%08x%08x num=%u", what, hi, lo, num);
 }
 
@@ -883,7 +230,7 @@ static void pcPrimDiag(const char* who, unsigned long prim, const void* dp, unsi
     if (lines++ >= 220 || dp == NULL)
         return;
     pcLog("P3D %s: prim=%08x%08x type=%u TME=%u ABE=%u FGE=%u FST=%u IIP=%u num=%u tex=%s", who,
-          (unsigned int)(prim >> 32), (unsigned int)prim, (unsigned int)((prim >> 47) & 7u), (unsigned int)((prim >> 51) & 1u),
+          (unsigned int)(prim >> 32), (unsigned int)prim, PC_PRIM_TOPOLOGY(prim), (unsigned int)((prim >> 51) & 1u),
           (unsigned int)((prim >> 53) & 1u), (unsigned int)((prim >> 52) & 1u), (unsigned int)((prim >> 55) & 1u),
           (unsigned int)((prim >> 50) & 1u), num, Ps2_now_tex ? "set" : "NULL");
     for (i = 0; i < n; i++, v += 12) {
@@ -903,30 +250,124 @@ static float pcFixedUv(float word)
     return (float)(bits & 0x3FFFu) / 16.0f;
 }
 
-void Ps2AddPrim(unsigned long prim, void* dp, unsigned int num, unsigned int clip_3d_on)
+/* Punto de muestreo de la GS. La GS evalua UV en la coordenada ENTERA del pixel (su centro esta en i, no en i+0.5); el juego lo
+ * sabe: sus piezas 2D traen UV = texel + 0.5 en el borde (40..104 px <-> u 4.5..68.5: el borde izquierdo muestrea el centro
+ * del texel 4). GL evalua en el centro del pixel (i+0.5): sin corregir, lee medio texel adelantado (mezcla de dos texels, y con
+ * un recorte de un texel entero, ya retirado). Se evalua en el mismo punto que la GS: uv' = uv(X - 0.5, Y - 0.5) = uv - 0.5 * (duv/dx + duv/dy),
+ * con el gradiente en pixeles del juego (antes del ajuste de widescreen). Vale para cualquier escala, orientacion o espejo.
+ * ui_uv_gs_sample=1 (por defecto) lo activa; 0 deja las UV tal como llegan del juego. */
+/* Filtro bilineal premultiplicado en las piezas 2D (INI ui_premul_filter: 0 no, 1 si, 2 si + mascara alfa sin filtrar (defecto)): quita los halos oscuros junto a texels alfa 0 al ampliar */
+static int pcUiPremul(void)
 {
-    unsigned long* p;           
+    static int mode = -1;
+
+    if (mode < 0)
+    {
+        mode = pcIniGetInt("ui_premul_filter", 2);
+        if (mode < 0 || mode > 2) mode = 2;   /* 0 = off, 1 = bilineal premultiplicado, 2 = ademas la mascara (alfa) del texel mas cercano */
+        pcLog("UI UV: ui_premul_filter=%d", mode);
+    }
+    return mode;
+}
+
+static int pcUiGsSample(void)
+{
+    static int mode = -1;
+
+    if (mode < 0)
+    {
+        mode = pcIniGetInt("ui_uv_gs_sample", 1) != 0;
+        pcLog("UI UV: ui_uv_gs_sample=%d ui_uv_clamp=%d", mode, pcIniGetInt("ui_uv_clamp", 1));
+    }
+    return mode;
+}
+
+/* Desplazamiento de UV (du, dv) para una pieza de n vertices; dp: 12 floats por vertice (UV en palabras 0/1, XY en 8/9) */
+static void pcUiGsSampleShift(const float* dp, unsigned int n, float* du, float* dv)
+{
+    const unsigned int* w = (const unsigned int*)dp;
+    unsigned int t;
+
+    *du = *dv = 0.0f;
+    for (t = 0; t + 2 < n; t++)
+    {
+        const float x0 = dp[(t * 12) + 8], y0 = dp[(t * 12) + 9];
+        const float x1 = dp[((t + 1) * 12) + 8] - x0, y1 = dp[((t + 1) * 12) + 9] - y0;
+        const float x2 = dp[((t + 2) * 12) + 8] - x0, y2 = dp[((t + 2) * 12) + 9] - y0;
+        const float det = x1 * y2 - x2 * y1;
+        float u1, u2, v1, v2;
+
+        if (fabsf(det) < 1e-3f)
+            continue;
+        u1 = (float)(w[((t + 1) * 12) + 0] & 0x3FFFu) / 16.0f - (float)(w[(t * 12) + 0] & 0x3FFFu) / 16.0f;
+        u2 = (float)(w[((t + 2) * 12) + 0] & 0x3FFFu) / 16.0f - (float)(w[(t * 12) + 0] & 0x3FFFu) / 16.0f;
+        v1 = (float)(w[((t + 1) * 12) + 1] & 0x3FFFu) / 16.0f - (float)(w[(t * 12) + 1] & 0x3FFFu) / 16.0f;
+        v2 = (float)(w[((t + 2) * 12) + 1] & 0x3FFFu) / 16.0f - (float)(w[(t * 12) + 1] & 0x3FFFu) / 16.0f;
+        *du = -0.5f * (((u1 * y2 - u2 * y1) + (u2 * x1 - u1 * x2)) / det);
+        *dv = -0.5f * (((v1 * y2 - v2 * y1) + (v2 * x1 - v1 * x2)) / det);
+        return;
+    }
+}
+
+/* Pieza 2D cruda para el volcado/tabla de UV (pc_uvtable.h): lo que llega del juego, antes de cualquier ajuste de UV o de pantalla ancha.
+ * Los sprites (topologia 6) solo usan sus dos primeras esquinas. Devuelve 0 si la pieza no se puede describir. */
+static int pcUiPieceFromPrim(PcUiPiece* p, unsigned long prim, const void* dp, unsigned int num)
+{
+    const float* f = (const float*)dp;
+    const unsigned int* w = (const unsigned int*)dp;
+    float tw = 1.0f, th = 1.0f;
+    unsigned int i, n = num;
+    TIM2_PICTUREHEADER_EX* ext;
+
+    if ((Ps2_now_tex == NULL) || (n < 1) || (n > PC_UIPIECE_MAX))
+        return 0;
+    ext = (TIM2_PICTUREHEADER_EX*)(Ps2_now_tex->texinfo.texsurface.pSurface);
+    if (ext == NULL)
+        return 0;
+    pcRendererCurrentTextureSize(&tw, &th);
+    p->gindex = (unsigned int)ext->Gindex;
+    p->tex_w = (int)(tw + 0.5f);
+    p->tex_h = (int)(th + 0.5f);
+    p->topology = (int)PC_PRIM_TOPOLOGY(prim);
+    p->fst = (prim & PC_PRIM_FST) != 0;
+    if (p->topology == PC_PRIM_SPRITE)
+    {
+        if (n < 2)
+            return 0;
+        n = 2;
+    }
+    p->n = (int)n;
+    for (i = 0; i < n; i++, f += 12, w += 12)
+    {
+        p->x16[i] = (int)floorf((f[8] - 1728.0f) * 16.0f + 0.5f);
+        p->y16[i] = (int)floorf((f[9] - 1808.0f) * 16.0f + 0.5f);
+        if (p->fst)
+        {
+            p->u16[i] = (int)(w[0] & 0x3FFFu);
+            p->v16[i] = (int)(w[1] & 0x3FFFu);
+        }
+        else
+        {
+            p->u16[i] = (int)floorf(f[0] * tw * 16.0f + 0.5f);
+            p->v16[i] = (int)floorf(f[1] * th * 16.0f + 0.5f);
+        }
+    }
+    return 1;
+}
+
+void Ps2AddPrim2D(unsigned long prim, void* dp, unsigned int num)
+{
+    PcUiPiece ui_piece;
+    int ui_piece_valid = 0;
     unsigned int i;             
-    unsigned int clip_flag;     
-    unsigned int sc_flag;       
-    unsigned int out_clip_flag; 
-    unsigned int st_clip_flag;  
-    unsigned int nf_flag;       
-    float z;                    
-    float invz;                 
-    float sz;                   
     float x;                   
     float y;                    
     float wide_2d = 1.0f;
     static unsigned int wide_buf[64 * 12];
 
     pcPrimLog(NULL, prim, num);
-    clip_flag = 0; 
-    sc_flag = 0;
-    st_clip_flag = 0x8000;
-    nf_flag = 0; 
     
-    if ((prim & 0x8000000000000))
+    if ((prim & PC_PRIM_TME))
     { 
         if (Ps2_now_tex == NULL) 
         { 
@@ -934,12 +375,12 @@ void Ps2AddPrim(unsigned long prim, void* dp, unsigned int num, unsigned int cli
             return;
         }
         
-        if (((prim & 0x20000000000000)) && (Ps2_use_pt_flag != 0)) 
+        if (((prim & PC_PRIM_ABE)) && (Ps2_use_pt_flag != 0)) 
         { 
-            prim &= ~0x20000000000000; 
+            prim &= ~PC_PRIM_ABE; 
         }
         
-        if ((!(prim & 0x20000000000000)) && (((TIM2_PICTUREHEADER_EX*)(Ps2_now_tex->texinfo.texsurface.pSurface))->TpFlag != 0)) 
+        if ((!(prim & PC_PRIM_ABE)) && (((TIM2_PICTUREHEADER_EX*)(Ps2_now_tex->texinfo.texsurface.pSurface))->TpFlag != 0)) 
         { 
             Ps2_tex_load_tp_cancel = 1; 
             
@@ -949,36 +390,13 @@ void Ps2AddPrim(unsigned long prim, void* dp, unsigned int num, unsigned int cli
         }
     } 
     
-    if ((clip_3d_on == 0) && (prim & 0x8000000000000) && (prim & 0x80000000000000) && (num <= 64))
+    if ((prim & PC_PRIM_TME) && pcUiUvWanted())
+        ui_piece_valid = pcUiPieceFromPrim(&ui_piece, prim, dp, num);
+
+    if ((prim & PC_PRIM_TME) && (prim & PC_PRIM_FST) && (num <= 64))
     {
         memcpy(wide_buf, dp, num * 48);
         dp = wide_buf;
-        pc_snap_uv((unsigned int*)wide_buf, num);
-
-        {
-            static int crop_logged;
-            int crop[4], crop_rot90_cw[4];
-            int is_rot90_cw;
-
-            pc_ui_uv_crop_amounts(&crop[0], &crop[1], &crop[2], &crop[3]);
-            pc_ui_uv_crop_rot90_cw_amounts(&crop_rot90_cw[0], &crop_rot90_cw[1],
-                                           &crop_rot90_cw[2], &crop_rot90_cw[3]);
-            is_rot90_cw = pc_ui_uv_mapping_is_rot90_cw((const unsigned int*)wide_buf, num);
-            if (is_rot90_cw)
-            {
-                memcpy(crop, crop_rot90_cw, sizeof(crop));
-            }
-
-            if ((crop[0] || crop[1] || crop[2] || crop[3]) &&
-                pc_crop_uv_edges((unsigned int*)wide_buf, num, crop) > 0 && !crop_logged)
-            {
-                pcLog("UI UV edge crop active profile=%s (1/16 texel units): left=%d right=%d top=%d bottom=%d",
-                      is_rot90_cw ? "rot90_cw" : "standard",
-                      crop[0], crop[1], crop[2], crop[3]);
-                crop_logged = 1;
-            }
-        }
-
         if (pcWide2DTrimRight)
         {
             unsigned int i2, umax = 0;
@@ -999,7 +417,6 @@ void Ps2AddPrim(unsigned long prim, void* dp, unsigned int num, unsigned int cli
      * that cover the whole width stay full width when they are untextured (fades, flashes) or
      * translucent full screen overlays (room darkness filters); opaque full screen pictures
      * (logos, title) are 4:3 art and get pillarboxed like the rest. */
-    if (clip_3d_on == 0)
     {
         extern float pcVideoWideScale(void);
 
@@ -1028,8 +445,8 @@ void Ps2AddPrim(unsigned long prim, void* dp, unsigned int num, unsigned int cli
             }
             else if ((x0 <= 1728.0f + 1.0f) && (x1 >= 2368.0f - 1.0f) && !pcWide2DKeep43)
             {
-                if (pcWide2DFullWidth || !(prim & 0x8000000000000) ||
-                    ((prim & 0x20000000000000) && (y0 <= 1808.0f + 1.0f) && (y1 >= 2288.0f - 1.0f)))
+                if (pcWide2DFullWidth || !(prim & PC_PRIM_TME) ||
+                    ((prim & PC_PRIM_ABE) && (y0 <= 1808.0f + 1.0f) && (y1 >= 2288.0f - 1.0f)))
                 {
                     wide_2d = 1.0f;
                 }
@@ -1060,7 +477,7 @@ void Ps2AddPrim(unsigned long prim, void* dp, unsigned int num, unsigned int cli
                         dp = wide_buf;
                     }
 
-                    pc_wide_clip((unsigned int*)wide_buf, num, (prim & 0x80000000000000) != 0);
+                    pc_wide_clip((unsigned int*)wide_buf, num, (prim & PC_PRIM_FST) != 0);
                 }
             }
         }
@@ -1068,20 +485,26 @@ void Ps2AddPrim(unsigned long prim, void* dp, unsigned int num, unsigned int cli
 
     /* Native 2D path: consume Ninja's screen-space vertices directly. No VU1 packet,
        GIF tag, scratchpad DMA, GS register write or GS ordering-table submission. */
-    if (clip_3d_on == 0)
     {
         PcNativeVertex* vertices;
         PcNativeVertex sprite[6];
         PcNativeDrawState state;
-        unsigned int topology = (unsigned int)((prim >> 47) & 7u);
+        unsigned int topology = PC_PRIM_TOPOLOGY(prim);
         unsigned int i;
-        int textured = (prim & 0x8000000000000ULL) != 0;
-        int transparent = (prim & 0x20000000000000ULL) != 0;
-        int use_uv = (prim & 0x80000000000000ULL) != 0;
+        int textured = (prim & PC_PRIM_TME) != 0;
+        int transparent = (prim & PC_PRIM_ABE) != 0;
+        int use_uv = (prim & PC_PRIM_FST) != 0;
         int count = (int)num;
         int owned = 0;
+        int sprite_expanded = 0;
+        int ui_table_hit = 0;
+        int ui_edge_mask = 0;   /* bordes UV sin acotar (fila E de la tabla): la pieza vecina continua el arte */
         float texture_width = 1.0f, texture_height = 1.0f;
-        float use_last_pri = ((const float*)dp)[(size_t)(count > 0 ? count - 1 : 0) * 12u + 10u];
+        /* njDrawLine2D pasa n+1 entradas: la ultima nunca se escribe (pila sin inicializar, en el mapa XY=0 y pri=0), y daba una clave de OT
+         * basura que mandaba la rejilla del mapa DESPUES del oscurecido del zoom (la repintaba sin atenuar). En lineas la clave sale
+         * del ultimo vertice real (count - 2). */
+        const int key_vertex = (((topology == 1u) || (topology == 2u)) && (count >= 2)) ? (count - 2) : (count > 0 ? count - 1 : 0);
+        float use_last_pri = ((const float*)dp)[(size_t)key_vertex * 12u + 10u];
 
         pcPrimDiag("Ps2AddPrim(2D)", prim, dp, num);
         if (count < 1 || count > 16384)
@@ -1143,6 +566,7 @@ void Ps2AddPrim(unsigned long prim, void* dp, unsigned int num, unsigned int cli
             vertices = sprite;
             count = 6;
             topology = 3u;
+            sprite_expanded = 1;
         }
         else
         {
@@ -1193,8 +617,139 @@ void Ps2AddPrim(unsigned long prim, void* dp, unsigned int num, unsigned int cli
         state.alpha_test = 1;
         state.alpha_ref = 0.004f;
         state.linear_filter = 1;
+        state.ui_premul_filter = pcUiPremul();
         state.screen_space = 1;
         state.cull_backfaces = 0;
+        if (textured && use_uv && pcUiGsSample() && count > 0)
+        {
+            float du, dv;
+            int k;
+
+            if (sprite_expanded)   /* sprite ya expandido a dos triangulos: dp trae solo 2 vertices */
+            {
+                const float* sa = (const float*)dp;
+                const float sx = sa[12 + 8] - sa[8], sy = sa[12 + 9] - sa[9];
+                const float su = pcFixedUv(sa[12]) - pcFixedUv(sa[0]), sv = pcFixedUv(sa[13]) - pcFixedUv(sa[1]);
+
+                du = (fabsf(sx) >= 1e-3f) ? -0.5f * su / sx : 0.0f;
+                dv = (fabsf(sy) >= 1e-3f) ? -0.5f * sv / sy : 0.0f;
+            }
+            else
+            {
+                pcUiGsSampleShift((const float*)dp, num, &du, &dv);
+            }
+            for (k = 0; k < count; k++)
+            {
+                vertices[k].u += du;
+                vertices[k].v += dv;
+            }
+        }
+        if (ui_piece_valid && state.textured && count > 0)
+        {
+            /* Volcado (rafaga F8) y tabla de correcciones: la pieza se identifica por su geometria cruda (pc_uvtable.h). */
+            float def_uv[2 * PC_UIPIECE_MAX], tab_uv[2 * PC_UIPIECE_MAX];
+            const float* chk = (const float*)dp;
+            int j, unchanged = 1;
+
+            for (j = 0; j < ui_piece.n; j++)
+            {
+                const int vi = sprite_expanded ? (j ? 2 : 0) : j;   /* sprite expandido: esquina 0 -> vertice 0, esquina 2 -> vertice 2 */
+                def_uv[2 * j] = vertices[vi].u;
+                def_uv[2 * j + 1] = vertices[vi].v;
+            }
+            pcUiUvCapture(&ui_piece, def_uv);
+            /* una pieza recortada por el ajuste de pantalla ancha ya no es la medida: se deja como esta */
+            for (j = 0; j < ui_piece.n && unchanged; j++)
+            {
+                if (((int)floorf((chk[j * 12 + 8] - 1728.0f) * 16.0f + 0.5f) != ui_piece.x16[j]) ||
+                    ((int)floorf((chk[j * 12 + 9] - 1808.0f) * 16.0f + 0.5f) != ui_piece.y16[j]))
+                    unchanged = 0;
+            }
+            if (unchanged && pcUiUvTableLookup(&ui_piece, tab_uv))
+            {
+                if (sprite_expanded)
+                {
+                    static const unsigned char corner_map[6] = { 0, 1, 2, 0, 2, 3 };
+                    for (j = 0; j < 6; j++)
+                    {
+                        const int c = corner_map[j];   /* 0:(u0,v0) 1:(u1,v0) 2:(u1,v1) 3:(u0,v1) */
+                        vertices[j].u = tab_uv[(c == 1 || c == 2) ? 2 : 0];
+                        vertices[j].v = tab_uv[(c == 2 || c == 3) ? 3 : 1];
+                    }
+                }
+                else
+                {
+                    for (j = 0; j < count; j++)
+                    {
+                        vertices[j].u = tab_uv[2 * j];
+                        vertices[j].v = tab_uv[2 * j + 1];
+                    }
+                }
+                ui_table_hit = 1;
+            }
+            if (unchanged)
+                ui_edge_mask = pcUiUvEdgeMask(&ui_piece);
+        }
+        if (state.textured && count > 0)
+        {
+            /* Piezas 2D cortadas de un atlas. Ampliadas, el filtrado en su borde mezclaria la pieza vecina: solo pueden muestrear sus
+             * propios texels, desde medio texel dentro de su rectangulo UV (lo que hacia el renderer GS de pc-port). Se hace con
+             * ui_uv_clamp (1 por defecto) y siempre con las piezas de la tabla de UV.
+             * Ademas ninguna pieza muestrea fuera de la textura: varias (la tira de pelicula del menu de opciones, el texto lateral del
+             * menu de estado) llegan a u = 513 en una textura de 512 y GL las envolvia (REPEAT) hacia el borde opuesto del atlas; la GS
+             * las dejaba en el ultimo texel (CLAMP). Sobrepasar el borde por poco (2 texels como mucho) es un CLAMP, no un REPEAT. */
+            static int uv_clamp_mode = -1;
+            float u0 = vertices[0].u, v0 = vertices[0].v, u1 = u0, v1 = v0;
+            const float tw = texture_width, th = texture_height;
+            int k, inset, past_edge;
+
+            if (uv_clamp_mode < 0)
+                uv_clamp_mode = pcIniGetInt("ui_uv_clamp", 1);
+            for (k = 1; k < count; k++)
+            {
+                if (vertices[k].u < u0) u0 = vertices[k].u;
+                if (vertices[k].u > u1) u1 = vertices[k].u;
+                if (vertices[k].v < v0) v0 = vertices[k].v;
+                if (vertices[k].v > v1) v1 = vertices[k].v;
+            }
+            past_edge = ((u1 > tw + 0.01f) && (u1 <= tw + 2.0f)) || ((v1 > th + 0.01f) && (v1 <= th + 2.0f)) ||
+                        ((u0 < -0.01f) && (u0 >= -2.0f)) || ((v0 < -0.01f) && (v0 >= -2.0f));
+            inset = (uv_clamp_mode != 0) || ui_table_hit;
+            if (inset || past_edge)
+            {
+                if (inset)
+                {
+                    /* un borde abierto (mascara E) no se acota: el filtro bilineal mezcla con el texel vecino, que es el que
+                     * muestra la pieza contigua (sin escalon duro en la costura a escala > 1x) */
+                    if (u1 - u0 >= 1.0f)
+                    {
+                        if (!(ui_edge_mask & 1)) u0 += 0.5f;
+                        if (!(ui_edge_mask & 4)) u1 -= 0.5f;
+                    }
+                    else { u0 = u1 = (u0 + u1) * 0.5f; }
+                    if (v1 - v0 >= 1.0f)
+                    {
+                        if (!(ui_edge_mask & 2)) v0 += 0.5f;
+                        if (!(ui_edge_mask & 8)) v1 -= 0.5f;
+                    }
+                    else { v0 = v1 = (v0 + v1) * 0.5f; }
+                }
+                if (tw > 1.0f && th > 1.0f)
+                {
+                    if (u0 < 0.5f) u0 = 0.5f;
+                    if (u0 > tw - 0.5f) u0 = tw - 0.5f;
+                    if (u1 < 0.5f) u1 = 0.5f;
+                    if (u1 > tw - 0.5f) u1 = tw - 0.5f;
+                    if (v0 < 0.5f) v0 = 0.5f;
+                    if (v0 > th - 0.5f) v0 = th - 0.5f;
+                    if (v1 < 0.5f) v1 = 0.5f;
+                    if (v1 > th - 0.5f) v1 = th - 0.5f;
+                }
+                state.uv_clamp = 1;
+                state.uv_clamp_rect[0] = u0; state.uv_clamp_rect[1] = v0;
+                state.uv_clamp_rect[2] = u1; state.uv_clamp_rect[3] = v1;
+            }
+        }
         {
             /* Ps2AddOT usa el sz del ultimo vertice como clave del OT */
             float zv = pcPriToViewZ(use_last_pri);
@@ -1232,145 +787,8 @@ void Ps2AddPrim(unsigned long prim, void* dp, unsigned int num, unsigned int cli
             free(vertices);
         return;
     }
-    
-    p = (unsigned long*)WORKBASE; 
-    
-    D2_SyncTag(); 
-    
-    *p++ = DMAend | ((num * 3) + 3); 
-    *p++ = 0; 
-    
-    *p++ = SCE_GIF_SET_TAG(1, 0, 0, 0, 0, 1); 
-    *p++ = SCE_GIF_PACKED_AD; 
-    
-    if ((prim & 0x20000000000000)) 
-    { 
-        *p++ = Ps2_gs_save.TEST = SCE_GS_SET_TEST(1, 6, 0, 0, 0, 0, 1, 2); 
-    }
-    else
-    { 
-        *p++ = Ps2_gs_save.TEST = SCE_GS_SET_TEST(1, 6, 0, 0, 0, 0, 1, 2); 
-    }
-    
-    *p++ = SCE_GS_TEST_1; 
-    *p++ = SCE_GIF_SET_TAG(prim, 1, 1, 0, 0, 3) | num; // should be SCE_GIF_SET_TAG(num, ...) - maybe it's a custom macro and not the official one?
-    
-    if ((prim & 0x80000000000000)) 
-    {
-        *p++ = SCE_GS_UV << (0 * 4) | SCE_GS_RGBAQ << (1 * 4) | SCE_GS_XYZF2 << (2 * 4); 
-    } 
-    else 
-    { 
-        *p++ = SCE_GS_ST << (0 * 4) | SCE_GS_RGBAQ << (1 * 4) | SCE_GS_XYZF2 << (2 * 4); 
-    }
-    
-    for (i = 0; i < num; i++) 
-    { 
-        clip_flag >>= 1; 
-        nf_flag >>= 1; 
-        
-        ((u_long128*)p)[0] = ((u_long128*)dp)[0]; 
-        
-        out_clip_flag = ((UNKNOWN*)p)->unkC; 
-        
-        invz = ((float*)p)[2]; 
-        
-        ((u_long128*)p)[1] = ((u_long128*)dp)[1]; 
-        ((u_long128*)p)[2] = ((u_long128*)dp)[2]; 
-        
-        if (wide_2d < 1.0f)
-        {
-            ((float*)p)[8] = 2048.0f + ((((float*)p)[8] - 2048.0f) * wide_2d);
-        }
-        x = ((float*)p)[8]; 
-        y = ((float*)p)[9]; 
-            
-        sc_flag >>= 4;
-
-        if (((x < 0) || (x > 4095.0f)) || ((y < 0) || (y > 4095.0f))) 
-        { 
-            clip_flag |= 0x4;
-        }
-
-        z = ((float*)p)[3] = ((UNKNOWN*)(p + 4))->unk8;
-        
-        if ((z < 1.0f) || (z > 65535.0f)) 
-        { 
-            clip_flag |= 0x4;
-            nf_flag |= 0x4; 
-        }
-        
-        if (clip_3d_on != 0)
-        { 
-            sz = (-Ps2_zbuff_b * invz) - Ps2_zbuff_a; 
-            
-            if (sz < 0) 
-            {
-                sz = 0;
-            }
-            
-            if (sz > 65534.0f) 
-            {
-                sz = 65534.0f; 
-            }
-            
-            ((UNKNOWN*)(p + 4))->unk8 = sz; 
-        } 
-        else 
-        { 
-            sz = Ps2_zbuff_a + (Ps2_zbuff_b / z); 
-            
-            if (sz < 0) 
-            {
-                sz = 0; 
-            }
-            
-            if (sz > 65534.0f) 
-            {
-                sz = 65534.0f; 
-            }
-               
-            ((UNKNOWN*)(p + 4))->unk8 = sz; 
-        } 
-        
-        sceVu0FTOI4Vector((void*)(p + 4), (void*)(p + 4)); 
-        
-        if (clip_flag != 0) 
-        { 
-            ((UNKNOWN*)(p + 4))->unkC |= 0x8000;
-        }
-        
-        ((UNKNOWN*)(p + 4))->unkC |= out_clip_flag; 
-        
-        st_clip_flag &= ((UNKNOWN*)(p + 4))->unkC; 
-        
-        if (clip_3d_on == 0) 
-        { 
-            ((UNKNOWN*)(p + 4))->unkC &= ~0x8000;
-        }
-        
-        p = (unsigned long*)((int)p + 48); 
-        dp = (unsigned long*)((int)dp + 48);
-    } 
-    
-    if ((prim & 0x20000000000000)) 
-    { 
-        Ps2AddOT((void*)WORKBASE, num, sz, prim); 
-    } 
-    else
-    { 
-        SyncPath(); 
-        
-        loadImage((void*)0xF0000000); 
-    }
-} 
-
-// 100% matching!
-/* CLAUDE-NOTE[N8]: ver nota en Ps2AddPrim sobre el orden de pintado perdido. */
-void Ps2AddPrim2D(unsigned long prim, void* dp, unsigned int num)
-{
-    Ps2AddPrim(prim, dp, num, 0);
 }
+
 
 /* Etapa final del pipeline 3D (Ps2AddPrim3D*): lo que la GS recibia tras el empaquetador VU0.
  *
@@ -1391,12 +809,19 @@ typedef struct {
     int shadow_mask;        /* contexto 2 (volumen de sombra): sin prueba de alfa ni niebla, siempre inmediato */
     PcOtPolicy ot;
     float ot_z;             /* PC_OT_FIXED */
-} PcPrim3D;
+} PcPrim3DMode;
 
-#define PC_GIF_PRIM_TME 0x0008000000000000ULL
-#define PC_GIF_PRIM_FGE 0x0010000000000000ULL
-#define PC_GIF_PRIM_ABE 0x0020000000000000ULL
-#define PC_GIF_PRIM_FST 0x0080000000000000ULL
+/* Constructor con nombre: evita inicializadores posicionales (el orden de los campos ya no importa a quien llama). */
+static PcPrim3DMode pcPrim3DModeMake(int floating_color, int shadow_mask, PcOtPolicy ot, float ot_z)
+{
+    PcPrim3DMode m;
+    m.floating_color = floating_color;
+    m.shadow_mask = shadow_mask;
+    m.ot = ot;
+    m.ot_z = ot_z;
+    return m;
+}
+
 
 /* Ps2AddOT: con Ps2_ice_flag las texturas de hielo se ordenan con Z >> 12 en lugar de Z >> 4. */
 static int pcOtCoarse(void)
@@ -1481,14 +906,14 @@ static float pcFtoi0Sat(float x)
 /* Cola final: vertices ya en pantalla (+ kick y Z de la GS por vertice) -> renderer nativo.
  * La usan el empaquetador del EE (pcSubmitPrepared3D) y pcSubmitStrip3D. */
 static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices, const unsigned char* kick, const float* gs_z,
-                             unsigned int count, const PcPrim3D* mode, float average_z, float tex_width, float tex_height,
+                             unsigned int count, const PcPrim3DMode* mode, float average_z, float tex_width, float tex_height,
                              unsigned int texture, int screen_space)
 {
     PcNativeVertex* assembled;
     PcNativeDrawState state;
-    unsigned int i, n, topology = (unsigned int)((prim >> 47) & 7u);
-    int textured = (prim & PC_GIF_PRIM_TME) != 0;
-    int blend = (prim & PC_GIF_PRIM_ABE) != 0;
+    unsigned int i, n, topology = PC_PRIM_TOPOLOGY(prim);
+    int textured = (prim & PC_PRIM_TME) != 0;
+    int blend = (prim & PC_PRIM_ABE) != 0;
 
     assembled = (PcNativeVertex*)pcScratch(0, (size_t)count * 3u * sizeof(*assembled));
     if (assembled == NULL)
@@ -1512,9 +937,9 @@ static void pcSubmitVertices(unsigned long prim, const PcNativeVertex* vertices,
         state.zbuff_a = Ps2_zbuff_a;
         state.zbuff_b = Ps2_zbuff_b;
     }
-    state.fog = !mode->shadow_mask && (prim & PC_GIF_PRIM_FGE) != 0;
+    state.fog = !mode->shadow_mask && (prim & PC_PRIM_FGE) != 0;
     /* espacio 1: el fragmento divide S/Q a mano; espacio 2 (homogeneo): la GPU ya interpola UV con correccion de perspectiva */
-    state.texture_perspective = (screen_space == 1 || screen_space == 4) && (prim & PC_GIF_PRIM_FST) == 0;
+    state.texture_perspective = (screen_space == 1 || screen_space == 4) && (prim & PC_PRIM_FST) == 0;
     state.cull_backfaces = 0;
     if (blend && !state.immediate) {
         state.ot_z_valid = 1;
@@ -1562,9 +987,9 @@ done:
     return;
 }
 
-static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned int count, const PcPrim3D* mode);
+static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned int count, const PcPrim3DMode* mode);
 
-static void pcSubmitPrepared3D(unsigned long prim, const void* data, unsigned int count, const PcPrim3D* mode)
+static void pcSubmitPrepared3D(unsigned long prim, const void* data, unsigned int count, const PcPrim3DMode* mode)
 {
     const float* source = (const float*)data;
     uint32_t* packed;
@@ -1573,7 +998,7 @@ static void pcSubmitPrepared3D(unsigned long prim, const void* data, unsigned in
     float* gs_z;
     unsigned int i;
     float tex_width = 1.0f, tex_height = 1.0f, average_z;
-    int textured = (prim & PC_GIF_PRIM_TME) != 0;
+    int textured = (prim & PC_PRIM_TME) != 0;
     unsigned int texture = pcRendererCurrentTexture();
 
     if (source == NULL || count < 1 || count > 16384)
@@ -1582,7 +1007,7 @@ static void pcSubmitPrepared3D(unsigned long prim, const void* data, unsigned in
         return;
     /* Conversion en el vertex shader. Los sprites (topologia 6) siguen aqui: copian Z/color/niebla del segundo
      * vertice y la Q del primero, y con vertices crudos la Z sale de la Q. */
-    if (((prim >> 47) & 7u) != 6u) {
+    if (PC_PRIM_TOPOLOGY(prim) != 6u) {
         pcSubmitPrepared3DGpu(prim, data, count, mode);
         return;
     }
@@ -1669,7 +1094,7 @@ static void pcStrips3DRecord(int kind, int gpu, double convert_ms, double submit
  * entre 0 y 65534, color y niebla FTOI0 saturados, S,T en texels. En la CPU quedan solo lo que decide el CPU de verdad: el kick
  * (filtro de recorte ADC de 6 bits) y, solo con ABE, la Z media del OT. El color entero (floating_color=0) se pasa como float
  * 0..255 (mascara 0xFF) para no depender de que la GPU conserve patrones de bits denormales. */
-static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned int count, const PcPrim3D* mode)
+static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned int count, const PcPrim3DMode* mode)
 {
     const float* s = (const float*)data;
     PcNativeVertex* vertices;
@@ -1677,13 +1102,13 @@ static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned
     float* gs_z;
     unsigned int i, clip_hist = 0, texture = pcRendererCurrentTexture();
     float tex_width = 1.0f, tex_height = 1.0f, zsum = 0.0f;
-    const int blend = (prim & PC_GIF_PRIM_ABE) != 0;
+    const int blend = (prim & PC_PRIM_ABE) != 0;
     const int profile = pcGameProfileEnabled();
     double t_start = profile ? pcGameProfileNowMs() : 0.0, t_conv = 0.0;
 
     if (s == NULL || count < 1 || count > 16384)
         return;
-    if ((prim & PC_GIF_PRIM_TME) && texture == 0)
+    if ((prim & PC_PRIM_TME) && texture == 0)
         return;
 
     vertices = (PcNativeVertex*)pcScratch(2, (size_t)count * sizeof(*vertices));
@@ -1738,7 +1163,7 @@ static void pcSubmitPrepared3DGpu(unsigned long prim, const void* data, unsigned
     if (profile) pcStrips3DRecord(1, 1, t_conv - t_start, pcGameProfileNowMs() - t_conv, count);
 }
 
-static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int count, const PcPrim3D* mode)
+static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int count, const PcPrim3DMode* mode)
 {
     const float* rec = (const float*)data;
     PcNativeVertex* vertices;
@@ -1749,14 +1174,14 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
     unsigned int clip_hist = 0;
     /* Sprite (topologia 6): la GS usa Z/color/niebla del SEGUNDO vertice y la Q del primero para dos esquinas; el vertex shader
      * saca Z de la Q del vertice, asi que no puede expresar eso. Ese caso sigue por la conversion de la CPU (mismo resultado). */
-    const int gpu = ((prim >> 47) & 7u) != 6u;
-    const int need_z = !gpu || (prim & PC_GIF_PRIM_ABE) != 0;   /* en GPU, la Z entera solo hace falta en CPU para ordenar el OT */
+    const int gpu = PC_PRIM_TOPOLOGY(prim) != 6u;
+    const int need_z = !gpu || (prim & PC_PRIM_ABE) != 0;   /* en GPU, la Z entera solo hace falta en CPU para ordenar el OT */
     const int profile = pcGameProfileEnabled();
     double t_start = profile ? pcGameProfileNowMs() : 0.0, t_conv = 0.0;
 
     if (rec == NULL || count < 3 || count > 16384)
         return;
-    if ((prim & PC_GIF_PRIM_TME) && texture == 0)
+    if ((prim & PC_PRIM_TME) && texture == 0)
         return;
 
     vertices = (PcNativeVertex*)pcScratch(2, (size_t)count * sizeof(*vertices));
@@ -1768,7 +1193,7 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
     pcRendererCurrentTextureSize(&tex_width, &tex_height);
     {
         static unsigned int strips;
-        if (strips++ < 3 || strips % 20000 == 0)
+        if (pcLogDebug() && (strips++ < 3 || strips % 20000 == 0))
             pcLog("tiras 3D nativas (homogeneas): #%u n=%u prim=0x%x q0=%.5f xy0=(%.1f,%.1f)", strips, count,
                   (unsigned)(prim >> 47), rec[2], rec[8], rec[9]);
     }
@@ -1863,37 +1288,25 @@ done:
 
 void Ps2AddPrim3D(unsigned long prim, void* dp, unsigned int num)
 {
-    unsigned long* p;             
     TIM2_PICTUREHEADER_EX* timp;  
-    unsigned int clip_flag;    // needs use   
-    unsigned int clut_flag;    // needs use
-    unsigned int st_clip_flag; // needs use
-    float zsum;                  
-    float zbuff_ab_vec[4] = { 0 }; 
-    static const float clip_vec[4] = { 2048.0f, 2048.0f, 0, 2047.0f };  
-    static const float near_far_vec[4] = { 1.0f, 65534.0f, 0, 0 };
-    static const float zclip_ab_vec[4] = { 0.062501907f, 0, -2048.0625f, 0 };
     
-    zbuff_ab_vec[0] = -Ps2_zbuff_b;
-    zbuff_ab_vec[2] = -Ps2_zbuff_a;
-    zbuff_ab_vec[3] = *(float*)&num;  
     
-    if ((prim & 0x8000000000000)) 
+    if ((prim & PC_PRIM_TME)) 
     {
         if (Ps2_now_tex == NULL) 
         {
             return;
         }
 
-        if ((prim & 0x20000000000000)) 
+        if ((prim & PC_PRIM_ABE)) 
         {
             if (Ps2_use_pt_flag != 0)
             {
-                prim &= ~SCE_GIF_SET_TAG(0, 0, 0, SCE_GS_SET_PRIM(0, 0, 0, 0, 1, 0, 0, 0, 0), 0, 0);
+                prim &= ~PC_PRIM_ABE;
             }
         }
         
-        if (!(prim & 0x20000000000000)) 
+        if (!(prim & PC_PRIM_ABE)) 
         {
             timp = (TIM2_PICTUREHEADER_EX*)Ps2_now_tex->texinfo.texsurface.pSurface;
             
@@ -1909,79 +1322,35 @@ void Ps2AddPrim3D(unsigned long prim, void* dp, unsigned int num)
     } 
 
     {
-        PcPrim3D mode = { 0, 0, PC_OT_AVERAGE, 0.0f };
+        PcPrim3DMode mode = pcPrim3DModeMake(0, 0, PC_OT_AVERAGE, 0.0f);
         pcPrimDiag("Ps2AddPrim3D", prim, dp, num);
         pcSubmitPrepared3D(prim, dp, num, &mode);
         return;
     }
-
-    p = (unsigned long*)WORKBASE;
-    
-    D2_SyncTag();
-
-    *p++ = ((num * 3) + 3) | 0x70000000;
-    *p++ = 0;
-    
-    *p++ = SCE_GIF_SET_TAG(1, 0, SCE_GIF_PACKED, 0, 0, 1);
-    *p++ = SCE_GIF_PACKED_AD;
-    
-    *p++ = Ps2_gs_save.TEST = SCE_GS_SET_TEST_1(1, SCE_GS_ALPHA_GREATER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    *p++ = SCE_GS_TEST_1;
-    
-    *p++ = (SCE_GIF_SET_TAG(0, 1, SCE_GIF_REGLIST, 0, 0, 3) | prim) | num;
-    *p++ = GIF_REGLIST(SCE_GS_ST, SCE_GS_RGBAQ, SCE_GS_XYZF2);
-    
-    pcPs2Prim3DCore(dp, p, num, 0);
-
-    if ((prim & 0x20000000000000)) 
-    {
-        Ps2AddOT((void*)0x70000000, num, ((float*)p)[(12 * num) + 3], prim);
-    }
-    else 
-    {
-        SyncPath();
-        
-        loadImage((void*)0xF0000000); 
-    }
-    
-l_002CBF9C:
-    return;
 }
 
 // 100% matching!
 void Ps2AddPrim3DEx(unsigned long prim, void* dp, unsigned int num)
 {
-    unsigned long* p;             
     TIM2_PICTUREHEADER_EX* timp;  
-    unsigned int clip_flag;    // needs use   
-    unsigned int clut_flag;    // needs use
-    unsigned int st_clip_flag; // needs use
-    float zsum;                  
-    float zbuff_ab_vec[4] = { 0 }; 
-    static const float clip_vec[4] = { 2048.0f, 2048.0f, 0, 2047.0f };  
-    static const float near_far_vec[4] = { 1.0f, 65534.0f, 0, 0 };
-    static const float zclip_ab_vec[4] = { 0.062501907f, 0, -2048.0625f, 0 };
     
-    zbuff_ab_vec[0] = -Ps2_zbuff_b;
-    zbuff_ab_vec[2] = -Ps2_zbuff_a;
-    zbuff_ab_vec[3] = *(float*)&num;  
     
-    if ((prim & 0x8000000000000)) 
+    if ((prim & PC_PRIM_TME)) 
     {
         if (Ps2_now_tex == NULL) 
         {
             return;
         }
 
-        if ((prim & 0x20000000000000)) 
+        if ((prim & PC_PRIM_ABE)) 
         {
             if (Ps2_use_pt_flag != 0)
             {
-                prim &= ~SCE_GIF_SET_TAG(0, 0, 0, SCE_GS_SET_PRIM(0, 0, 0, 0, 1, 0, 0, 0, 0), 0, 0);
+                prim &= ~PC_PRIM_ABE;
             }
         }
         
-        if (!(prim & 0x20000000000000)) 
+        if (!(prim & PC_PRIM_ABE)) 
         {
             timp = (TIM2_PICTUREHEADER_EX*)Ps2_now_tex->texinfo.texsurface.pSurface;
             
@@ -1997,78 +1366,34 @@ void Ps2AddPrim3DEx(unsigned long prim, void* dp, unsigned int num)
     } 
 
     {
-        PcPrim3D mode = { 1, 0, PC_OT_AVERAGE, 0.0f };
+        PcPrim3DMode mode = pcPrim3DModeMake(1, 0, PC_OT_AVERAGE, 0.0f);
         pcSubmitStrip3D(prim, dp, num, &mode);
         return;
     }
-
-    p = (unsigned long*)WORKBASE;
-    
-    D2_SyncTag();
-
-    *p++ = ((num * 3) + 3) | 0x70000000;
-    *p++ = 0;
-    
-    *p++ = SCE_GIF_SET_TAG(1, 0, SCE_GIF_PACKED, 0, 0, 1);
-    *p++ = SCE_GIF_PACKED_AD;
-    
-    *p++ = Ps2_gs_save.TEST = SCE_GS_SET_TEST_1(1, SCE_GS_ALPHA_GREATER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    *p++ = SCE_GS_TEST_1;
-    
-    *p++ = (SCE_GIF_SET_TAG(0, 1, SCE_GIF_REGLIST, 0, 0, 3) | prim) | num;
-    *p++ = GIF_REGLIST(SCE_GS_ST, SCE_GS_RGBAQ, SCE_GS_XYZF2);
-    
-    pcPs2Prim3DCore(dp, p, num, 1);
-
-    if ((prim & 0x20000000000000)) 
-    {
-        Ps2AddOT((void*)0x70000000, num, ((float*)p)[(12 * num) + 3], prim);
-    }
-    else 
-    {
-        SyncPath();
-        
-        loadImage((void*)0xF0000000); 
-    }
-    
-l_002CC2B0:
-    return;
 }
 
 // 100% matching!
 void Ps2AddPrim3DEx1P(unsigned long prim, void* dp, unsigned int num)
 {
-    unsigned long* p;             
     TIM2_PICTUREHEADER_EX* timp;  
-    unsigned int clip_flag;    // needs use   
-    unsigned int clut_flag;    // needs use
-    unsigned int st_clip_flag; // needs use
-    float zsum;                  
-    float zbuff_ab_vec[4] = { 0 }; 
-    static const float clip_vec[4] = { 2048.0f, 2048.0f, 0, 2047.0f };  
-    static const float near_far_vec[4] = { 1.0f, 65534.0f, 0, 0 };
-    static const float zclip_ab_vec[4] = { 0.062501907f, 0, -2048.0625f, 0 };
     
-    zbuff_ab_vec[0] = -Ps2_zbuff_b;
-    zbuff_ab_vec[2] = -Ps2_zbuff_a;
-    zbuff_ab_vec[3] = *(float*)&num;  
     
-    if ((prim & 0x8000000000000)) 
+    if ((prim & PC_PRIM_TME)) 
     {
         if (Ps2_now_tex == NULL) 
         {
             return;
         }
 
-        if ((prim & 0x20000000000000)) 
+        if ((prim & PC_PRIM_ABE)) 
         {
             if (Ps2_use_pt_flag != 0)
             {
-                prim &= ~SCE_GIF_SET_TAG(0, 0, 0, SCE_GS_SET_PRIM(0, 0, 0, 0, 1, 0, 0, 0, 0), 0, 0);
+                prim &= ~PC_PRIM_ABE;
             }
         } 
         
-        if (!(prim & 0x20000000000000)) 
+        if (!(prim & PC_PRIM_ABE)) 
         {
             timp = (TIM2_PICTUREHEADER_EX*)Ps2_now_tex->texinfo.texsurface.pSurface;
             
@@ -2092,409 +1417,33 @@ void Ps2AddPrim3DEx1P(unsigned long prim, void* dp, unsigned int num)
     } 
 
     {
-        PcPrim3D mode = { 1, 0, (Ps2_albinoid_flag == 0) ? PC_OT_FIXED : PC_OT_IMMEDIATE, Ps2AddPrimPrio };
+        PcPrim3DMode mode = pcPrim3DModeMake(1, 0, (Ps2_albinoid_flag == 0) ? PC_OT_FIXED : PC_OT_IMMEDIATE, Ps2AddPrimPrio);
         pcSubmitStrip3D(prim, dp, num, &mode);
         return;
     }
-
-    p = (unsigned long*)WORKBASE;
-    
-    D2_SyncTag();
-
-    *p++ = ((num * 3) + 3) | 0x70000000;
-    *p++ = 0;
-    
-    *p++ = SCE_GIF_SET_TAG(1, 0, SCE_GIF_PACKED, 0, 0, 1);
-    *p++ = SCE_GIF_PACKED_AD;
-    
-    *p++ = Ps2_gs_save.TEST = SCE_GS_SET_TEST_1(1, SCE_GS_ALPHA_GREATER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    *p++ = SCE_GS_TEST_1;
-    
-    *p++ = (SCE_GIF_SET_TAG(0, 1, SCE_GIF_REGLIST, 0, 0, 3) | prim) | num;
-    *p++ = GIF_REGLIST(SCE_GS_ST, SCE_GS_RGBAQ, SCE_GS_XYZF2);
-    
-    pcPs2Prim3DCore(dp, p, num, 1);
-
-    if ((Ps2_albinoid_flag == 0) && ((prim & 0x20000000000000))) 
-    {
-        Ps2AddOT((void*)0x70000000, num, Ps2AddPrimPrio, prim);
-    }
-    else 
-    {
-        SyncPath();
-        
-        loadImage((void*)0xF0000000); 
-    }
-    
-l_002CC600:
-    return;
 }
 
 // 100% matching!
 void Ps2AddPrim3DMod(unsigned long prim, void* dp, unsigned int num)
 {
-    unsigned long* p;             
-    unsigned int clip_flag;      
-    unsigned int st_clip_flag;    
-    float zsum;                   
-    float zbuff_ab_vec[4] = { 0 }; 
-    static const float clip_vec[4] = { 2048.0f, 2048.0f, 0, 2047.0f };  
-    static const float near_far_vec[4] = { 1.0f, 65534.0f, 0, 0 };
-    static const float zclip_ab_vec[4] = { 0.062501907f, 0, -2048.0625f, 0 };
     
-    zbuff_ab_vec[0] = -Ps2_zbuff_b;
-    zbuff_ab_vec[2] = -Ps2_zbuff_a;
-    zbuff_ab_vec[3] = *(float*)&num;  
     
     {
-        PcPrim3D mode = { 1, 1, PC_OT_IMMEDIATE, 0.0f };
+        PcPrim3DMode mode = pcPrim3DModeMake(1, 1, PC_OT_IMMEDIATE, 0.0f);
         pcPrimDiag("Ps2AddPrim3DMod", prim, dp, num);
         pcSubmitPrepared3D(prim, dp, num, &mode);
         return;
     }
-
-    p = (unsigned long*)WORKBASE;
-    
-    D2_SyncTag();
-    
-    *p++ = ((num * 3) + 3) | 0x70000000;
-    *p++ = 0;
-    
-    *p++ = SCE_GIF_SET_TAG(1, 0, SCE_GIF_PACKED, 0, 0, 1);
-    *p++ = SCE_GIF_PACKED_AD;
-    
-    *p++ = SCE_GS_SET_TEST_2(0, 0, 0, 0, 0, 0, 1, 2);
-    *p++ = SCE_GS_TEST_2;
-    
-    prim |= SCE_GIF_SET_TAG(0, 0, 0, SCE_GS_SET_PRIM(0, 0, 0, 0, 0, 0, 0, 1, 0), 0, 0);
-    
-    *p++ = (SCE_GIF_SET_TAG(0, 1, SCE_GIF_REGLIST, 0, 0, 3) | prim) | num;
-    *p++ = GIF_REGLIST(SCE_GS_ST, SCE_GS_RGBAQ, SCE_GS_XYZF2);
-    
-    pcPs2Prim3DCore(dp, p, num, 1);
-
-    SyncPath();
-    
-    loadImage((void*)0xF0000000); 
-    
-l_002CC82C:
-    return;
 }
-
-// 100% matching! 
-void Ps2ClearOT()
-{
-    int i;
-
-    Ps2_ot_list->tp = NULL;
-    
-    Ps2_ot_list_no = 0;
-    
-    Ps2_PP = (void*)Ps2_PBUFF;
-    
-    for (i = 0; i < 4096; i++) 
-    {
-        *(unsigned long*)&Ps2_OT[i][0] = 0;
-    } 
-}
-
-// 100% matching!
-void Ps2AddOT(void* p, unsigned int num, float z, unsigned long prim)
-{
-    unsigned int i; 
-    unsigned int size; 
-    register unsigned int otz = 0; 
-    unsigned int id; 
-
-    if (Ps2_ice_flag != 0)
-    { 
-        id = Ps2_now_tex->globalIndex & 0xFFFFF; 
-        
-        if (((id >= 26510) && (id <= 26614)) || (id == 107170)) 
-        { 
-            otz = (unsigned int)(int)z;
-            /* (mfc1) */
-            
-            otz >>= 12;
-        } 
-        else 
-        { 
-            otz = (unsigned int)(int)z;
-            /* (mfc1) */
-            
-            otz >>= 4;
-        }
-    } 
-    else 
-    { 
-        otz = (unsigned int)(int)z;
-        /* (mfc1) */
-        
-        otz >>= 4; 
-    }
-        
-    if (otz > 4095) 
-    {
-        otz = 4095; 
-    }
-        
-    if (Ps2_OT[otz][0] != NULL) 
-    { 
-        Ps2_OT[otz][1]->op = (void*)&Ps2_ot_list[Ps2_ot_list_no]; 
-        
-        Ps2_OT[otz][1] = &Ps2_ot_list[Ps2_ot_list_no]; 
-        
-        Ps2_OT[otz][1]->op = NULL; 
-    } 
-    else 
-    { 
-        Ps2_OT[otz][0] = Ps2_OT[otz][1] = &Ps2_ot_list[Ps2_ot_list_no]; 
-        
-        Ps2_OT[otz][1]->op = NULL; 
-    }
-        
-    if ((prim & 0x8000000000000)) 
-    { 
-        Ps2_ot_list[Ps2_ot_list_no].tp = Ps2_now_tex; 
-        Ps2_ot_list[Ps2_ot_list_no].bank = Ps2_now_bank; 
-    }
-    else 
-    { 
-        Ps2_ot_list[Ps2_ot_list_no].tp = (void*)-1; 
-    }
-        
-    Ps2_ot_list[Ps2_ot_list_no].p = Ps2_PP; 
-    
-    Ps2_ot_list[Ps2_ot_list_no].TEX0 = Ps2_gs_save.TEX0 & 0xE0F8001FFFFFC000; 
-    Ps2_ot_list[Ps2_ot_list_no].TEX0_NEXT = Ps2_gs_save.TEX0_NEXT & 0xE0F8001FFFFFC000; 
-    
-    Ps2_ot_list[Ps2_ot_list_no].ALPHA = Ps2_gs_save.ALPHA; 
-    
-    num = (num * 3) + 1; 
-    
-    (char*)Ps2_PP += 16; 
-        
-    *((long*)Ps2_PP)++ = DMAnext | ((*(long*)p) & 0xFFFFFFF); 
-    *((long*)Ps2_PP)++ = 0; 
-    
-    *((long*)Ps2_PP)++ = SCE_GIF_SET_TAG(1, 0, 0, 0, 0, 1); 
-    *((long*)Ps2_PP)++ = SCE_GIF_PACKED_AD; 
-    
-    *((long*)Ps2_PP)++ = Ps2_gs_save.ALPHA; 
-    *((long*)Ps2_PP)++ = SCE_GS_ALPHA_1; 
-    
-    (char*)p += 48; 
-    
-    for (i = 0; i < num; i++) 
-    { 
-        *((u_long128*)Ps2_PP)++ = *((u_long128*)p)++; 
-    } 
-    
-    Ps2_ot_list_no++; 
-} 
 
 // 100% matching! 
 /* CLAUDE-NOTE[N8]: en PC esto ya NO recorre el OT; solo vacia la cola de transparencias. El orden de pintado por prioridad
- * (otz) que implementaba Ps2DrawOTagSub no existe. Ademas ya no envuelve el dibujo con Ps2ZbuffOff()/Ps2ZbuffOn(). */
+ * (otz) que implementaba el antiguo Ps2DrawOTagSub (retirado) no existe. Ademas ya no envuelve el dibujo con Ps2ZbuffOff()/Ps2ZbuffOn(). */
 void Ps2DrawOTag()
 {
     pcRendererFlushTransparent();
     Ps2_current_texbreak = 1;
 }
-
-// 98.96% matching
-int Ps2DrawOTagSub(int start_no)
-{ 
-    int i; 
-    int j; 
-    PS2_OT* p; 
-    PS2_OT* old_p; 
-    int save_alpha[3]; 
-    TIM2_PICTUREHEADER_EX* timp; 
-    unsigned int tex_cache_num; 
-    PS2_OT *temp; // not from the debugging symbols 
-    unsigned int t_flag;
-    unsigned int p_flag; 
-    unsigned int t_no; 
-    unsigned int np_no; 
-    unsigned int tex_addr;
-    unsigned int clt_addr;
-    unsigned int exit_no; 
-    void* start_addr;
-    
-    old_p = NULL;
-    
-    t_no = 0; 
-    np_no = 0;
-    
-    tex_cache_num = 0; 
-    
-    tex_addr = 0x2F80; 
-    clt_addr = 0x2E44;
-    
-    exit_no = 4096; 
-    
-    for (i = 0; i < 64; i++) 
-    { 
-        memset(&ps2_tp_cache[i], 0, 16);
-    } 
-    
-    for (i = start_no; i < 4096; i++) 
-    { 
-        for (p = Ps2_OT[i][0]; p != NULL; ) 
-        { 
-            if (old_p != NULL) 
-            { 
-                ((long*)old_p->p)[2] |= ((unsigned long)p->p & 0x7FFFFFFF) << 32; /* PC: full address */
-            }
-            else
-            { 
-                start_addr = p->p; 
-            }
-            
-            p_flag = 0; 
-            t_flag = 0; 
-            
-            if (p->tp == NULL)
-            {
-                return 4096;
-            }
-            
-            if ((int)p->tp != -1) 
-            { 
-                if (tex_cache_num >= 64) 
-                { 
-                    printf("Ps2DrawOTag ERROR!\n");
-                    
-                    exit(0); 
-                }
-
-                timp = (TIM2_PICTUREHEADER_EX*)p->tp->texinfo.texsurface.pSurface; 
-                
-                if (timp != NULL) 
-                { 
-                    for (j = 0; j < tex_cache_num; j++) 
-                    { 
-                        if (ps2_tp_cache[j].tp == p->tp->texinfo.texsurface.pSurface) 
-                        { 
-                            t_flag = 1; 
-                            
-                            np_no = j;
-                            
-                            if (ps2_tp_cache[j].bank == p->bank) 
-                            { 
-                                p_flag = 1;
-                                
-                                t_no = j; 
-                            }
-                        }
-                    } 
-                    
-                    if (t_flag != 0)
-                    { 
-                        if (p_flag == 0) 
-                        { 
-                            ps2_tp_cache[tex_cache_num].tex_addr = ps2_tp_cache[np_no].tex_addr; 
-                            ps2_tp_cache[tex_cache_num].clt_addr = ps2_tp_cache[np_no].clt_addr; 
-                        } 
-                        else 
-                        { 
-                            ((long*)p->p)[0] = DMAref | 0x4 | ((long)&Ps2_tp_tag[t_no] << 32); 
-                            ((long*)p->p)[1] = 0; 
-                            
-                            goto loop_end; 
-                        }
-                    } 
-                    else if ((tex_addr + (timp->ImageSize >> 8)) >= 0x3F80) 
-                    { 
-                        exit_no = i; 
-                        
-                        Ps2_OT[i][0] = p; 
-                        
-                        goto block; 
-                    } 
-                    else 
-                    {
-                        Send_Tim2_dataEx(timp, (int)tex_addr, (int)clt_addr); 
-                        
-                        timp->TpFlag = 1; 
-                        
-                        ps2_tp_cache[tex_cache_num].tex_addr = tex_addr; 
-                        ps2_tp_cache[tex_cache_num].clt_addr = clt_addr; 
-                        
-                        tex_addr += timp->ImageSize >> 8; 
-                        clt_addr += 8; 
-                    }
-                    
-                    ps2_tp_cache[tex_cache_num].tp = timp; 
-                    ps2_tp_cache[tex_cache_num].bank = p->bank; 
-                    
-                    Ps2_tp_tag[tex_cache_num].GIF_TAG[0] = SCE_GIF_SET_TAG(3, SCE_GS_FALSE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1); 
-                    Ps2_tp_tag[tex_cache_num].GIF_TAG[1] = SCE_GIF_PACKED_AD; 
-                    
-                    if ((timp->PictFormat >= 5) && (timp->PictFormat < 9)) 
-                    { 
-                        Ps2_tp_tag[tex_cache_num].TEX0 = p->TEX0 | SCE_GS_SET_TEX0_1(ps2_tp_cache[tex_cache_num].tex_addr, 0, SCE_GS_PSMCT32, 0, 0, 0, SCE_GS_MODULATE, ((p->bank & 0x30) >> 2) + 0x3FF0, SCE_GS_PSMCT32, 0, 0, 2); 
-                        Ps2_tp_tag[tex_cache_num].TEX0_TAG = SCE_GS_TEX0_1; 
-                        Ps2_tp_tag[tex_cache_num].TEX0_NEXT = p->TEX0_NEXT | SCE_GS_SET_TEX0_1(ps2_tp_cache[tex_cache_num].tex_addr, 0, SCE_GS_PSMCT32, 0, 0, 0, SCE_GS_MODULATE, ((p->bank & 0x30) >> 2) + 0x3FF0, SCE_GS_PSMCT32, 0, p->bank & 0xF, 0);
-                        Ps2_tp_tag[tex_cache_num].TEX0_NEXT_TAG = SCE_GS_TEX0_1;
-                    } 
-                    else 
-                    { 
-                        Ps2_tp_tag[tex_cache_num].TEX0 = p->TEX0 | SCE_GS_SET_TEX0_1(ps2_tp_cache[tex_cache_num].tex_addr, 0, SCE_GS_PSMCT32, 0, 0, 1, SCE_GS_MODULATE, ps2_tp_cache[tex_cache_num].clt_addr, SCE_GS_PSMCT32, 0, 0, 2); 
-                        Ps2_tp_tag[tex_cache_num].TEX0_TAG = SCE_GS_TEX0_1; 
-                        Ps2_tp_tag[tex_cache_num].TEX0_NEXT = p->TEX0_NEXT | SCE_GS_SET_TEX0_1(ps2_tp_cache[tex_cache_num].tex_addr, 0, SCE_GS_PSMCT32, 0, 0, 1, SCE_GS_MODULATE, ps2_tp_cache[tex_cache_num].clt_addr, SCE_GS_PSMCT32, 0, 0, 2); 
-                        Ps2_tp_tag[tex_cache_num].TEX0_NEXT_TAG = SCE_GS_TEX0_1; 
-                    }
-
-                    Ps2_tp_tag[tex_cache_num].CLAMP = SCE_GS_SET_CLAMP_1(SCE_GS_CLAMP, SCE_GS_CLAMP, 255, 0, 255, 0); 
-                    Ps2_tp_tag[tex_cache_num].CLAMP_TAG = SCE_GS_CLAMP_1; 
-                    
-                    ((long*)p->p)[0] = DMAref | 0x4 | ((long)&Ps2_tp_tag[tex_cache_num] << 32); 
-                    ((long*)p->p)[1] = 0; 
-                    
-                    tex_cache_num++; 
-                }
-            } 
-            else 
-            { 
-                ((long*)p->p)[0] = DMAref | 0x4 | ((long)&Ps2_tp_tag[t_no] << 32); 
-                ((long*)p->p)[1] = 0; 
-            }
-            
-        loop_end:
-            old_p = p; 
-            p = (PS2_OT*)p->op; 
-        } 
-    } 
-
-    if (old_p != NULL) 
-    { 
-    block:
-        ((long*)old_p->p)[2] = (((long*)(temp = old_p)->p)[2] & 0xFFFFFFF) | 0x70000000; 
-        ((long*)old_p->p)[8] = ((long*)old_p->p)[8] | 0x8000; 
-        
-        
-        save_alpha[0] = Ps2_gs_save.mode_bk[0]; 
-        save_alpha[1] = Ps2_gs_save.mode_bk[1]; 
-        save_alpha[2] = Ps2_gs_save.set_last; 
-        
-        FlushCache(0); 
-        
-        SyncPath();
-        
-        loadImage(start_addr); /* PC: full address */
-        
-        SyncPath(); 
-        
-        njColorBlendingMode(save_alpha[2] ^ 1, save_alpha[save_alpha[2] ^ 1]); 
-        njColorBlendingMode(save_alpha[2], save_alpha[save_alpha[2]]); 
-        
-        return exit_no; 
-    }
-    
-    return 4096; 
-} 
 
 // 100% matching!
 unsigned int Ps2BitCount(register unsigned int value)
@@ -2553,159 +1502,6 @@ int Ps2GlobalIndexTexLoad(unsigned int index)
     return 0;
 }
 
-static int Ps2EnsureTextureImage(NJS_TEXMEMLIST* addr, TIM2_PICTUREHEADER_EX* timp,
-                                  int asset_cache_eligible, int asset_cache_hit
-                                  , int profile_texture, double* profile_send_ms,
-                                  unsigned int* profile_send_calls, double* clut_only_ms,
-                                  int* image_upload_skipped
-)
-{
-    unsigned int i;
-    unsigned int cache_flag = 1;
-    double profile_send_t0 = 0.0;
-
-    if (Ps2_current_texbreak != 0) 
-    {
-        for (i = 0; i < 4; i++) 
-        {
-            Ps2_tex_cache_buff[i] = NULL;
-            
-            Ps2_tex_cache_beflag[i] = 0;
-        }
-
-        Ps2_current_texbreak = 0;
-
-        goto label;
-    }
-    
-    if (timp == Ps2_tex_cache_buff[0])
-    {
-        cache_flag = 0;
-        /* Another material can overwrite shared CLUT VRAM while this image plane remains cached. */
-        if (asset_cache_eligible && asset_cache_hit)
-            goto label;
-    } 
-    else if ((Ps2_tex_load_tp_cancel == 0) && (timp->TpFlag != 0)) 
-    {
-        cache_flag = 0;
-    } 
-    else 
-    {
-label:
-        Ps2_tex_cache_buff[0] = addr->texinfo.texsurface.pSurface;
-        
-        if ((PS2_Render_tex_sub_flag == 0) || ((timp->PictFormat >= 5) && (timp->PictFormat <= 8)) || ((timp->ImageType == 4) || (timp->ImageType == 5)))
-        {
-            int clut_only_ok = 0;
-            if (asset_cache_hit)
-            {
-                double clut_only_start = profile_texture ? pcGameProfileNowMs() : 0.0;
-
-                if (profile_texture)
-                    pcGameProfileSetTextureUploadScope(1);
-                clut_only_ok = (Send_Tim2_dataExClutOnly(Ps2_tex_cache_buff[0], 190 * 64, 254 * 64) == 0);
-                if (profile_texture)
-                {
-                    pcGameProfileSetTextureUploadScope(0);
-                    *clut_only_ms += pcGameProfileNowMs() - clut_only_start;
-                }
-
-                if (clut_only_ok)
-                    *image_upload_skipped = 1;
-            }
-
-            if (!clut_only_ok)
-            {
-                if (profile_texture)
-                {
-                    profile_send_t0 = pcGameProfileNowMs();
-                    pcGameProfileSetTextureUploadScope(1);
-                }
-                Send_Tim2_dataEx(Ps2_tex_cache_buff[0], 190 * 64, 254 * 64);
-                if (profile_texture)
-                {
-                    pcGameProfileSetTextureUploadScope(0);
-                    *profile_send_ms += pcGameProfileNowMs() - profile_send_t0;
-                    (*profile_send_calls)++;
-                }
-            }
-        }
-    }
-
-    return cache_flag;
-}
-
-static void Ps2BindTextureState(NJS_TEXMEMLIST* addr, TIM2_PICTUREHEADER_EX* timp,
-                                  unsigned int psm, unsigned int tbw,
-                                  unsigned int tw, unsigned int th)
-{
-    unsigned long* p;
-    unsigned int temp;
-
-    p = (unsigned long*)WORKBASE;
-
-    D2_SyncTag();
-
-    *p++ = DMAend | 0x7;
-    *p++ = 0;
-
-    *p++ = SCE_GS_SET_TEX0_1(6, 2, SCE_GS_PSMCT32, 0, 0, 0, SCE_GS_MODULATE, 0, SCE_GS_PSMCT32, 0, 16, 0);
-    *p++ = 0xEEEEEE;
-
-    *p++ = 0;
-    *p++ = SCE_GS_TEXFLUSH;
-
-    temp = 190;
-
-    if ((timp->PictFormat >= 5) && (timp->PictFormat <= 8)) 
-    {
-        Ps2_now_bank = addr->bank;
-     
-        *p++ = Ps2_gs_save.TEX0 = SCE_GS_SET_TEX0_1(temp * 64, tbw, SCE_GS_PSMT8, tw, th, 1, SCE_GS_MODULATE, ((addr->bank & 0x30) / 4) + 16368, SCE_GS_PSMCT32, 0, 0, 2);
-        *p++ = SCE_GS_TEX0_1;
-
-        *p++ = Ps2_gs_save.TEX0_NEXT = SCE_GS_SET_TEX0_1(temp * 64, tbw, psm, tw, th, 1, SCE_GS_MODULATE, ((addr->bank & 0x30) / 4) + 16368, SCE_GS_PSMCT32, 0, addr->bank & 0xF, 0);
-        *p++ = SCE_GS_TEX0_1;
-    } 
-    else if (psm != 0) 
-    {
-        *p++ = Ps2_gs_save.TEX0 = SCE_GS_SET_TEX0_1(temp * 64, tbw, psm, tw, th, 1, SCE_GS_MODULATE, 254 * 64, SCE_GS_PSMCT32, 0, 0, 2);
-        *p++ = SCE_GS_TEX0_1;
-
-        *p++ = Ps2_gs_save.TEX0_NEXT = SCE_GS_SET_TEX0_1(temp * 64, tbw, psm, tw, th, 1, SCE_GS_MODULATE, 254 * 64, SCE_GS_PSMCT32, 0, 0, 2);
-        *p++ = SCE_GS_TEX0_1;
-    } 
-    else if (PS2_Render_tex_sub_flag == 0)
-    {
-        *p++ = Ps2_gs_save.TEX0 = SCE_GS_SET_TEX0_1(temp * 64, tbw, psm, tw, th, 0, SCE_GS_MODULATE, 254 * 64, SCE_GS_PSMCT32, 0, 0, 2);
-        *p++ = SCE_GS_TEX0_1;
-
-        *p++ = Ps2_gs_save.TEX0_NEXT = SCE_GS_SET_TEX0_1(temp * 64, tbw, psm, tw, th, 0, SCE_GS_MODULATE, 254 * 64, SCE_GS_PSMCT32, 0, 0, 2);
-        *p++ = SCE_GS_TEX0_1;
-    } 
-    else 
-    {
-        *p++ = Ps2_gs_save.TEX0 = SCE_GS_SET_TEX0_1((temp * 64) + (48 * 64), 4, SCE_GS_PSMCT32, 8, 8, 0, SCE_GS_MODULATE, 0, SCE_GS_PSMCT32, 0, 0, 0);
-        *p++ = SCE_GS_TEX0_1;
-
-        *p++ = Ps2_gs_save.TEX0_NEXT = SCE_GS_SET_TEX0_1((temp * 64) + (48 * 64), 4, SCE_GS_PSMCT32, 8, 8, 0, SCE_GS_MODULATE, 0, SCE_GS_PSMCT32, 0, 0, 0);
-        *p++ = SCE_GS_TEX0_1;
-
-        PS2_Render_tex_sub_flag = 0;
-    }
-
-    *p++ = Ps2_gs_save.TEX1 = SCE_GS_SET_TEX1_1(0, 0, SCE_GS_LINEAR, SCE_GS_LINEAR, 0, 0, 0);
-    *p++ = SCE_GS_TEX1_1;
-
-    *p++ = Ps2_gs_save.CLAMP = SCE_GS_SET_CLAMP_1(timp->ClampFlag, SCE_GS_REPEAT, 255, 0, 255, 0);
-    *p++ = SCE_GS_CLAMP_1;
-
-    *p++ = Ps2_gs_save.TEST = SCE_GS_SET_TEST_1(1, SCE_GS_ALPHA_GREATER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    *p++ = SCE_GS_TEST_1;
-
-    loadImage((void*)0xF0000000);
-}
-
 // 97.17% matching
 int Ps2TexLoad(NJS_TEXMEMLIST* addr)
 {
@@ -2720,7 +1516,7 @@ int Ps2TexLoad(NJS_TEXMEMLIST* addr)
     Ps2_now_bank = addr->bank;
     {
         /* Con el flag de render-tex activo, una textura RGB32 (no paletizada y no PictFormat 5..8) se sustituye por la copia
-         * de pantalla y el flag se consume (rama final de Ps2BindTextureState). */
+         * de pantalla y el flag se consume (rama final del antiguo bind de textura). */
         const TIM2_PICTUREHEADER_EX* timp = (const TIM2_PICTUREHEADER_EX*)addr->texinfo.texsurface.pSurface;
         if (PS2_Render_tex_sub_flag != 0 && timp != NULL &&
             !((timp->PictFormat >= 5) && (timp->PictFormat <= 8)) && timp->ImageType != 4 && timp->ImageType != 5)
@@ -2740,20 +1536,6 @@ void Ps2SetFogColor()
     extern unsigned int ulNaFogState;
     pcRendererSetGlobalFog(ulNaFogState != 0, fNaFogR, fNaFogG, fNaFogB);
     return;
-	D2_SyncTag();
-    
-    ((u_long*)WORKBASE)[0] = DMAend | 0x2;
-    ((u_long*)WORKBASE)[1] = 0;
-    
-    ((u_long*)WORKBASE)[2] = SCE_GIF_SET_TAG(1, SCE_GS_TRUE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1);
-    ((u_long*)WORKBASE)[3] = SCE_GIF_PACKED_AD;
-    
-    ((u_long*)WORKBASE)[4] = Ps2_gs_save.FOGCOL = SCE_GS_SET_RGBAQ(ulNaFogR, ulNaFogG, ulNaFogB, 0, 0);
-    ((u_long*)WORKBASE)[5] = SCE_GS_FOGCOL;
-    
-    loadImage((void*)0xF0000000); 
-    
-    D2_SyncTag();
 }
 
 // 100% matching!
@@ -2762,20 +1544,6 @@ void Ps2SetFogColorSys(unsigned int r, unsigned int g, unsigned int b)
     extern unsigned int ulNaFogState;
     pcRendererSetGlobalFog(ulNaFogState != 0, r / 255.0f, g / 255.0f, b / 255.0f);
     return;
-    D2_SyncTag();
-    
-    ((u_long*)WORKBASE)[0] = DMAend | 0x2;
-    ((u_long*)WORKBASE)[1] = 0;
-    
-    ((u_long*)WORKBASE)[2] = SCE_GIF_SET_TAG(1, SCE_GS_TRUE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1);
-    ((u_long*)WORKBASE)[3] = SCE_GIF_PACKED_AD;
-    
-    ((u_long*)WORKBASE)[4] = Ps2_gs_save.FOGCOL = SCE_GS_SET_RGBAQ(r, g, b, 0, 0);
-    ((u_long*)WORKBASE)[5] = SCE_GS_FOGCOL;
-    
-    loadImage((void*)0xF0000000); 
-    
-    D2_SyncTag();
 }
 
 // 100% matching!
@@ -2824,7 +1592,7 @@ int Ps2CheckTextureAlpha(void* pp)
 {
     unsigned int *cp;  
     unsigned int num;  
-    unsigned int flag; 
+    unsigned int flag = 0;  /* unknown colour type */
     unsigned int temp; // not from the debugging symbols
     TIM2_PICTUREHEADER_EX* temp2; // not from the debugging symbols
 
@@ -2846,12 +1614,12 @@ int Ps2CheckTextureAlpha(void* pp)
         case 0:                                     
             flag = 0x8000;
             
-            printf("ARGB1555\n", temp2->OrgColorType);
+            PC_DEBUG_PRINTF("ARGB1555\n", temp2->OrgColorType);
             break;
         case 1:                                    
             flag = 0x8000;
             
-            printf("RGB565\n", temp2->OrgColorType);
+            PC_DEBUG_PRINTF("RGB565\n", temp2->OrgColorType);
             break;
         case 2:                                    
             flag = 0x8000;
@@ -2859,14 +1627,14 @@ int Ps2CheckTextureAlpha(void* pp)
             Ps2Alpha4to8(cp, num);
             Ps2AlphaIsHalf(cp, num);
             
-            printf("ARGB4444\n");
+            PC_DEBUG_PRINTF("ARGB4444\n");
             break;
         case 6:                                  
             flag = 0x8000;
             
             Ps2AlphaIsHalf(cp, num);
             
-            printf("ARGB8888\n");
+            PC_DEBUG_PRINTF("ARGB8888\n");
             break;
         default:                                   
             printf("ERROR ERROR ERROR ERROR ERROR %04x\n", temp2->OrgColorType);
@@ -2882,14 +1650,14 @@ int Ps2CheckTextureAlpha(void* pp)
             
             Ps2AlphaIs000(cp, num);
             
-            printf("ARGB1555\n");
+            PC_DEBUG_PRINTF("ARGB1555\n");
             break;
         case 1:
             flag = 0x8000;
             
             Ps2AlphaIs000(cp, num);
             
-            printf("RGB565\n");
+            PC_DEBUG_PRINTF("RGB565\n");
             break;
         case 2:
             flag = 0x8000;
@@ -2898,7 +1666,7 @@ int Ps2CheckTextureAlpha(void* pp)
             Ps2Alpha4to8(cp, num);
             Ps2AlphaIsHalf(cp, num);
             
-            printf("ARGB4444\n");
+            PC_DEBUG_PRINTF("ARGB4444\n");
             break;
         case 6:
             flag = 0x8000;
@@ -2906,7 +1674,7 @@ int Ps2CheckTextureAlpha(void* pp)
             Ps2AlphaIs000(cp, num);
             Ps2AlphaIsHalf(cp, num);
             
-            printf("ARGB8888\n");
+            PC_DEBUG_PRINTF("ARGB8888\n");
             break;
         default:
             printf("ERROR ERROR ERROR ERROR ERROR %04x\n", temp2->OrgColorType);
@@ -2933,204 +1701,6 @@ int Ps2CheckTextureAlpha(void* pp)
 }
 
 // 100% matching! 
-void Ps2InitPS2_GS_SAVE()
-{
-    Ps2_gs_save.SC_TAG[0] = DMAend | 0xA;
-    Ps2_gs_save.SC_TAG[1] = 0;
-    
-    Ps2_gs_save.GIF_TAG[0] = SCE_GIF_SET_TAG(9, SCE_GS_TRUE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1);
-    Ps2_gs_save.GIF_TAG[1] = SCE_GIF_PACKED_AD;
-    
-    Ps2_gs_save.TEX0 = 0;
-    Ps2_gs_save.TEX0_TAG = SCE_GS_TEX0_1;
-    
-    Ps2_gs_save.TEX0_NEXT = 0;
-    Ps2_gs_save.TEX0_NEXT_TAG = SCE_GS_TEX0_1;
-    
-    Ps2_gs_save.TEX1 = 0;
-    Ps2_gs_save.TEX1_TAG = SCE_GS_TEX1_1;
-    
-    Ps2_gs_save.CLAMP = 0;
-    Ps2_gs_save.CLAMP_TAG = SCE_GS_CLAMP_1;
-    
-    Ps2_gs_save.TEST = 0;
-    Ps2_gs_save.TEST_TAG = SCE_GS_TEST_1;
-    
-    Ps2_gs_save.FOGCOL = 0;
-    Ps2_gs_save.FOGCOL_TAG = SCE_GS_FOGCOL;
-    
-    Ps2_gs_save.ALPHA = 0;
-    Ps2_gs_save.ALPHA_TAG = SCE_GS_ALPHA_1;
-    
-    Ps2_gs_save.FBA = 0;
-    Ps2_gs_save.FBA_TAG = SCE_GS_FBA_1;
-    
-    Ps2_gs_save.SCISSOR = 0;
-    Ps2_gs_save.SCISSOR_TAG = SCE_GS_SCISSOR_1;
-
-    Ps2_gs_save.dmy = 0;
-    Ps2_gs_save.pad64 = 0;
-    
-    FlushCache(0);
-}
-
-// 100% matching! 
-/* CLAUDE-NOTE[N2]: en PC limpia el FBO ahora mismo (pcRendererClear). Originalmente iba por GIF antes de que el OT
- * diferido dibujara. Llamarla despues de dibujar (StoreRenderTex, PS2_Render_Tex_Sub, Ps2Init...) borra el frame. */
-void Ps2ScreenClear()
-{
-    /* Native drawing is immediate: clearing here wipes what was already drawn this frame (StoreRenderTex,
-     * PS2_Render_Tex_Sub). The FBO is cleared at the start of every frame (pcRendererBeginFrame). */
-    return;
-    SyncPath();
-
-    ((u_long*)WORKBASE)[0] = DMAend | 0x8; 
-    ((u_long*)WORKBASE)[1] = 0;
-
-    ((u_long*)WORKBASE)[2] = SCE_GIF_SET_TAG(7, SCE_GS_TRUE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1);
-    ((u_long*)WORKBASE)[3] = SCE_GIF_PACKED_AD;
-    
-    ((u_long*)WORKBASE)[4] = SCE_GS_SET_FRAME_2(0, 10, SCE_GS_PSMCT32, 0);
-    ((u_long*)WORKBASE)[5] = SCE_GS_FRAME_2;
-    
-    ((u_long*)WORKBASE)[6] = SCE_GS_SET_TEST_2(0, SCE_GS_ALPHA_NEVER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_ALWAYS);
-    ((u_long*)WORKBASE)[7] = SCE_GS_TEST_2;
-    
-    ((u_long*)WORKBASE)[8] = SCE_GS_SET_PRIM(SCE_GS_PRIM_SPRITE, 0, 0, 0, 0, 0, 0, 1, 0);
-    ((u_long*)WORKBASE)[9] = SCE_GS_PRIM;
-    
-    ((u_long*)WORKBASE)[10] = SCE_GS_SET_RGBAQ(0, 0, 0, 0, 0);
-    ((u_long*)WORKBASE)[11] = SCE_GS_RGBAQ;
-    
-    ((u_long*)WORKBASE)[12] = SCE_GS_SET_XYZF(GS_X_COORD(0), GS_Y_COORD(-128), 0, 0);
-    ((u_long*)WORKBASE)[13] = SCE_GS_XYZF2;
-    
-    ((u_long*)WORKBASE)[14] = SCE_GS_SET_XYZF(GS_X_COORD(640), GS_Y_COORD(352), 0, 0);
-    ((u_long*)WORKBASE)[15] = SCE_GS_XYZF2;
-    
-    ((u_long*)WORKBASE)[16] = SCE_GS_SET_TEST_2(0, SCE_GS_ALPHA_NEVER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    ((u_long*)WORKBASE)[17] = SCE_GS_TEST_2;
-    
-    loadImage((void*)0xF0000000);
- 
-    D2_SyncTag();
-    SyncPath();
-}
-
-// 100% matching! 
-/* CLAUDE-NOTE[N2]: igual que Ps2ScreenClear: limpieza inmediata del FBO, incluida la profundidad. */
-void Ps2DispScreenClear()
-{
-    pcRendererClear(0.0f, 0.0f, 0.0f, 1.0f, 1);
-    return;
-    SyncPath();
-
-    ((u_long*)WORKBASE)[0] = DMAend | 0x8; 
-    ((u_long*)WORKBASE)[1] = 0;
-
-    ((u_long*)WORKBASE)[2] = SCE_GIF_SET_TAG(7, SCE_GS_TRUE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1);
-    ((u_long*)WORKBASE)[3] = SCE_GIF_PACKED_AD;
-    
-    ((u_long*)WORKBASE)[4] = SCE_GS_SET_FRAME_2(0, 10, SCE_GS_PSMCT32, 0) | 0x96;
-    ((u_long*)WORKBASE)[5] = SCE_GS_FRAME_2;
-    
-    ((u_long*)WORKBASE)[6] = SCE_GS_SET_TEST_2(0, SCE_GS_ALPHA_NEVER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_ALWAYS);
-    ((u_long*)WORKBASE)[7] = SCE_GS_TEST_2;
-    
-    ((u_long*)WORKBASE)[8] = SCE_GS_SET_PRIM(SCE_GS_PRIM_SPRITE, 0, 0, 0, 0, 0, 0, 1, 0);
-    ((u_long*)WORKBASE)[9] = SCE_GS_PRIM;
-    
-    ((u_long*)WORKBASE)[10] = SCE_GS_SET_RGBAQ(0, 0, 0, 0, 0);
-    ((u_long*)WORKBASE)[11] = SCE_GS_RGBAQ;
-    
-    ((u_long*)WORKBASE)[12] = SCE_GS_SET_XYZF(GS_X_COORD(0), GS_Y_COORD(-128), 0, 0);
-    ((u_long*)WORKBASE)[13] = SCE_GS_XYZF2;
-    
-    ((u_long*)WORKBASE)[14] = SCE_GS_SET_XYZF(GS_X_COORD(640), GS_Y_COORD(352), 0, 0);
-    ((u_long*)WORKBASE)[15] = SCE_GS_XYZF2;
-    
-    ((u_long*)WORKBASE)[16] = SCE_GS_SET_TEST_2(0, SCE_GS_ALPHA_NEVER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    ((u_long*)WORKBASE)[17] = SCE_GS_TEST_2;
-    
-    loadImage((void*)0xF0000000);
- 
-    D2_SyncTag();
-    SyncPath();
-}
-
-// 100% matching! 
-/* CLAUDE-NOTE[N10]: Ps2ZbuffOff/Off2/On fijan un override GLOBAL de profundidad en el renderer (pcRendererSetDepthMode)
- * que pisa el estado de cada draw. Ps2ZbuffOn() deja (test=1, write=1) -> las transparencias escriben profundidad y el 2D
- * se prueba contra el buffer de profundidad 3D. Revisar los llamadores sueltos en sub1.c. */
-void Ps2ZbuffOff()
-{
-    pcRendererSetDepthMode(1, 0);   /* GS: ZTE=1 GEQUAL + ZMSK=1 */
-    return;
-    D2_SyncTag();
-    
-    ((u_long*)WORKBASE)[0] = DMAend | 0x2;
-    ((u_long*)WORKBASE)[1] = 0;
-    
-    ((u_long*)WORKBASE)[2] = SCE_GIF_SET_TAG(1, SCE_GS_TRUE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1);
-    ((u_long*)WORKBASE)[3] = SCE_GIF_PACKED_AD;
-    
-    ((u_long*)WORKBASE)[4] = SCE_GS_SET_TEST_1(1, SCE_GS_ALPHA_GEQUAL, 128, SCE_GS_AFAIL_FB_ONLY, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    ((u_long*)WORKBASE)[5] = SCE_GS_TEST_1;
-    
-    loadImage((void*)0xF0000000);
-    
-    D2_SyncTag();
-}
-
-// 100% matching!
-void Ps2ZbuffOff2()
-{
-    pcRendererSetDepthMode(1, 0);
-    return;
-	D2_SyncTag();
-    
-    ((u_long*)WORKBASE)[0] = DMAend | 0x3;
-    ((u_long*)WORKBASE)[1] = 0;
-    
-    ((u_long*)WORKBASE)[2] = SCE_GIF_SET_TAG(2, SCE_GS_TRUE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1);
-    ((u_long*)WORKBASE)[3] = SCE_GIF_PACKED_AD;
-
-	((u_long*)WORKBASE)[4] = SCE_GS_SET_ZBUF_1(300, SCE_GS_PSMCT16S, 1);
-    ((u_long*)WORKBASE)[5] = SCE_GS_ZBUF_1;
-    
-    ((u_long*)WORKBASE)[6] = SCE_GS_SET_TEST_1(1, SCE_GS_DEPTH_GEQUAL, 128, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    ((u_long*)WORKBASE)[7] = SCE_GS_TEST_1;
-
-    loadImage((void*)0xF0000000);
-    
-    D2_SyncTag();
-}
-
-// 100% matching! 
-void Ps2ZbuffOn()
-{
-    pcRendererSetDepthMode(1, 1);
-    return;
-    D2_SyncTag();
-    
-    ((u_long*)WORKBASE)[0] = DMAend | 0x3;
-    ((u_long*)WORKBASE)[1] = 0;
-    
-    ((u_long*)WORKBASE)[2] = SCE_GIF_SET_TAG(2, SCE_GS_TRUE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1);
-    ((u_long*)WORKBASE)[3] = SCE_GIF_PACKED_AD;
-    
-    ((u_long*)WORKBASE)[4] = SCE_GS_SET_ZBUF_1(300, SCE_GS_PSMCT16S, 0);
-    ((u_long*)WORKBASE)[5] = SCE_GS_ZBUF_1;
-    
-    ((u_long*)WORKBASE)[6] = SCE_GS_SET_TEST_1(1, SCE_GS_ALPHA_GREATER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    ((u_long*)WORKBASE)[7] = SCE_GS_TEST_1;
-    
-    loadImage((void*)0xF0000000);
-    
-    D2_SyncTag();
-}
-
-// 100% matching! 
 void Ps2ShadowStart()
 {
 	Ps2_current_texbreak = 1;
@@ -3138,50 +1708,11 @@ void Ps2ShadowStart()
     /* FRAME_2 = mascara de 16 bits (FBP 380) con la Z de la escena (ZBUF_2.ZMSK=1); se limpia a 0 */
     pcRendererShadowBegin();
     return;
-    D2_SyncTag();
-    
-    ((u_long*)WORKBASE)[0] = DMAend | 0xA;
-    ((u_long*)WORKBASE)[1] = 0;
-    
-    ((u_long*)WORKBASE)[2] = SCE_GIF_SET_TAG(9, SCE_GS_TRUE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1);
-    ((u_long*)WORKBASE)[3] = SCE_GIF_PACKED_AD;
-    
-    ((u_long*)WORKBASE)[4] = SCE_GS_SET_FRAME_2(380, 10, SCE_GS_PSMCT16S, 0); 
-    ((u_long*)WORKBASE)[5] = SCE_GS_FRAME_2;
-    
-    ((u_long*)WORKBASE)[6] = SCE_GS_SET_TEST_2(0, 0, 0, 0, 0, 0, 3, 0);
-    ((u_long*)WORKBASE)[7] = SCE_GS_TEST_2;
-    
-    ((u_long*)WORKBASE)[8] = SCE_GS_SET_ZBUF_2(300, SCE_GS_PSMZ16S, 1);
-    ((u_long*)WORKBASE)[9] = SCE_GS_ZBUF_2;
-    
-    ((u_long*)WORKBASE)[10] = SCE_GS_SET_PRIM(6, 0, 0, 0, 0, 0, 2, 0, 0);
-    ((u_long*)WORKBASE)[11] = SCE_GS_PRIM; 
-
-    ((u_long*)WORKBASE)[12] = SCE_GS_SET_RGBAQ(0, 0, 0, 0, 0);
-    ((u_long*)WORKBASE)[13] = SCE_GS_RGBAQ; 
-    
-    ((u_long*)WORKBASE)[14] = SCE_GS_SET_XYZ2(GS_X_COORD_MOD(0),          GS_Y_COORD_MOD(0),           0);
-    ((u_long*)WORKBASE)[15] = SCE_GS_XYZ2;
-    
-    ((u_long*)WORKBASE)[16] = SCE_GS_SET_XYZ2(GS_X_COORD_MOD(SCR_WIDTH2), GS_Y_COORD_MOD(SCR_HEIGHT2), 0);
-    ((u_long*)WORKBASE)[17] = SCE_GS_XYZ2;
-    
-    ((u_long*)WORKBASE)[18] = SCE_GS_SET_TEST_2(0, SCE_GS_ALPHA_NEVER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    ((u_long*)WORKBASE)[19] = SCE_GS_TEST_2;
-    
-    ((u_long*)WORKBASE)[20] = SCE_GS_SET_TEXA(0, 1, 128); 
-    ((u_long*)WORKBASE)[21] = SCE_GS_TEXA; 
-    
-    loadImage((void*)0xF0000000);
 }
 
 // 100% matching!
 void Ps2ShadowDraw()
 {
-    unsigned long uv0, uv1; 
-    unsigned long xy0, xy1; 
-    int iv4[4], iv0[4];       
 
     if ((Ps2_shadow_vec[0] < 1536.0f) || (Ps2_shadow_vec[0] >= 2560.0f))
     {
@@ -3256,79 +1787,11 @@ void Ps2ShadowDraw()
                             Ps2_shadow_vec[2] - 1728.0f, Ps2_shadow_vec[3] - 1808.0f,
                             (int)(((unsigned int)Ps2_shadow_fog * 3) / 16));
     return;
-    sceVu0FTOI4Vector(iv4, Ps2_shadow_vec);
-    sceVu0FTOI0Vector(iv0, Ps2_shadow_vec);
-    
-    xy0 = *(unsigned long*)&iv4[0];
-    xy1 = *(unsigned long*)&iv4[2];
-
-    uv0 = SCE_GS_SET_UV(((iv0[0] - 1728) * 16) + 8, ((iv0[1] - 1808) * 16) + 8);
-    uv1 = SCE_GS_SET_UV(((iv0[2] - 1728) * 16) + 8, ((iv0[3] - 1808) * 16) + 8);
-
-    D2_SyncTag();
-    
-    ((u_long*)WORKBASE)[0] = DMAend | 0x11;
-    ((u_long*)WORKBASE)[1] = 0;
-    
-    ((u_long*)WORKBASE)[2] = SCE_GIF_SET_TAG(1, SCE_GS_TRUE, SCE_GS_TRUE, SCE_GS_SET_PRIM(SCE_GS_PRIM_SPRITE, 0, 1, 0, 1, 0, 1, 1, 0), SCE_GIF_PACKED, 0);
-    ((u_long*)WORKBASE)[3] = 0xE44EEEEE4E4EEEEE;
-    
-    ((u_long*)WORKBASE)[4] = SCE_GS_SET_FRAME_2(0, 10, SCE_GS_PSMCT32, 0);
-    ((u_long*)WORKBASE)[5] = SCE_GS_FRAME_2;
-    
-    ((u_long*)WORKBASE)[6] = SCE_GS_SET_TEST_2(1, SCE_GS_ALPHA_GREATER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_ALWAYS);
-    ((u_long*)WORKBASE)[7] = SCE_GS_TEST_2;
-    
-    ((u_long*)WORKBASE)[8] = SCE_GS_SET_TEX0_2(12160, 10, SCE_GS_PSMCT16S, 10, 9, 1, SCE_GS_MODULATE, 0, SCE_GS_PSMCT32, 0, 0, 0);
-    ((u_long*)WORKBASE)[9] = SCE_GS_TEX0_2;
-
-    ((u_long*)WORKBASE)[10] = SCE_GS_SET_RGBAQ(((unsigned int)Ps2_shadow_fog * 3) / 16, ((unsigned int)Ps2_shadow_fog * 3) / 16, ((unsigned int)Ps2_shadow_fog * 3) / 16, 128, 0);
-    ((u_long*)WORKBASE)[11] = SCE_GS_RGBAQ;
-    
-    ((u_long*)WORKBASE)[12] = uv0;
-    ((u_long*)WORKBASE)[13] = SCE_GS_UV;
-    
-    ((u_long*)WORKBASE)[14] = xy0;
-    ((u_long*)WORKBASE)[15] = SCE_GS_PRIM;
-    
-    ((u_long*)WORKBASE)[16] = uv1;
-    ((u_long*)WORKBASE)[17] = SCE_GS_UV;
-    
-    ((u_long*)WORKBASE)[18] = xy1;
-    ((u_long*)WORKBASE)[19] = SCE_GS_PRIM;
-    
-    ((u_long*)WORKBASE)[20] = 0;
-    ((u_long*)WORKBASE)[21] = SCE_GS_TEXFLUSH;
-    
-    ((u_long*)WORKBASE)[22] = SCE_GS_SET_FRAME_2(380, 10, SCE_GS_PSMCT16S, 0);
-    ((u_long*)WORKBASE)[23] = SCE_GS_FRAME_2;
-    
-    ((u_long*)WORKBASE)[24] = SCE_GS_SET_TEST_2(0, SCE_GS_ALPHA_NEVER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_ALWAYS);
-    ((u_long*)WORKBASE)[25] = SCE_GS_TEST_2;
-    
-    ((u_long*)WORKBASE)[26] = SCE_GS_SET_PRIM(SCE_GS_PRIM_SPRITE, 0, 0, 0, 0, 0, 0, 1, 0);
-    ((u_long*)WORKBASE)[27] = SCE_GS_PRIM;
-    
-    ((u_long*)WORKBASE)[28] = SCE_GS_SET_RGBAQ(0, 0, 0, 0, 0);
-    ((u_long*)WORKBASE)[29] = SCE_GS_RGBAQ;
-    
-    ((u_long*)WORKBASE)[30] = xy0;
-    ((u_long*)WORKBASE)[31] = SCE_GS_PRIM;
-    
-    ((u_long*)WORKBASE)[32] = xy1;
-    ((u_long*)WORKBASE)[33] = SCE_GS_PRIM;
-    
-    ((u_long*)WORKBASE)[34] = SCE_GS_SET_TEST_2(0, SCE_GS_ALPHA_NEVER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    ((u_long*)WORKBASE)[35] = SCE_GS_TEST_2;
-    
-    loadImage((void*)0xF0000000);
 }
 
 // 100% matching! 
 void Ps2ShadowMain0()
 {
-	static const unsigned long shadow_head[8] = { 0x70000003UL, 0x0UL, 0x1000000000008002UL, 0x0EUL, 0x13A00012CUL, 0x4FUL, 0x8000000029UL, 0x43UL };
-
 	Ps2_shadow_vec[0] =  65536.0f;
 	Ps2_shadow_vec[1] =  65536.0f;
 
@@ -3336,115 +1799,48 @@ void Ps2ShadowMain0()
 	Ps2_shadow_vec[3] = -65536.0f;
 
     /* cabecera del paquete: ZBUF_2 (ZMSK=1) y ALPHA_2 = 0x8000000029 -> Cs + Cd (suma las caras del volumen) */
-    pcRendererSetGsAlpha2(0x8000000029ULL);
+    { static const PcBlendEquation eq = { PC_BLEND_CD, PC_BLEND_ZERO, PC_BLEND_FIX, PC_BLEND_CS, 128 }; pcRendererSetBlend2(&eq); }
     return;
-	loadImage((void*)shadow_head);
 }
 
 // 100% matching! 
 void Ps2ShadowMain1()
 {
-	static const unsigned long shadow_tail[6] = { 0x70000002UL, 0x0UL, 0x1000000000008001UL, 0x0EUL, 0x80000000A1UL, 0x43UL };
-
     /* ALPHA_2 = 0x80000000A1 -> Cd - Cs (resta las caras del otro sentido) */
-    pcRendererSetGsAlpha2(0x80000000A1ULL);
+    { static const PcBlendEquation eq = { PC_BLEND_CD, PC_BLEND_CS, PC_BLEND_FIX, PC_BLEND_ZERO, 128 }; pcRendererSetBlend2(&eq); }
     return;
-
-	loadImage((void*)shadow_tail);
 }
 
 // 100% matching! 
 void Ps2ShadowEnd()
 {
     pcRendererShadowEnd();
-    pcRendererSetGsAlpha2(0ULL);   /* ALPHA_2 = (Cs - Cs) * As + Cs: sin mezcla */
+    { static const PcBlendEquation eq = { PC_BLEND_CS, PC_BLEND_CS, PC_BLEND_AS, PC_BLEND_CS, 0 }; pcRendererSetBlend2(&eq); }   /* (Cs - Cs) * As + Cs: sin mezcla */
     return;
-    D2_SyncTag();
-    
-    ((u_long*)WORKBASE)[0] = DMAend | 0x5;
-    ((u_long*)WORKBASE)[1] = 0;
-    
-    ((u_long*)WORKBASE)[2] = SCE_GIF_SET_TAG(4, SCE_GS_TRUE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1);
-    ((u_long*)WORKBASE)[3] = SCE_GIF_PACKED_AD;
-    
-    ((u_long*)WORKBASE)[4] = SCE_GS_SET_FRAME_2(0, 10, SCE_GS_PSMCT32, 0); 
-    ((u_long*)WORKBASE)[5] = SCE_GS_FRAME_2;
-    
-    ((u_long*)WORKBASE)[6] = SCE_GS_SET_TEST_2(0, SCE_GS_ALPHA_NEVER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    ((u_long*)WORKBASE)[7] = SCE_GS_TEST_2;
-    
-    ((u_long*)WORKBASE)[8] = SCE_GS_SET_ZBUF_2(300, SCE_GS_PSMZ16S, 0);
-    ((u_long*)WORKBASE)[9] = SCE_GS_ZBUF_2;
-    
-    ((u_long*)WORKBASE)[10] = SCE_GS_SET_ALPHA_2(SCE_GS_ALPHA_CS, SCE_GS_ALPHA_CS, SCE_GS_ALPHA_AS, SCE_GS_ALPHA_CS, 0);
-    ((u_long*)WORKBASE)[11] = SCE_GS_ALPHA_2;
-    
-    loadImage((void*)0xF0000000);
-}
-
-// 99.44% matching
-void Ps2Vu0ProgSend(unsigned int prog_no)
-{
-    static void* prog_table[3] = {
-        &ps2_vu0sub0,
-        &ps2_vu0sub0, 
-        &ps2_vu0sub0
-    };
-    
-    sceDmaSend((sceDmaChan*)0x10008000, prog_table[prog_no]);
-    sceDmaSync((sceDmaChan*)0x10008000, 0, 0);
-}
-
-// 99.44% matching
-void Ps2Vu1ProgSend(unsigned int prog_no)
-{
-    static void* prog_table[2] = {
-        &ps2_vu1sub0,
-        &ps2_vu1sub1
-    };
-    
-    sceDmaSend((sceDmaChan*)0x10009000, prog_table[prog_no]);
-    sceDmaSync((sceDmaChan*)0x10009000, 0, 0);
 }
 
 // 100% matching!
 void Ps2AddPrim3DExI(unsigned long prim, void* dp, unsigned int num)
 {
-    unsigned long* p;                
     TIM2_PICTUREHEADER_EX* timp;      
-    unsigned int clip_flag;        
-    unsigned int clut_flag;          
-    unsigned int st_clip_flag;      
-    float zsum;                    
-    float zbuff_ab_vec[4] = { -Ps2_zbuff_b, 0, -Ps2_zbuff_a, *(float*)&num };
-    unsigned long* pp;                
-    u_long128* p128;             
-    int j;                         
-    float fz[3][4];                    
-    static const float clip_vec[4] = { 2048.0f, 2048.0f, 0, 2047.0f };  
-    static const float near_far_vec[4] = { 1.0f, 65534.0f, 0, 0 };
-    static const float zclip_ab_vec[4] = { 0.062501907f, 0, -2048.0625f, 0 };
 
-    clip_flag = 0;
-    clut_flag = 0;
-    st_clip_flag = 0;
     
-    if ((prim & 0x8000000000000)) 
+    if ((prim & PC_PRIM_TME)) 
     {
         if (Ps2_now_tex == NULL) 
         {
             return;
         }
 
-        if ((prim & 0x20000000000000)) 
+        if ((prim & PC_PRIM_ABE)) 
         {
             if (Ps2_use_pt_flag != 0)
             {
-                prim &= ~SCE_GIF_SET_TAG(0, 0, 0, SCE_GS_SET_PRIM(0, 0, 0, 0, 1, 0, 0, 0, 0), 0, 0);
+                prim &= ~PC_PRIM_ABE;
             }
         }
         
-        if (!(prim & 0x20000000000000)) 
+        if (!(prim & PC_PRIM_ABE)) 
         {
             timp = (TIM2_PICTUREHEADER_EX*)Ps2_now_tex->texinfo.texsurface.pSurface;
             
@@ -3460,141 +1856,10 @@ void Ps2AddPrim3DExI(unsigned long prim, void* dp, unsigned int num)
     } 
 
     {
-        PcPrim3D mode = { 1, 0, PC_OT_PER_TRIANGLE, 0.0f };
+        PcPrim3DMode mode = pcPrim3DModeMake(1, 0, PC_OT_PER_TRIANGLE, 0.0f);
         pcSubmitStrip3D(prim, dp, num, &mode);
         return;
     }
-
-    p = (unsigned long*)WORKBASE;
-    
-    D2_SyncTag();
-
-    *p++ = DMAend | ((num * 3) + 3);
-    *p++ = 0;
-    
-    *p++ = SCE_GIF_SET_TAG(1, 0, SCE_GIF_PACKED, 0, 0, 1);
-    *p++ = SCE_GIF_PACKED_AD;
-    
-    *p++ = Ps2_gs_save.TEST = SCE_GS_SET_TEST_1(1, SCE_GS_ALPHA_GREATER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    *p++ = SCE_GS_TEST_1;
-    
-    *p++ = (SCE_GIF_SET_TAG(0, 1, SCE_GIF_REGLIST, 0, 0, 3) | prim) | num;
-    *p++ = GIF_REGLIST(SCE_GS_ST, SCE_GS_RGBAQ, SCE_GS_XYZF2);
-    
-    pcPs2Prim3DCore(dp, p, num, 1);
-
-    if ((prim & 0x20000000000000)) 
-    {
-        if (((ViewType < 3) && (num > 3)) && ((prim & 0x3800000000000) == 0x2000000000000) && (((num * 3) - 6) < 167)) 
-        {
-            pp = (unsigned long*)WORKBASE;
-
-            *pp++ = WORKBASE + 12;
-            *pp++ = 0;
-            
-            *pp++ = SCE_GIF_SET_TAG(1, 0, SCE_GIF_PACKED, 0, 0, 1);
-            *pp++ = SCE_GIF_PACKED_AD;
-            
-            *pp++ = Ps2_gs_save.TEST = SCE_GS_SET_TEST_1(1, SCE_GS_ALPHA_GREATER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-            *pp++ = SCE_GS_TEST_1;
-
-            prim &= ~SCE_GIF_SET_TAG(0, 0, 0, SCE_GS_SET_PRIM(7, 0, 0, 0, 0, 0, 0, 0, 0), 0, 0);
-            
-            *pp++ = SCE_GIF_SET_TAG(3, 1, SCE_GIF_REGLIST, SCE_GS_SET_PRIM(SCE_GS_PRIM_TRI, 0, 0, 0, 0, 0, 0, 0, 0), 0, 3) | prim;  
-            *pp++ = GIF_REGLIST(SCE_GS_ST, SCE_GS_RGBAQ, SCE_GS_XYZF2);
-            
-            p128 = (u_long128*)(WORKBASE + 64);
-            
-            for (j = num - 1; j >= 0; j--) 
-            {
-                p128[(3 * j) +  9] = p128[(3 * j) + 0];
-                p128[(3 * j) + 10] = p128[(3 * j) + 1];
-                p128[(3 * j) + 11] = p128[(3 * j) + 2];
-            }
-            
-            for (j = 0; j < (num - 2); j++) 
-            {
-                p128[0] = p128[(3 * (j + 3)) + 0];
-                p128[1] = p128[(3 * (j + 3)) + 1];
-                p128[2] = p128[(3 * (j + 3)) + 2];
-                
-                p128[3] = p128[(3 * (j + 4)) + 0];
-                p128[4] = p128[(3 * (j + 4)) + 1];
-                p128[5] = p128[(3 * (j + 4)) + 2];
-                
-                p128[6] = p128[(3 * (j + 5)) + 0];
-                p128[7] = p128[(3 * (j + 5)) + 1];
-                p128[8] = p128[(3 * (j + 5)) + 2];
-                
-                sceVu0ITOF4Vector(fz[0], (void*)&p128[2]); 
-                sceVu0ITOF4Vector(fz[1], (void*)&p128[5]); 
-                sceVu0ITOF4Vector(fz[2], (void*)&p128[8]); 
-                
-                switch (ViewType) 
-                {     
-                case 0:
-                {
-                    float max;               
-                    
-                    max = MIN(fz[0][2], fz[1][2]);
-                    
-                    if (fz[2][2] < max) 
-                    {
-                        max = fz[2][2];
-                    }
-                    
-                    Ps2AddOT((void*)0x70000000, 3, max, prim);
-                    break;
-                }
-                case 1:
-                {
-                    float max; 
-                    
-                    max = zsum = fz[0][0] + fz[0][1] + fz[0][2]; 
-                    
-                    Ps2AddOT((void*)0x70000000, 3, 0.33333334f * max, prim);
-                    break;
-                }
-                case 2:
-                {
-                    float max;                     
-                    
-                    max = fz[0][2];
-                    
-                    if (max > fz[1][2])
-                    {
-                        max = fz[0][2];
-                    }
-                    else
-                    {
-                        max = fz[1][2];
-                    } 
-                    
-                    if (fz[2][2] > max) 
-                    {
-                        max = fz[2][2];
-                    }
-                    
-                    Ps2AddOT((void*)0x70000000, 3, max, prim);
-                    break;
-                }
-                }
-            }
-            
-            return;
-        }
-        
-        Ps2AddOT((void*)0x70000000, num, ((float*)p)[(12 * num) + 3], prim);
-    }
-    else 
-    {
-        SyncPath();
-        
-        loadImage((void*)0xF0000000); 
-    }
-    
-l_002CF178:
-    return;
 }
 
 // 100% matching!
@@ -3604,57 +1869,16 @@ void PS2_Render_Tex_Sub()
     PS2_Render_tex_sub_flag = 1;
 
     /* La GS copiaba la pantalla (sprite UV 0..640x480 -> XY 0,-16..320,240) a la zona de VRAM de 256x256 que despues se
-     * enlazaba como textura (Ps2BindTextureState con el flag activo). Ver pcRendererCopyScreenToRenderTexture. */
+     * enlazaba como textura (bind de textura PS2 con el flag activo, ya retirado). Ver pcRendererCopyScreenToRenderTexture. */
     pcRendererCopyScreenToRenderTexture(0, 0, SCR_WIDTH2, SCR_HEIGHT2, 0, -16, SCR_WIDTH2 / 2, SCR_HEIGHT2 / 2);
+    /* El original termina con Ps2ScreenClear(): la escena de la camara de corte
+     * se dibujaba en un buffer oculto de la GS. Aqui va al framebuffer principal,
+     * asi que hay que limpiar color y profundidad tras copiarla o la escena real
+     * (dibujada despues en el mismo frame) falla el test de profundidad contra ella.
+     * Igual que StoreRenderTex. */
+    {
+        extern void pcRendererClear(float r, float g, float b, float a, int clear_depth);
+        pcRendererClear(0.0f, 0.0f, 0.0f, 0.0f, 1);
+    }
     return;
-    D2_SyncTag();
-    
-    ((u_long*)WORKBASE)[0] = DMAend | 0xE;
-    ((u_long*)WORKBASE)[1] = 0;
-    
-    ((u_long*)WORKBASE)[2] = SCE_GIF_SET_TAG(13, SCE_GS_TRUE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1);
-    ((u_long*)WORKBASE)[3] = SCE_GIF_PACKED_AD;
-    
-    ((u_long*)WORKBASE)[4] = SCE_GS_SET_FRAME_2(476, 4, SCE_GS_PSMCT32, 0);
-    ((u_long*)WORKBASE)[5] = SCE_GS_FRAME_2;
-    
-    ((u_long*)WORKBASE)[6] = 0;
-    ((u_long*)WORKBASE)[7] = SCE_GS_TEXFLUSH;
-    
-    ((u_long*)WORKBASE)[8] = SCE_GS_SET_TEX1_2(0, 0, 1, 1, 0, 0, 0);
-    ((u_long*)WORKBASE)[9] = SCE_GS_TEX1_2;
-    
-    ((u_long*)WORKBASE)[10] = SCE_GS_SET_PABE(0);
-    ((u_long*)WORKBASE)[11] = SCE_GS_PABE;
-    
-    ((u_long*)WORKBASE)[12] = SCE_GS_SET_TEST_2(0, 0, 0, 0, 0, 0, 1, 1);
-    ((u_long*)WORKBASE)[13] = SCE_GS_TEST_2;
-    
-    ((u_long*)WORKBASE)[14] = SCE_GS_SET_TEX0_2(0, 10, 0, 10, 9, 1, 0, 0, 0, 0, 0, 0);
-    ((u_long*)WORKBASE)[15] = SCE_GS_TEX0_2;
-    
-    ((u_long*)WORKBASE)[16] = SCE_GS_SET_PRIM(6, 0, 1, 0, 0, 0, 1, 1, 0);
-    ((u_long*)WORKBASE)[17] = SCE_GS_PRIM;
-    
-    ((u_long*)WORKBASE)[18] = SCE_GS_SET_RGBAQ(128, 128, 128, 128, 0);
-    ((u_long*)WORKBASE)[19] = SCE_GS_RGBAQ;
-
-    ((u_long*)WORKBASE)[20] = SCE_GS_SET_UV(GS_COORD(0.5f), GS_COORD(0.5f));
-    ((u_long*)WORKBASE)[21] = SCE_GS_UV;
-    
-    ((u_long*)WORKBASE)[22] = SCE_GS_SET_XYZF2(GS_X_COORD_MOD(0), GS_Y_COORD_MOD(-16), 256, 0);
-    ((u_long*)WORKBASE)[23] = SCE_GS_XYZF2;
-    
-    ((u_long*)WORKBASE)[24] = SCE_GS_SET_UV(GS_COORD(SCR_WIDTH2 + 0.5f), GS_COORD(SCR_HEIGHT2 + 0.5f));
-    ((u_long*)WORKBASE)[25] = SCE_GS_UV;
-    
-    ((u_long*)WORKBASE)[26] = SCE_GS_SET_XYZF2(GS_X_COORD_MOD(SCR_WIDTH2 / 2), GS_Y_COORD_MOD(SCR_HEIGHT2 / 2), 256, 0);
-    ((u_long*)WORKBASE)[27] = SCE_GS_XYZF2;
-    
-    ((u_long*)WORKBASE)[28] = SCE_GS_SET_TEST_2(0, SCE_GS_ALPHA_NEVER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    ((u_long*)WORKBASE)[29] = SCE_GS_TEST_2;
-    
-    loadImage((void*)0xF0000000);
-    
-    Ps2ScreenClear();
 }

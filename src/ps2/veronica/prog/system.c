@@ -1032,8 +1032,6 @@ void bhSysCallDoordemo()
         
         bhReleaseMainTexture();
         
-        Ps2ClearOT();
-        
         if (sys->fade_an > 0) 
         {
             bhDrawScreenFade();
@@ -1069,8 +1067,6 @@ void bhSysCallDoordemo()
             njSetBackColor(argb, argb, argb);
             
             bhReleaseMainTexture();
-            
-            Ps2ClearOT();
             
             if (sys->fade_an > 0) 
             {
@@ -1134,8 +1130,6 @@ void bhSysCallMovie()
                 njReleaseTexture((NJS_TEXLIST*)rom->mdl.texP);
                 
                 bhGarbageTexture(tbuf, 256);
-               
-                Ps2ClearOT();
                
                 if (sys->fade_an > 0) 
                 {
@@ -1742,6 +1736,13 @@ void bhSysCallMonitor()
                         unsigned char* packed = sys->rdtp;
 
                         pcRandoRoomLoaded(sys->stg_no, sys->rom_no, sys->rcase);
+                        {
+                            extern void pcTextureRoomSummary(void);
+                            extern void pcTextureRoomPhase(int loading);
+
+                            pcTextureRoomSummary();
+                            pcTextureRoomPhase(1);
+                        }
 
                         sys->rdtsz = Expand((char*)sys->rdtp, sys->memp);
 
@@ -1749,6 +1750,13 @@ void bhSysCallMonitor()
                            packed copy at the top of the pool (cvx-rando checks rooms against this) */
                         pcLog("room %s: %d bytes expanded, %d packed at %d, pool %d", sys->mes, sys->rdtsz,
                               (int)(sys->endp - packed), (int)(packed - sys->memp), (int)(sys->endp - sys->memp));
+
+                        {
+                            /* z_quant_local=1: la sala del inicio (rm_0000, celda con barrotes) conserva la cuantizacion Z16 de la GS;
+                               el resto de las salas usa profundidad exacta. */
+                            extern void pcRendererSetZQuantForce(int context, int on);
+                            pcRendererSetZQuantForce(2, sys->stg_no == 0 && sys->rom_no == 0 && sys->rcase == 0);
+                        }
                     }
                     
                     sys->rdtp = sys->memp;
@@ -1787,6 +1795,11 @@ void bhSysCallMonitor()
 
                         /* room memory: what is left above the room and its work areas */
                         pcLog("room %s: %d KB free after setup", sys->mes, (int)(sys->endp - sys->memp) >> 10);
+                        {
+                            extern void pcTextureRoomPhase(int loading);
+
+                            pcTextureRoomPhase(0);
+                        }
                     }
                     
                     if ((sys->cb_flg & 0x80)) 
@@ -2068,8 +2081,6 @@ void bhSysCallMonitor()
                    
                     bhGarbageTexture((NJS_TEXMEMLIST*)&tbuf, 256);
                     
-                    Ps2ClearOT();
-                    
                     if (sys->fade_an > 0) 
                     {
                         bhDrawScreenFade();
@@ -2202,8 +2213,6 @@ void bhSysCallMonitor()
                 njReleaseTexture(rom->mdl.texP);
                 
                 bhGarbageTexture((NJS_TEXMEMLIST*)&tbuf, 256);
-                
-                Ps2ClearOT();
                 
                 if (sys->fade_an > 0) 
                 {

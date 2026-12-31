@@ -861,7 +861,7 @@ int njCnkDrawModelLocalMod(NJS_CNK_MODEL* pModel)
 
             temp3 = Center.z;
             
-            printf("POS = %f\n", temp3);
+            PC_DEBUG_PRINTF("POS = %f\n", temp3);
             
             if ((temp3 + temp) < _fNaViwClipNear) 
             {
@@ -964,7 +964,7 @@ CHUNK_HEAD* njCnkCtTid(CHUNK_HEAD* pCnk)
 {
     if (((pCnk->ucHeadBits >> 6) & 0x3)) 
     {
-        printf("'Texture Flip' Exist in 'CNK-DATA' !!\n");
+        PC_DEBUG_PRINTF("'Texture Flip' Exist in 'CNK-DATA' !!\n");
     }
 
     njSetTextureNumSys(pCnk->usSize & 0xFFF);
@@ -1669,7 +1669,7 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
     unsigned short* uspCnk;
     VU1_STRIP_BUF* pV0;    
     VU1_STRIP_BUF* pV1;     
-    VU1_STRIP_BUF* pV2;     
+    VU1_STRIP_BUF* pV2 = NULL; /* stays NULL when the chunk has no polygons */
     CNK_PRIM_BUF* pP;       
     unsigned short usNext;  
     unsigned short usPoly;  
@@ -1822,13 +1822,16 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
 
             uspCnk += usNext;
 
-            Ps2AddPrim3DMod(SCE_GIF_SET_TAG(0, SCE_GS_FALSE, SCE_GS_FALSE, SCE_GS_SET_PRIM(SCE_GS_PRIM_TRI, 0, 0, 0, 1, 0, 0, 1, 0), SCE_GIF_PACKED, 0), dp = NaCnkStrBufTop, 3);
+            Ps2AddPrim3DMod(PC_PRIM_SET_TOPOLOGY(PC_PRIM_TRIANGLE) | PC_PRIM_ABE | PC_PRIM_CTXT, dp = NaCnkStrBufTop, 3);
 
             usPoly--;
         } while (usPoly != 0);
     }
 
-    Ps2_shadow_fog = pV2->fFog;
+    if (pV2 != NULL)
+    {
+        Ps2_shadow_fog = pV2->fFog;
+    }
 
     return (CHUNK_HEAD*)uspCnk;
 }
@@ -1858,7 +1861,7 @@ CHUNK_HEAD* njCnkCs(CHUNK_HEAD* pCnk)
 
     if (((ulMode = ulNaCnkFlagConstAttr ? ucNaCnkAttr : pCnk->ucHeadBits) & 0x8)) 
     { 
-        ulType |= 0x20000000000000;
+        ulType |= PC_PRIM_ABE;
     }
 
     if (!(ulMode & 0x20)) 
@@ -2021,8 +2024,8 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
     unsigned long vu1func_tag;                                                                                                                 
     unsigned long* p; // not from DWARF 
 
-    ulType  = SCE_GIF_PRIM(SCE_GS_PRIM_TRISTRIP, 0, /* textured */ SCE_GS_TRUE, /* fog */ SCE_GS_TRUE, 0, 0, 0, 0, 0);
-    ulType2 = SCE_GIF_PRIM(SCE_GS_PRIM_TRIFAN,   0, /* textured */ SCE_GS_TRUE, /* fog */ SCE_GS_TRUE, 0, 0, 0, 0, 0);
+    ulType  = PC_PRIM_SET_TOPOLOGY(PC_PRIM_TRIANGLE_STRIP) | PC_PRIM_TME | PC_PRIM_FGE;
+    ulType2 = PC_PRIM_SET_TOPOLOGY(PC_PRIM_TRIANGLE_FAN) | PC_PRIM_TME | PC_PRIM_FGE;
     
     if (ulNaCnkFlagConstAttr != 0) 
     { 
@@ -2035,14 +2038,14 @@ CHUNK_HEAD* njCnkCsUvh(CHUNK_HEAD* pCnk)
     
     if ((ucFlag & 0x8)) 
     {
-        ulType  |= SCE_GIF_PRIM(0, 0, 0, 0, /* Alpha blend */ SCE_GS_TRUE, 0, 0, 0, 0);
-        ulType2 |= SCE_GIF_PRIM(0, 0, 0, 0, /* Alpha blend */ SCE_GS_TRUE, 0, 0, 0, 0); 
+        ulType  |= PC_PRIM_ABE;
+        ulType2 |= PC_PRIM_ABE;
     }
    
     if (!(ucFlag & 0x20)) 
     {
-        ulType  |= SCE_GIF_PRIM(0, /* Gourand */ SCE_GS_TRUE, 0, 0, 0, 0, 0, 0, 0);
-        ulType2 |= SCE_GIF_PRIM(0, /* Gourand */ SCE_GS_TRUE, 0, 0, 0, 0, 0, 0, 0);
+        ulType  |= PC_PRIM_IIP;
+        ulType2 |= PC_PRIM_IIP;
     }
     
     if (ulNaCnkFlagConstMaterial != 0)
@@ -2162,8 +2165,8 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
     unsigned long vu1func_tag;                                                                                                                 
     unsigned long* p; // not from DWARF 
 
-    ulType  = SCE_GIF_PRIM(SCE_GS_PRIM_TRISTRIP, 0, /* textured */ SCE_GS_TRUE, /* fog */ SCE_GS_TRUE, 0, 0, 0, 0, 0);
-    ulType2 = SCE_GIF_PRIM(SCE_GS_PRIM_TRIFAN,   0, /* textured */ SCE_GS_TRUE, /* fog */ SCE_GS_TRUE, 0, 0, 0, 0, 0);
+    ulType  = PC_PRIM_SET_TOPOLOGY(PC_PRIM_TRIANGLE_STRIP) | PC_PRIM_TME | PC_PRIM_FGE;
+    ulType2 = PC_PRIM_SET_TOPOLOGY(PC_PRIM_TRIANGLE_FAN) | PC_PRIM_TME | PC_PRIM_FGE;
     
     if (ulNaCnkFlagConstAttr != 0) 
     { 
@@ -2176,14 +2179,14 @@ CHUNK_HEAD* njCnkCsUvn(CHUNK_HEAD* pCnk)
     
     if ((ucFlag & 0x8)) 
     {
-        ulType  |= SCE_GIF_PRIM(0, 0, 0, 0, /* Alpha blend */ SCE_GS_TRUE, 0, 0, 0, 0);
-        ulType2 |= SCE_GIF_PRIM(0, 0, 0, 0, /* Alpha blend */ SCE_GS_TRUE, 0, 0, 0, 0); 
+        ulType  |= PC_PRIM_ABE;
+        ulType2 |= PC_PRIM_ABE;
     }
    
     if (!(ucFlag & 0x20)) 
     {
-        ulType  |= SCE_GIF_PRIM(0, /* Gourand */ SCE_GS_TRUE, 0, 0, 0, 0, 0, 0, 0);
-        ulType2 |= SCE_GIF_PRIM(0, /* Gourand */ SCE_GS_TRUE, 0, 0, 0, 0, 0, 0, 0);
+        ulType  |= PC_PRIM_IIP;
+        ulType2 |= PC_PRIM_IIP;
     }
     
     if (ulNaCnkFlagConstMaterial != 0)

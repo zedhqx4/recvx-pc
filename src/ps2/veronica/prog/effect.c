@@ -1772,7 +1772,7 @@ void bhDrawTrsEffect2D(unsigned int* owp, int ct)
 } 
 
 // 100% matching!
-static void bhDrawThunder()
+void bhDrawThunder()   /* sin static: effect.h la declara extern (gcc lo rechaza; MSVC lo aceptaba) */
 {
     NJS_POLYGON_VTX* p; 
     int i;              

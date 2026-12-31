@@ -20,6 +20,8 @@
 #include "pc_os.h"
 #include "pc_kernel.h"
 
+void pcLog(const char* fmt, ...);
+
 #define MAX_THREADS 64
 #define MAX_SEMAS   128
 #define MAX_ALARMS  64
@@ -43,9 +45,77 @@
  * the fast-forward key (pcFastForward, set by the platform layer) runs it 4 times faster. */
 int pcFastForward;
 
+/* vsync_lock: the virtual VBLANK follows the real one (see pcKernelSetDisplayLock) */
+static int    lock_k;          /* real vblanks per virtual vblank, 0 = free-running 59.94 Hz timer */
+static int    lock_ok;         /* 1 while the vblank wait behaves (blocks about one refresh) */
+static int    lock_phase;      /* real vblanks seen since the last virtual one */
+static int    lock_bad;        /* consecutive the vblank wait calls with an implausible duration */
+static double lock_hz;
+static unsigned lock_waits;
+/* perf_log statistics (cheap counters, always kept) */
+static unsigned perf_waits, perf_catchup;
+static double perf_wait_ms, perf_wait_max_ms, perf_late_max_ms, perf_last_tick;
+
+void pcKernelPerfTake(unsigned* waits, double* wait_ms, double* wait_max_ms, unsigned* catchup_ticks, double* late_max_ms, double* last_tick_time)
+{
+    *waits = perf_waits; *wait_ms = perf_wait_ms; *wait_max_ms = perf_wait_max_ms; *catchup_ticks = perf_catchup; *late_max_ms = perf_late_max_ms;
+    *last_tick_time = perf_last_tick;
+    perf_waits = perf_catchup = 0;
+    perf_wait_ms = perf_wait_max_ms = perf_late_max_ms = 0.0;
+}
+
+int pcKernelSetDisplayLock(double display_hz)
+{
+    int k;
+
+    lock_k = 0;
+    lock_ok = 0;
+    if (getenv("RECVX_SPEED") != NULL || display_hz < 20.0)
+    {
+        return 0;
+    }
+
+    k = (int)(display_hz / VBLANK_HZ + 0.5);
+    if (k < 1 || k > 4 || display_hz / (VBLANK_HZ * (double)k) < 0.97 || display_hz / (VBLANK_HZ * (double)k) > 1.03)
+    {
+        pcLog("vsync_lock: display %.4f Hz is not a multiple of 59.94 Hz, keeping the software timer", display_hz);
+        return 0;
+    }
+
+    if (!pcOsVblankInit())
+    {
+        pcLog("vsync_lock: no real-vblank source on this platform, keeping the software timer");
+        return 0;
+    }
+
+    lock_hz = display_hz;
+    lock_k = k;
+    lock_ok = 1;
+    lock_phase = 0;
+    lock_bad = 0;
+    pcLog("vsync_lock: virtual VBLANK follows the display: %.4f Hz, %d real vblank(s) per game vblank (period %.4f ms)", display_hz, k, 1000.0 * (double)k / display_hz);
+
+    return k;
+}
+
+static int lock_active(void)
+{
+    return lock_k > 0 && lock_ok && !pcFastForward;
+}
+
+double pcKernelGameVblankHz(void)
+{
+    return lock_active() ? lock_hz / (double)lock_k : 0.0;
+}
+
 static double vblank_period(void)
 {
     static double base;
+
+    if (lock_active())
+    {
+        return (double)lock_k / lock_hz;
+    }
 
     if (base == 0)
     {
@@ -178,10 +248,17 @@ static int run_interrupts(void)
         next_vblank = now;
     }
 
-    while (now >= next_vblank)
     {
-        next_vblank += vblank_period();
-        vblank_count++;
+        int ticks_now = 0;
+        while (now >= next_vblank)
+        {
+            const double late_ms = (now - next_vblank) * 1000.0;
+
+            if (ticks_now++ > 0) perf_catchup++;
+            if (late_ms > perf_late_max_ms) perf_late_max_ms = late_ms;
+            perf_last_tick = now;
+            next_vblank += vblank_period();
+            vblank_count++;
 
         if (intc_enabled[2])
         {
@@ -200,6 +277,7 @@ static int run_interrupts(void)
         }
 
         fired = 1;
+        }
     }
 
     for (i = 0; i < MAX_ALARMS; i++)
@@ -250,6 +328,58 @@ static void switch_to(int tid)
     (void)from;
 }
 
+/* Sleep until the next interrupt. With vsync_lock, when that interrupt is the VBLANK the wait is a REAL vertical blank (pcOsVblankWait) and the
+ * virtual VBLANK is re-anchored to it, so the game clock has the display's exact period and phase instead of drifting against it. */
+static void kernel_idle_wait(void)
+{
+    double now = pcOsTime();
+    double ne = next_event_time();
+
+    if (lock_active() && ne >= next_vblank && (next_vblank - now) < 1.5 * ((double)lock_k / lock_hz))
+    {
+        const double real_period = 1.0 / lock_hz;
+        const double t = pcOsVblankWait();
+        {
+            const double w = (pcOsTime() - now) * 1000.0;
+            perf_waits++; perf_wait_ms += w; if (w > perf_wait_max_ms) perf_wait_max_ms = w;
+        }
+
+        if (t >= 0.0)
+        {
+            const double dur = t - now;
+
+            lock_waits++;
+            if (dur < 0.25 * real_period || dur > 4.0 * real_period + 0.05)
+            {
+                /* did not block about one refresh (window hidden, composition off, long stall): after 5 in a row, give up the lock */
+                if (++lock_bad >= 5)
+                {
+                    lock_ok = 0;
+                    pcLog("vsync_lock: vblank wait returned after %.2f ms %d times in a row, back to the software timer", dur * 1000.0, lock_bad);
+                    next_vblank = t;
+                }
+            }
+            else
+            {
+                lock_bad = 0;
+            }
+
+            if (lock_ok && ++lock_phase >= lock_k)
+            {
+                lock_phase = 0;
+                next_vblank = t - 1e-6;   /* this wake-up IS a vertical blank: the virtual one fires now and the next is one period after it */
+            }
+
+            return;
+        }
+
+        lock_ok = 0;
+        pcLog("vsync_lock: vblank wait failed, back to the software timer");
+    }
+
+    pcOsSleep(ne - now);
+}
+
 /* Switch to the best ready thread; if nothing can run, wait for interrupts. */
 void pcKernelReschedule(void)
 {
@@ -275,7 +405,7 @@ void pcKernelReschedule(void)
         }
 
         /* every thread is blocked: sleep until the next interrupt */
-        pcOsSleep(next_event_time() - pcOsTime());
+        kernel_idle_wait();
     }
 }
 
@@ -314,7 +444,7 @@ void pcKernelBusyWait(void)
 
     if (!run_interrupts())
     {
-        pcOsSleep(next_event_time() - pcOsTime());
+        kernel_idle_wait();
         run_interrupts();
     }
 
@@ -390,6 +520,10 @@ int StartThread(int thid, void* arg)
 
     t->arg = arg;
     t->fiber = pcOsFiberCreate(stack, thread_entry, (void*)(size_t)thid);
+    if (t->fiber == NULL)
+    {
+        return -1;
+    }
     t->dormant = 0;
     t->waiting = WAIT_NONE;
     t->wakeup_count = 0;
@@ -416,18 +550,6 @@ int DeleteThread(int thid)
     }
 
     memset(t, 0, sizeof(PcThread));
-
-    return thid;
-}
-
-int TerminateThread(int thid)
-{
-    if ((thid == cur_tid) || !threads[thid].used)
-    {
-        return -1;
-    }
-
-    threads[thid].dormant = 1;
 
     return thid;
 }
@@ -511,23 +633,6 @@ int ChangeThreadPriority(int thid, int prio)
     return 0;
 }
 
-int RotateThreadReadyQueue(int prio)
-{
-    kernel_init();
-
-    if (threads[cur_tid].prio == prio)
-    {
-        threads[cur_tid].seq = ++seq_counter;
-    }
-
-    if (!in_interrupt)
-    {
-        pcKernelReschedule();
-    }
-
-    return 0;
-}
-
 int SleepThread(void)
 {
     PcThread* t;
@@ -568,18 +673,6 @@ static int wakeup(int thid)
     }
 
     return thid;
-}
-
-int WakeupThread(int thid)
-{
-    int r;
-
-    kernel_init();
-
-    r = wakeup(thid);
-    check_preempt();
-
-    return r;
 }
 
 int iWakeupThread(int thid)
@@ -646,29 +739,6 @@ int CreateSema(struct SemaParam* param)
     }
 
     return -1;
-}
-
-int DeleteSema(int semid)
-{
-    int i;
-
-    if (!semas[semid].used)
-    {
-        return -1;
-    }
-
-    /* release anything still waiting */
-    for (i = 1; i < MAX_THREADS; i++)
-    {
-        if (threads[i].used && (threads[i].waiting == WAIT_SEMA) && (threads[i].wait_id == semid))
-        {
-            threads[i].waiting = WAIT_NONE;
-        }
-    }
-
-    semas[semid].used = 0;
-
-    return semid;
 }
 
 static int signal_sema(int semid)
@@ -762,33 +832,6 @@ int PollSema(int semid)
     return semid;
 }
 
-int ReferSemaStatus(int semid, struct SemaParam* info)
-{
-    int i, waiting = 0;
-
-    if (!semas[semid].used)
-    {
-        return -1;
-    }
-
-    for (i = 1; i < MAX_THREADS; i++)
-    {
-        if (threads[i].used && (threads[i].waiting == WAIT_SEMA) && (threads[i].wait_id == semid))
-        {
-            waiting++;
-        }
-    }
-
-    info->currentCount = semas[semid].count;
-    info->maxCount = semas[semid].max;
-    info->initCount = semas[semid].init;
-    info->numWaitThreads = waiting;
-    info->attr = semas[semid].attr;
-    info->option = semas[semid].option;
-
-    return semid;
-}
-
 /* ------------------------------------------------------------------------------------------- */
 /* alarms and interrupt handlers */
 
@@ -820,23 +863,6 @@ int SetAlarm(unsigned short time, void (*handler)(int, unsigned short, void*), v
     return iSetAlarm(time, handler, arg);
 }
 
-int iReleaseAlarm(int alarm_id)
-{
-    if ((alarm_id < 1) || (alarm_id > MAX_ALARMS) || !alarms[alarm_id - 1].used)
-    {
-        return -1;
-    }
-
-    alarms[alarm_id - 1].used = 0;
-
-    return alarm_id;
-}
-
-int ReleaseAlarm(int alarm_id)
-{
-    return iReleaseAlarm(alarm_id);
-}
-
 int AddIntcHandler(int cause, int (*handler)(int), int next)
 {
     int k;
@@ -855,18 +881,6 @@ int AddIntcHandler(int cause, int (*handler)(int), int next)
     }
 
     return -1;
-}
-
-int RemoveIntcHandler(int cause, int hid)
-{
-    if ((hid < 1) || (hid > MAX_INTC))
-    {
-        return -1;
-    }
-
-    intc_handlers[cause & 15][hid - 1].handler = NULL;
-
-    return 0;
 }
 
 int EnableIntc(int cause)
@@ -892,27 +906,17 @@ int ExitHandler(void)
     return 0;
 }
 
-int DIntr(void)
-{
-    return 1;
-}
-
-int EIntr(void)
-{
-    return 1;
-}
-
-int sceGsSyncVCallback(int (*func)(int))
+int (*pcKernelSetVblankCallback(int (*func)(int)))(int)
 {
     int (*old)(int) = gs_vsync_callback;
 
     gs_vsync_callback = func;
 
-    return (int)(size_t)old;
+    return old;
 }
 
 /* Wait for the start of the next vertical blank (busy wait on the EE). */
-int sceGsSyncV(int mode)
+void pcKernelWaitVblank(void)
 {
     unsigned int start;
 
@@ -924,8 +928,6 @@ int sceGsSyncV(int mode)
     {
         pcKernelBusyWait();
     }
-
-    return vblank_count & 1;
 }
 
 /* ------------------------------------------------------------------------------------------- */
@@ -934,13 +936,11 @@ int sceGsSyncV(int mode)
 void FlushCache(int op)                     { (void)op; }
 void SyncDCache(void* start, void* end)     { (void)start; (void)end; }
 void InvalidDCache(void* start, void* end)  { (void)start; (void)end; }
-void iSyncDCache(void* start, void* end)    { (void)start; (void)end; }
-void iInvalidDCache(void* start, void* end) { (void)start; (void)end; }
-
 char _gp[4];
 
 /* EE timer 0 as the game configures it (bus clock / 256, ~576 kHz) */
 unsigned int pcHwRcnt0(void)
 {
-    return (unsigned int)(pcOsTime() * (147456000.0 / 256.0));
+    /* through 64 bits: the counter is 32-bit and wraps, but a double above UINT_MAX cannot be cast to unsigned int directly */
+    return (unsigned int)(unsigned long long)(pcOsTime() * (147456000.0 / 256.0));
 }

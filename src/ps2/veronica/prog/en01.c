@@ -3037,7 +3037,7 @@ void bhEne01_PlayerLink(BH_PWORK* ply, BH_PWORK* epw)
     NJS_POINT3 opos;
     NJS_POINT3 ps;
     NJS_POINT3 pd; 
-    int mtn_no;
+    int mtn_no = 0;  /* no motion matched: first table row */
     
     njUnitMatrix(NULL);
     njTranslate(NULL, epw->px, epw->py, epw->pz);
@@ -5417,8 +5417,8 @@ void bhEne01_MV04(BH_PWORK* epw)
 {
     int StupTimer[5] = { 15, 30, 45, 60, 90 };
     BH_PWORK* cepw;
-    int mtn_no1;  
-    int mtn_no2;
+    int mtn_no1 = 15;  /* no motion matched: first case */
+    int mtn_no2 = 215;  /* no motion matched: first case */
 
     cepw = (BH_PWORK*)epw->exp1;
 

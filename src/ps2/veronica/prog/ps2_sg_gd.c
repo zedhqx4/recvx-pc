@@ -220,21 +220,34 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
     
     file_count = 0;
 
-    for (i = 0; i < dvd_image_data_max; i++) 
+    for (i = 0; i < dvd_image_data_max; i++)
     {
-        for (j = 0; j < strlen(dvd_image_data[i].file_name); j++) 
+
+        char normalized_file_name[256];
+        size_t name_len;
+
+        /*
+         * dvd_image_data[].file_name points at string literals in
+         * ps2_dvd_image.c. The console code uppercased that storage in place,
+         * but it is read-only in the native PC executable. Normalize a local
+         * copy instead of writing through the pointer.
+         */
+        name_len = strlen(dvd_image_data[i].file_name);
+        if (name_len >= sizeof(normalized_file_name))
         {
-            if ((dvd_image_data[i].file_name[j] >= 'a') && (dvd_image_data[i].file_name[j] <= 'z')) 
-            {
-                dvd_image_data[i].file_name[j] = dvd_image_data[i].file_name[j] - ' ';
-            }
+            return -1;
         }
+
+        for (j = 0; j < name_len; j++)
+        {
+            char c = dvd_image_data[i].file_name[j];
+            normalized_file_name[j] = ((c >= 'a') && (c <= 'z')) ? (char)(c - ' ') : c;
+        }
+        normalized_file_name[name_len] = 0;
+
+        snprintf(read_f_name, sizeof(read_f_name), "\\%s;1", normalized_file_name);
         
-        dvd_image_data[i].file_name[j] = 0;
-        
-        sprintf(read_f_name, "%s%s;1", "\\", dvd_image_data[i].file_name);
-        
-        while (sceCdSearchFile(&file_data, read_f_name) == 0) 
+        while (sceCdSearchFile(&file_data, read_f_name) == 0)
         {
             int loop;
             
@@ -248,7 +261,9 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
             
             printf("found_serach %s\n", read_f_name);
         }
+
         
+
         if (dvd_image_data[i].link_file != 0) 
         {
             __gdfs_dir_ent[file_count].fad = file_data.lsn;
@@ -259,7 +274,7 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
             
             __gdfs_dir_ent[file_count].sid = 0;
             
-            sprintf((char*)__gdfs_dir_ent[file_count].fname, "%s", dvd_image_data[i].file_name);
+            sprintf((char*)__gdfs_dir_ent[file_count].fname, "%s", normalized_file_name);
             
             file_count++;
             
@@ -281,9 +296,19 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
                 sceCdSync(0);
             } while (sceCdGetError() != 0);
             
+
             link_file_max = ((int*)local_sector_buffer)[1];
             
-            sector_top = ((int*)local_sector_buffer)[2] / 2048; 
+            sector_top = ((int*)local_sector_buffer)[2] / 2048;
+
+            
+
+            if ((link_file_max < 0) ||
+                (link_file_max > rdx_image_data_max) ||
+                (file_count + link_file_max > max_dirent))
+            {
+                return -1;
+            }
             
             for (j = 0; j < link_file_max; j++) 
             {
@@ -315,7 +340,7 @@ Sint32  gdFsInit(Sint32 max_open, void *gdfs_work, Sint32 max_dirent, void *dirb
             
             __gdfs_dir_ent[file_count].sid = 0; 
             
-            sprintf((char*)__gdfs_dir_ent[file_count].fname, "%s", dvd_image_data[i].file_name);
+            sprintf((char*)__gdfs_dir_ent[file_count].fname, "%s", normalized_file_name);
             
             file_count++;
         }

@@ -6,6 +6,7 @@
 #include "pc_scissor.h"
 #include "pc_platform.h"
 
+extern int pcIniGetInt(const char* key, int def);
 typedef struct { float q[4][4]; } ScVert;
 static ScVert g_buf[2][16];
 
@@ -76,9 +77,28 @@ int pcScissorClipPlane(int mask1, int mask2, int xyzflg, float sin, int work0, i
                 c[k] = vu_f(cur.q[0][k] - cur.q[0][3] * sin);
             }
             t = fabsf(vu_div(a[xyzflg], vu_f(c[xyzflg] - a[xyzflg])));
-            for (qd = 0; qd < 4; qd++)
-                for (k = 0; k < 4; k++)
-                    prev.q[qd][k] = vu_f(prev.q[qd][k] + vu_f(cur.q[qd][k] - prev.q[qd][k]) * t);
+            /* INI scissor_color (defecto 1; 0 = como estaba antes de la 0.9.385). El color y la niebla del vertice nuevo se interpolan con el parametro
+             * de PANTALLA (s = t*zc/zv) y no con el de espacio de vista (t). La GS interpola color y niebla linealmente en
+             * pantalla: con t, el color en el vertice recortado no coincide con el del triangulo vecino sin recortar (en el
+             * borde compartido el poligono da 120 y el vecino 107 en el cuarto de la bocina) y se ve un borde duro. Posicion,
+             * profundidad y UV siguen con t (la UV lleva Q). Solo con los dos extremos delante de la camara y en los planos
+             * laterales (xyzflg 0 y 1); en cercano/lejano se queda t. */
+            {
+                static int screen_col = -1;
+                float sc = t;
+                if (screen_col < 0) screen_col = pcIniGetInt("scissor_color", 1) != 0;
+                if (screen_col && xyzflg != 2 && prev.q[1][2] > 0.0f && cur.q[1][2] > 0.0f)
+                {
+                    const float zv = prev.q[1][2] + (cur.q[1][2] - prev.q[1][2]) * t;
+                    if (zv > 0.0f) sc = t * cur.q[1][2] / zv;
+                }
+                for (qd = 0; qd < 4; qd++)
+                    for (k = 0; k < 4; k++)
+                    {
+                        const float w = (qd == 3 || (qd == 1 && k == 3)) ? sc : t;
+                        prev.q[qd][k] = vu_f(prev.q[qd][k] + vu_f(cur.q[qd][k] - prev.q[qd][k]) * w);
+                    }
+            }
             if (prev.q[1][2] < 1.0f) prev.q[1][2] = 1.0f;          /* vmaxw.z vf5, vf5, vf0w */
             dst[pout++] = prev; ret++;
         }

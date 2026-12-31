@@ -128,9 +128,13 @@ static int data_read_sectors(u_int lsn, u_int count, unsigned char* buf)
 
         memset(buf + avail, 0, n * SECTOR - avail);
 
-        if ((avail > 0) && ((_fseeki64(d->f, off, SEEK_SET) != 0) || (fread(buf, 1, avail, d->f) != avail)))
+        if (avail > 0)
         {
-            return 0;
+            if ((_fseeki64(d->f, off, SEEK_SET) != 0) ||
+                (fread(buf, 1, avail, d->f) != avail))
+            {
+                return 0;
+            }
         }
 
         lsn += n;
@@ -348,7 +352,29 @@ static DataFile* data_find(const char* path)
 
 /* ---- ISO image ---- */
 
+static int read_sectors_raw(u_int lsn, u_int count, void* buf);
+
+/* perf_log: lecturas de disco lentas (> 2 ms) a perf_events.txt */
 static int read_sectors(u_int lsn, u_int count, void* buf)
+{
+    int ok;
+    double t0;
+    extern double pcOsTime(void);
+
+    if (!pcPerfOn()) return read_sectors_raw(lsn, count, buf);
+    t0 = pcOsTime();
+    ok = read_sectors_raw(lsn, count, buf);
+    t0 = (pcOsTime() - t0) * 1000.0;
+    if (t0 > 2.0)
+    {
+        char d[64];
+        snprintf(d, sizeof(d), "lsn %u count %u ok %d", lsn, count, ok);
+        pcPerfEvent("cd_read", t0, d);
+    }
+    return ok;
+}
+
+static int read_sectors_raw(u_int lsn, u_int count, void* buf)
 {
     if (data_count > 0)
     {
@@ -484,7 +510,8 @@ static int search_file(const char* path, u_int* lsn, u_int* size)
 
     if (data_count > 0)
     {
-        DataFile* d = data_find(path);
+        DataFile* d;
+        d = data_find(path);
 
         if (d == NULL)
         {
@@ -547,32 +574,6 @@ static int search_file(const char* path, u_int* lsn, u_int* size)
 }
 
 /* Used by the PC layer to read files from the disc by name. Returns malloc'd data. */
-void* pcCdLoadFile(const char* path, u_int* size_out)
-{
-    u_int lsn, size;
-    void* buf;
-
-    if (!search_file(path, &lsn, &size))
-    {
-        return NULL;
-    }
-
-    buf = malloc(((size + SECTOR - 1) / SECTOR) * SECTOR);
-
-    if (!read_sectors(lsn, (size + SECTOR - 1) / SECTOR, buf))
-    {
-        free(buf);
-        return NULL;
-    }
-
-    if (size_out != NULL)
-    {
-        *size_out = size;
-    }
-
-    return buf;
-}
-
 int sceCdInit(int mode)
 {
     if (mode == SCECdEXIT)
@@ -581,12 +582,6 @@ int sceCdInit(int mode)
     }
 
     return pcCdOpen();
-}
-
-int sceCdMmode(int media)
-{
-    (void)media;
-    return 1;
 }
 
 int sceCdSearchFile(sceCdlFILE* fp, const char* name)
@@ -660,16 +655,6 @@ int sceCdPause(void)
     return 1;
 }
 
-int sceCdStandby(void)
-{
-    return 1;
-}
-
-int sceCdGetDiskType(void)
-{
-    return SCECdPS2DVD;
-}
-
 static unsigned char to_bcd(int v)
 {
     return (unsigned char)(((v / 10) << 4) | (v % 10));
@@ -705,52 +690,6 @@ int sceCdStStart(u_int lsn, sceCdRMode* mode)
     (void)mode;
     st_lsn = lsn;
     st_active = 1;
-    return 1;
-}
-
-int sceCdStRead(u_int sectors, u_int* buf, u_int mode, u_int* err)
-{
-    (void)mode;
-
-    if (!st_active || !read_sectors(st_lsn, sectors, buf))
-    {
-        if (err != NULL)
-        {
-            *err = SCECdErREAD;
-        }
-
-        return 0;
-    }
-
-    st_lsn += sectors;
-
-    if (err != NULL)
-    {
-        *err = SCECdErNO;
-    }
-
-    return sectors;
-}
-
-int sceCdStStop(void)
-{
-    st_active = 0;
-    return 1;
-}
-
-int sceCdStSeek(u_int lsn)
-{
-    st_lsn = lsn;
-    return 1;
-}
-
-int sceCdStPause(void)
-{
-    return 1;
-}
-
-int sceCdStResume(void)
-{
     return 1;
 }
 

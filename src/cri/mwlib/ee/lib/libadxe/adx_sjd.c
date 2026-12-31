@@ -141,11 +141,6 @@ void ADXSJD_SetInSj(ADXSJD sjd, SJ sj)
     sjd->sji = sj;
 }
 
-// 100% matching!
-void ADXSJD_SetOutSj(ADXSJD sjd, Sint32 chno, SJ sj)
-{
-    sjd->sjo[chno] = sj;
-}
 
 // 100% matching!
 void ADXSJD_SetMaxDecSmpl(ADXSJD sjd, Sint32 nsmpl)
@@ -430,11 +425,6 @@ void ADXSJD_ExecServer(void)
     }
 }
 
-// 100% matching!
-Sint32 ADXSJD_GetDecDtLen(ADXSJD sjd) 
-{
-    return sjd->total_decdtlen;
-}
 
 // 100% matching!
 Sint32 ADXSJD_GetDecNumSmpl(ADXSJD sjd) 
@@ -448,18 +438,7 @@ void ADXSJD_SetDecPos(ADXSJD sjd, Sint32 decpos)
     sjd->decpos = decpos;
 }
 
-// 100% matching!
-Sint32 ADXSJD_GetDecPos(ADXSJD sjd) 
-{
-    return sjd->decpos;
-}
 
-// 100% matching!
-void ADXSJD_EntryFltFunc(ADXSJD sjd, void (*f)(), void *obj)
-{
-    sjd->dfltfunc = f;
-    sjd->dfltobj = obj;
-}
 
 // 100% matching!
 void ADXSJD_EntryTrapFunc(ADXSJD sjd, void (*f)(), void *obj)
@@ -474,11 +453,6 @@ void ADXSJD_SetTrapNumSmpl(ADXSJD sjd, Sint32 nsmpl)
     sjd->dtrpsmpl = nsmpl;
 }
 
-// 100% matching!
-Sint32 ADXSJD_GetTrapNumSmpl(ADXSJD sjd)
-{
-    return sjd->dtrpsmpl;
-}
 
 // 100% matching!
 void ADXSJD_SetTrapCnt(ADXSJD sjd, Sint32 nsmpl)
@@ -486,11 +460,6 @@ void ADXSJD_SetTrapCnt(ADXSJD sjd, Sint32 nsmpl)
     sjd->dtrpcnt = nsmpl;
 }
 
-// 100% matching!
-Sint32 ADXSJD_GetTrapCnt(ADXSJD sjd)
-{
-    return sjd->dtrpcnt;
-}
 
 // 100% matching!
 void ADXSJD_SetTrapDtLen(ADXSJD sjd, Sint32 nbyte)
@@ -498,11 +467,6 @@ void ADXSJD_SetTrapDtLen(ADXSJD sjd, Sint32 nbyte)
     sjd->dtrpdtlen = nbyte;
 }
 
-// 100% matching!
-Sint32 ADXSJD_GetTrapDtLen(ADXSJD sjd)
-{
-    return sjd->dtrpdtlen;
-}
 
 // 100% matching!
 Sint32 ADXSJD_GetFormat(ADXSJD sjd)
@@ -534,11 +498,6 @@ Sint32 ADXSJD_GetBlkSmpl(ADXSJD sjd)
     return ADXB_GetBlkSmpl(sjd->adxb);
 }
 
-// 100% matching!
-Sint32 ADXSJD_GetBlkLen(ADXSJD sjd)
-{
-    return ADXB_GetBlkLen(sjd->adxb);
-}
 
 // 100% matching!
 Sint32 ADXSJD_GetTotalNumSmpl(ADXSJD sjd)
@@ -546,11 +505,6 @@ Sint32 ADXSJD_GetTotalNumSmpl(ADXSJD sjd)
     return ADXB_GetTotalNumSmpl(sjd->adxb);
 }
 
-// 100% matching!
-Sint32 ADXSJD_GetCof(ADXSJD sjd)
-{
-    return ADXB_GetCof(sjd->adxb);
-}
 
 // 100% matching!
 Sint32 ADXSJD_GetNumLoop(ADXSJD sjd)
@@ -558,11 +512,6 @@ Sint32 ADXSJD_GetNumLoop(ADXSJD sjd)
     return ADXB_GetNumLoop(sjd->adxb);
 }
 
-// 100% matching!
-Sint32 ADXSJD_GetLpInsNsmpl(ADXSJD sjd)
-{
-    return ADXB_GetLpInsNsmpl(sjd->adxb);
-}
 
 // 100% matching!
 Sint32 ADXSJD_GetLpStartPos(ADXSJD sjd)
@@ -588,17 +537,7 @@ Sint32 ADXSJD_GetLpEndOfst(ADXSJD sjd)
     return ADXB_GetLpEndOfst(sjd->adxb);
 }
 
-// 100% matching!
-Sint32 ADXSJD_GetHdrLen(ADXSJD sjd)
-{
-    return sjd->hdrlen;
-}
 
-// 100% matching!
-Sint32 ADXSJD_GetFmtBps(ADXSJD sjd)
-{
-    return ADXB_GetFmtBps(sjd->adxb);
-}
 
 // 100% matching!
 void* ADXSJD_GetSpsdInfo(ADXSJD sjd)

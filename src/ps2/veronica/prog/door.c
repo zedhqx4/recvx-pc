@@ -362,8 +362,6 @@ void bhExitDoor()
 		
         bhGarbageTexture(NULL, 0);
 
-        Ps2ClearOT();
-
         if (sys->fade_an > 0) 
 		{
             bhDrawScreenFade();
@@ -519,6 +517,13 @@ int bhControlDoor()
             
             njSetPerspective(12743);
             
+            {
+                /* Puerta de las pantallas de carga: laminas casi coplanares (marco, hoja, herrajes) que la GS desempata por orden de dibujo
+                   con Z16. Con z_quant_local=1 el resto de la escena usa profundidad exacta; aqui se cuantiza como en la consola. */
+                extern void pcRendererSetZQuantForce(int context, int on);
+                pcRendererSetZQuantForce(1, 1);
+            }
+            
             if ((dwP->status & 0x100))
             {
                 ryExcuteFade(-0.8f, dwP->fde_col, dwP->fde_rate);
@@ -528,6 +533,11 @@ int bhControlDoor()
             else 
             {
                 njCnkEasyMultiDrawObject(dwP->dor_mdl.objP);
+            }
+            
+            {
+                extern void pcRendererSetZQuantForce(int context, int on);
+                pcRendererSetZQuantForce(1, 0);
             }
             
             njPopMatrix(1);
@@ -1969,7 +1979,7 @@ static void LightProc2(_door_wrk* dwP)
 // 100% matching!
 static int CompareSint32(int val_a, int cmp_typ, int val_b)
 {
-    int ret; // not from the debugging symbols
+    int ret = 0; // not from the debugging symbols  /* cmp_typ outside -2..2 */
 
     // the statement below is just to get rid of the warning
     if (0) 

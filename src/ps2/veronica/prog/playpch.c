@@ -147,6 +147,81 @@ void PlyPchMain(BH_PWORK* ewP)
 }
 
 // 100% matching!
+/* INI joint_log=1: diagnostic for the one-frame glitch of the aiming arm. The Euler angles above are read back from a matrix
+ * with atan2f/asinf; close to +-90 degrees on Y (m[2] near +-1) that read-back is ill-conditioned, so the x and z it returns
+ * depend on the last bits of the matrix. Logs a line when the matrix is within 1.8 degrees of that pole, or when an angle jumps
+ * by more than 0x1000 (22 degrees) since the last call for the same arm. Off by default; at most 400 lines. */
+int pcIniGetInt(const char* key, int def);
+void pcLog(const char* fmt, ...);
+
+static void JointRotDiag(const char* rutP, int yaw, const float* m, const int* out)
+{
+    static int on = -1, lines, tick;
+    static const char* arm[2];
+    static int prev[2][3], have[2];
+    int side, k, jump = 0;
+    float pole;
+
+    if (on < 0)
+    {
+        on = (pcIniGetInt("joint_log", 0) != 0);
+    }
+
+    if (!on)
+    {
+        return;
+    }
+
+    /* rutP has moved to the end of its route; each arm always ends at the same address, so that tells the two arms apart */
+    for (side = 0; side < 2; side++)
+    {
+        if (arm[side] == NULL)
+        {
+            arm[side] = rutP;
+        }
+        if (arm[side] == rutP)
+        {
+            break;
+        }
+    }
+
+    if (side == 2)
+    {
+        return;
+    }
+
+    tick++;
+    pole = (m[2] < 0.0f) ? -m[2] : m[2];
+
+    for (k = 0; k < 3; k++)
+    {
+        int d = (short)(out[k] - prev[side][k]);
+
+        if (d < 0)
+        {
+            d = -d;
+        }
+        if (have[side] && (d > 0x1000))
+        {
+            jump = 1;
+        }
+    }
+
+    if (((pole > 0.9995f) || jump) && (lines < 400))
+    {
+        lines++;
+        pcLog("joint_log: call %d arm %d yaw %d m[0]=%.7g m[1]=%.7g m[2]=%.7g m[6]=%.7g m[10]=%.7g ang=(%d,%d,%d) prev=(%d,%d,%d)%s%s",
+              tick, side, yaw, m[0], m[1], m[2], m[6], m[10], out[0], out[1], out[2], prev[side][0], prev[side][1], prev[side][2],
+              (pole > 0.9995f) ? " NEAR_POLE" : "", jump ? " JUMP" : "");
+    }
+
+    for (k = 0; k < 3; k++)
+    {
+        prev[side][k] = out[k];
+    }
+    have[side] = 1;
+}
+
 static void MixSetToJointRot(NJS_CNK_OBJECT* basP, char* rutP, NJS_CNK_OBJECT* objP, int yaw)
 {
     NJS_MATRIX* mtx0P, *mtx1P;    
@@ -179,6 +254,8 @@ static void MixSetToJointRot(NJS_CNK_OBJECT* basP, char* rutP, NJS_CNK_OBJECT* o
     basP->ang[0] = (int)(10430.381f * atan2f(mtx0P[0][6], mtx0P[0][10]));
     basP->ang[1] = (int)(10430.381f * asinf(-mtx0P[0][2]));
     basP->ang[2] = (int)(10430.381f * atan2f(mtx0P[0][1], mtx0P[0][0]));
+
+    JointRotDiag(rutP, yaw, mtx0P[0], basP->ang);
 }
 
 // 100% matching!
@@ -228,6 +305,94 @@ static void GetOneObjectMotion(BH_PWORK* ewP, int obj_no, int* ang)
 }
 
 // 100% matching!
+/* INI joint_log=1: one line for a blend step that moves any angle by more than 0x3000 (67 degrees) in one call, with the whole
+ * state of the step (see JointRotDiag). At most 200 lines. */
+static void BlendDiag(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, const int* in, const int* ang, int sum1, int flipped, const int* sIn, const int* dIn, float rate, const int* out)
+{
+    static int on = -1, lines;
+    int k, big = 0;
+
+    if (on < 0)
+    {
+        on = (pcIniGetInt("joint_log", 0) != 0);
+    }
+
+    if (!on || (lines >= 200))
+    {
+        return;
+    }
+
+    for (k = 0; k < 3; k++)
+    {
+        int d = (short)(out[k] - in[k]);
+
+        if (d < 0)
+        {
+            d = -d;
+        }
+        if (d > 0x3000)
+        {
+            big = 1;
+        }
+    }
+
+    if (big)
+    {
+        lines++;
+        pcLog("blend_log: obj %p mtn %d frm %d hokan_count %u rate_in %d rate %.4f sum1 %d flipped %d (bit1 = blend_tie used) src=(%d,%d,%d) target=(%d,%d,%d) tmpS=(%d,%d,%d) tmpD=(%d,%d,%d) out=(%d,%d,%d)",
+              (void*)objP, (int)ewP->mtn_no, (int)ewP->frm_no, (unsigned)ewP->hokan_count, (int)ewP->hokan_rate, rate, sum1, flipped,
+              in[0], in[1], in[2], ang[0], ang[1], ang[2], sIn[0], sIn[1], sIn[2], dIn[0], dIn[1], dIn[2], out[0], out[1], out[2]);
+    }
+}
+
+/* Similarity of two rotations given as ZYX Euler angles: the sum of the products of the 3x3 parts of their matrices, which is
+ * 1 + 2 cos(angle between them) for the rotation that takes one to the other. Larger means closer. */
+static float RotCloseness(const int* a, const int* b)
+{
+    NJS_MATRIX ma, mb;
+    static const int idx[9] = { 0, 1, 2, 4, 5, 6, 8, 9, 10 };
+    float sum = 0.0f;
+    int k;
+
+    njUnitMatrix(ma);
+    njRotateXYZ(ma, a[0], a[1], a[2]);
+    njUnitMatrix(mb);
+    njRotateXYZ(mb, b[0], b[1], b[2]);
+
+    for (k = 0; k < 9; k++)
+    {
+        sum += ma[idx[k]] * mb[idx[k]];
+    }
+    return sum;
+}
+
+/* INI blend_tie (on by default, blend_tie=0 turns it off): when the short-way-round difference of a YZX angle is about half a turn (see BLEND_TIE_MIN), the
+ * (short) cast picks a side by accident: -32768 sends the blend the long way, +32767 the short way. Which one the integers land
+ * on depends on the last bit of atan2f/asinf, so it can differ between libms (glibc vs the Windows CRT). The result is a
+ * one-to-four-frame pose of the aiming arm turned about 180 degrees. With it on both sides are tried and the one whose
+ * result is closest to the source and the target rotation is used. Only blends with such a tie are touched. */
+/* Distance from half a turn (32768) within which a difference counts as a tie. The logged glitches had 32768, 32777 and 32780, so
+ * +-1 is not enough; 1024 units is about 1.4 degrees and the choice below is made by closeness anyway. */
+#define BLEND_TIE_MIN (32768 - 1024)
+
+static int BlendTieOn(void)
+{
+    static int on = -1;
+
+    if (on < 0)
+    {
+        on = (pcIniGetInt("blend_tie", 1) != 0);
+    }
+    return on;
+}
+
+/* Radians to 16-bit angle units for the arm IK. acosf/asinf of an argument a hair outside -1..1 (rounding) is NaN, and (int)NaN is
+ * undefined: x86 gives 0x80000000, whose low 16 bits are 0 (the angle every caller ends up using), ARM gives 0. Say 0 outright. */
+static int IkAngle(float v)
+{
+    return (v != v) ? 0 : (int)v;
+}
+
 static void SetOneObjectMotion(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, int* ang) 
 {
     int* srcP;  
@@ -235,10 +400,16 @@ static void SetOneObjectMotion(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, int* ang)
     short dlt;   
     int sum1;    
     static int tmpS[3], tmpD[3]; 
+    int in[3], sIn[3], dIn[3], flipped, tieUsed = 0;
     
     if (ewP->hokan_count != 0) 
     {
         srcP = objP->ang;
+        
+        in[0] = srcP[0];
+        in[1] = srcP[1];
+        in[2] = srcP[2];
+        flipped = 0;
         
         dlt = ang[0] - srcP[0];
         
@@ -290,21 +461,82 @@ static void SetOneObjectMotion(BH_PWORK* ewP, NJS_CNK_OBJECT* objP, int* ang)
             
             srcP = objP->ang;
             
-            *srcP = 32768 + *srcP++;
-            *srcP = 32768 - *srcP;
-            *srcP = 32768 + *++srcP;
+            /* (x, y, z) -> (x + 180 deg, 180 deg - y, z + 180 deg): the same rotation as another Euler triple, so that the
+             * blend below goes the short way round. `*srcP = 32768 + *srcP++;` modifies and reads srcP with no sequence
+             * point; gcc 16 left x alone and stored garbage in y (the aiming arm moved wrongly while blending), so the
+             * indices are explicit. Same fix as the three sites in Motion.c. srcP is not used afterwards. */
+            srcP[0] = 32768 + srcP[0];
+            srcP[1] = 32768 - srcP[1];
+            srcP[2] = 32768 + srcP[2];
+            
+            flipped = 1;
         }
         
         AngZyxToYzx(objP->ang, tmpS);
         AngZyxToYzx(ang,       tmpD);
         
+        sIn[0] = tmpS[0]; sIn[1] = tmpS[1]; sIn[2] = tmpS[2];
+        dIn[0] = tmpD[0]; dIn[1] = tmpD[1]; dIn[2] = tmpD[2];
+        
         rate = 0.000015258789f * (65536 - ewP->hokan_rate);
         
-        tmpS[0] += (int)(rate * (short)(tmpD[0] - tmpS[0]));
-        tmpS[1] += (int)(rate * (short)(tmpD[1] - tmpS[1]));
-        tmpS[2] += (int)(rate * (short)(tmpD[2] - tmpS[2]));
+        {
+            int dl[3], k, tie = 0;
+
+            for (k = 0; k < 3; k++)
+            {
+                dl[k] = (short)(tmpD[k] - tmpS[k]);
+                if ((dl[k] >= BLEND_TIE_MIN) || (dl[k] <= -BLEND_TIE_MIN))
+                {
+                    tie |= (1 << k);
+                }
+            }
+
+            if (tie && BlendTieOn())
+            {
+                int altS[3], altO[3], curS[3], curO[3];
+                float scoreCur, scoreAlt;
+
+                for (k = 0; k < 3; k++)
+                {
+                    curS[k] = tmpS[k] + (int)(rate * dl[k]);
+                    /* the other side of the tie, as an int so that +32768 is representable */
+                    altS[k] = (tie & (1 << k)) ? tmpS[k] + (int)(rate * ((dl[k] < 0) ? dl[k] + 65536 : dl[k] - 65536)) : curS[k];
+                }
+                AngYzxToZyx(curS, curO);
+                AngYzxToZyx(altS, altO);
+                scoreCur = RotCloseness(curO, objP->ang) + RotCloseness(curO, ang);
+                scoreAlt = RotCloseness(altO, objP->ang) + RotCloseness(altO, ang);
+
+                for (k = 0; k < 3; k++)
+                {
+                    tmpS[k] = (scoreAlt > scoreCur) ? altS[k] : curS[k];
+                }
+                tieUsed = (scoreAlt > scoreCur);
+
+                if (pcIniGetInt("joint_log", 0) != 0)
+                {
+                    static int tieLines;
+
+                    if (tieLines < 100)
+                    {
+                        tieLines++;
+                        pcLog("blend_tie: obj %p mtn %d frm %d rate %.4f tie axes %d scoreCur %.3f scoreAlt %.3f -> %s",
+                              (void*)objP, (int)ewP->mtn_no, (int)ewP->frm_no, rate, tie, scoreCur, scoreAlt, tieUsed ? "other side" : "kept");
+                    }
+                }
+            }
+            else
+            {
+                tmpS[0] += (int)(rate * dl[0]);
+                tmpS[1] += (int)(rate * dl[1]);
+                tmpS[2] += (int)(rate * dl[2]);
+            }
+        }
         
         AngYzxToZyx(tmpS, objP->ang);
+        
+        BlendDiag(ewP, objP, in, ang, sum1, flipped | (tieUsed << 1), sIn, dIn, rate, objP->ang);
     }
     else 
     {
@@ -1261,7 +1493,7 @@ void bhArmIkMdk(BH_PWORK* ewP, int bas_no, NJS_POINT3* effP, int rot)
     
     njRotateZ(lcmat, rot);
     
-    njSinCos((int)(10430.381f * acosf(((((lb1 * lb1) + (lb0 * lb0)) - (l01 * l01)) / ((2.0f * lb1) * lb0)))), &vtP->x, &vtP->z);
+    njSinCos(IkAngle(10430.381f * acosf(((((lb1 * lb1) + (lb0 * lb0)) - (l01 * l01)) / ((2.0f * lb1) * lb0)))), &vtP->x, &vtP->z);
     
     vtP->x *= lb0;
     vtP->y = 0;
@@ -1277,7 +1509,7 @@ void bhArmIkMdk(BH_PWORK* ewP, int bas_no, NJS_POINT3* effP, int rot)
     obj0P->ang[1] = (int)(10430.381f * asinf(-vtP->z));
     
     obj0P->ang[0] = (int)(10430.381f * atan2f(vyP->z, vb1P->z));
-    obj1P->ang[1] = (int)(10430.381f * acosf((((lb1 * lb1) - (lb0 * lb0)) - (l01 * l01)) / ((2.0f * lb0) * l01)));
+    obj1P->ang[1] = IkAngle(10430.381f * acosf((((lb1 * lb1) - (lb0 * lb0)) - (l01 * l01)) / ((2.0f * lb0) * l01)));
     
     njPopMatrixEx();
 }

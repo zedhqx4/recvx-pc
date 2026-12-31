@@ -9,6 +9,11 @@
 #include "../../include/ps2/veronica/prog/ps2_loadtim2.h"
 #include "pc_renderer.h"
 #include "pc_platform.h"
+#include "../include/pc_texture.h"
+#include "../include/pc_texreplace.h"
+#include "../include/pc_hdtex.h"
+#define XXH_INLINE_ALL
+#include "../third_party/xxhash.h"
 #include "../include/pc_game_profile.h"
 
 #define PC_TEX_CACHE_MAX 4096
@@ -19,6 +24,7 @@ typedef struct {
     unsigned short width, height;
     unsigned char image_type, clut_type, pict_format;
     unsigned int texture;
+    unsigned int last_frame;   /* frame of the last bind, for evicting the oldest entry when the table is full */
     int used;
 } PcNativeTextureEntry;
 
@@ -102,6 +108,32 @@ int pcTextureStoreScreenRect(const void* image, int x, int y, int width, int hei
     return 1;
 }
 
+void pcTextureCaptureScreen(void* image)
+{
+    static unsigned char rgba[512 * 512 * 4];
+    unsigned char* out = (unsigned char*)image;
+    int i;
+
+    if (image == NULL) return;
+
+    pcRendererFlushTransparent();
+    pcTextureInvalidateSources();
+
+    if (pcIniGetInt("rtt_gpu_copy", 1) != 0) {
+        if (pcTextureStoreScreenRect(image, 0, 0, 512, 512, 512, 512)) return;
+        pcLog("render texture: GPU capture failed; using full CPU readback fallback");
+    }
+    pcTextureInvalidateRenderTarget(image);
+
+    if (!pcRendererReadScreenRect(0, 0, 512, 512, rgba)) return;
+    for (i = 0; i < 512 * 512; i++) {
+        out[i * 4] = rgba[i * 4];
+        out[i * 4 + 1] = rgba[i * 4 + 1];
+        out[i * 4 + 2] = rgba[i * 4 + 2];
+        out[i * 4 + 3] = 0x80;
+    }
+}
+
 void pcTextureInvalidateRenderTarget(const void* image)
 {
     PcRenderTargetEntry* entry = find_render_target((const unsigned char*)image);
@@ -124,16 +156,6 @@ void pcTextureForgetRenderTarget(const void* image)
     if (entry == NULL) return;
     if (entry->texture != 0) pcRendererDeleteTexture(entry->texture);
     memset(entry, 0, sizeof(*entry));
-}
-
-void pcTextureReleaseRenderTargets(void)
-{
-    int i;
-    for (i = 0; i < PC_RENDER_TARGET_MAX; i++) {
-        if (render_targets[i].used && render_targets[i].texture != 0)
-            pcRendererDeleteTexture(render_targets[i].texture);
-        memset(&render_targets[i], 0, sizeof(render_targets[i]));
-    }
 }
 
 static const unsigned char block32[4][8] = {
@@ -355,9 +377,60 @@ static int build_palette(const TIM2_PICTUREHEADER* ph, const unsigned char* clut
     return (int)n;
 }
 
+/* Clave de PCSX2 de una textura paletizada: XXH3-64 sobre los bloques de 256 bytes de la memoria de la GS que cubre la textura (en orden
+ * de bloque: filas de bloques y, dentro, columnas), construidos aqui desde el raster de indices con las mismas tablas de columna que usa la
+ * decodificacion. Bloques: 8 bits 16x16, 4 bits 32x16. Devuelve 0 si la textura no es multiplo de bloque o no es potencia de dos. */
+static int hd_block_hash(const unsigned char* idx, unsigned int w, unsigned int h, int is8, unsigned long long* out)
+{
+    unsigned int bw = is8 ? 16u : 32u, x0, y0, xx, yy;
+    XXH3_state_t* st;
+    if (!idx || w < bw || h < 16u || (w % bw) || (h % 16u) || (w & (w - 1u)) || (h & (h - 1u))) return 0;
+    st = XXH3_createState();
+    if (!st) return 0;
+    XXH3_64bits_reset(st);
+    for (y0 = 0; y0 < h; y0 += 16u) for (x0 = 0; x0 < w; x0 += bw) {
+        unsigned char blk[256];
+        memset(blk, 0, sizeof blk);
+        for (yy = 0; yy < 16u; yy++) for (xx = 0; xx < bw; xx++) {
+            unsigned int v = idx[(size_t)(y0 + yy) * w + x0 + xx];
+            if (is8) blk[col8[yy][xx]] = (unsigned char)v;
+            else {
+                unsigned int n = col4[yy][xx];
+                blk[n >> 1] = (unsigned char)((n & 1u) ? (blk[n >> 1] | (unsigned)((v & 15u) << 4)) : (blk[n >> 1] | (v & 15u)));
+            }
+        }
+        XXH3_64bits_update(st, blk, sizeof blk);
+    }
+    *out = XXH3_64bits_digest(st);
+    XXH3_freeState(st);
+    return 1;
+}
+
+/* Paleta tal como la ve la GS (32 bits crudos, orden de indice, alfa 0..0x80): la de la VRAM tal cual, o la del archivo TIM2 en RGB32 con
+ * la misma permutacion CSM1 que build_palette. Devuelve el numero de entradas (16 u 256) o 0 si no se puede (paleta de 16/24 bits o corta). */
+static unsigned int hd_raw_palette(const TIM2_PICTUREHEADER* ph, const unsigned char* clut, int clut_in_vram, unsigned char* out)
+{
+    int is8 = ph->ImageType == TIM2_IDTEX8;
+    unsigned int want = is8 ? 256u : 16u, i;
+    int csm1;
+    if (!clut) return 0;
+    if (clut_in_vram) { memcpy(out, clut, (size_t)want * 4u); return want; }
+    if ((ph->ClutType & 0x7Fu) != (unsigned)TIM2_RGB32 || ph->ClutColors < want) return 0;
+    csm1 = (ph->ClutType & 0x80u) == 0 && ((is8 && ph->ClutColors >= 256) || (!is8 && ph->ClutSize >= 128));
+    for (i = 0; i < want; i++) {
+        unsigned int si = csm1 ? ((i & 0xE7u) | ((i & 8u) << 1) | ((i & 16u) >> 1)) : i;
+        memcpy(out + (size_t)i * 4u, clut + (size_t)si * 4u, 4);
+    }
+    return want;
+}
+
+static unsigned int hd_logged_lines;   /* lineas hd_textures: ya escritas (tope 3000) */
+
+static unsigned int log2_pow2(unsigned int v) { unsigned int n = 0; while (v > 1u) { v >>= 1; n++; } return n; }
+
 static int decode_tim2(const TIM2_PICTUREHEADER_EX* ext, const TIM2_PICTUREHEADER* ph,
                        const unsigned char* image, const unsigned char* clut, int clut_in_vram,
-                       unsigned char* rgba)
+                       unsigned char* rgba, unsigned char* idx_out)
 {
     unsigned int w = ph->ImageWidth, h = ph->ImageHeight, x, y;
     unsigned int bw = 0;
@@ -386,7 +459,7 @@ static int decode_tim2(const TIM2_PICTUREHEADER_EX* ext, const TIM2_PICTUREHEADE
         return 1;
     }
     /* Ps2PxlconvCheck (ps2_loadtim2.c) convierte EN SITIO las texturas de 4/8 bits con 128 < w,h < 1024: el juego las sube luego
-     * como imagen PSMCT32 (w/2 x h/2 para 8 bits, w/2 x h/4 para 4 bits, ver el cargador con LoadToVram(...,0,...)), de modo que
+     * como imagen PSMCT32 (w/2 x h/2 para 8 bits, w/2 x h/4 para 4 bits, ver el antiguo cargador LoadToVram(...,0,...), ya retirado), de modo que
      * la memoria de la GS queda en layout PSMT8/PSMT4. Para decodificarlas: (1) swizzle PSMCT32 del raster -> memoria GS,
      * (2) lectura swizzle PSMT8/PSMT4 de esa memoria. Las pequenas (<=128) se suben lineales por PSMT8/PSMT4. */
     if ((ph->ImageType == TIM2_IDTEX8 || ph->ImageType == TIM2_IDTEX4) && w > 128 && h > 128 && w < 1024 && h < 1024) {
@@ -417,6 +490,7 @@ static int decode_tim2(const TIM2_PICTUREHEADER_EX* ext, const TIM2_PICTUREHEADE
                 index = ((offset >> 1) < total) ? mem[offset >> 1] : 0;
                 index = (offset & 1u) ? (index >> 4) : (index & 15u);
             }
+            if (idx_out) idx_out[px] = (unsigned char)index;
             if (index >= palette_count) index = 0;
             memcpy(rgba + px * 4u, palette + (size_t)index * 4u, 4);
         }
@@ -429,6 +503,7 @@ static int decode_tim2(const TIM2_PICTUREHEADER_EX* ext, const TIM2_PICTUREHEADE
             unsigned int index;
             if (o >= ph->ImageSize) return 0;
             index = image[o];
+            if (idx_out) idx_out[o] = (unsigned char)index;
             if (index >= palette_count) index = 0;
             memcpy(rgba + o * 4u, palette + (size_t)index * 4u, 4);
         }
@@ -441,6 +516,7 @@ static int decode_tim2(const TIM2_PICTUREHEADER_EX* ext, const TIM2_PICTUREHEADE
             if ((o >> 1) >= ph->ImageSize) return 0;
             index = image[o >> 1];
             index = (o & 1u) ? (index >> 4) : (index & 15u);
+            if (idx_out) idx_out[o] = (unsigned char)index;
             if (index >= palette_count) index = 0;
             memcpy(rgba + o * 4u, palette + (size_t)index * 4u, 4);
         }
@@ -459,12 +535,35 @@ static PcNativeTextureEntry* find_entry(unsigned int gindex, unsigned int bank)
     return NULL;
 }
 
+/* Entries are keyed by Gindex and bank and nothing frees them when a room is left, so after a few hours of play (about half
+ * the game) the 4096 slots are all taken by textures of rooms that are gone. A full table used to make every later texture
+ * fail: it was decoded, uploaded and thrown away again on every bind, and drawn with no texture (a room ran at a crawl). Now
+ * the entry that was bound longest ago is evicted. Entries bound in the last 8 frames are never taken, so nothing the current
+ * frame still draws goes away. */
 static PcNativeTextureEntry* allocate_entry(void)
 {
-    unsigned int i;
+    unsigned int i, now, oldest_age = 0;
+    PcNativeTextureEntry* oldest = NULL;
+    static unsigned int evictions;
+
     for (i = 0; i < PC_TEX_CACHE_MAX; i++)
         if (!texture_cache[i].used) return &texture_cache[i];
-    return NULL;
+
+    now = pcRendererFrameNumber();
+    for (i = 0; i < PC_TEX_CACHE_MAX; i++) {
+        unsigned int age = now - texture_cache[i].last_frame;
+        if (age > 8u && (oldest == NULL || age > oldest_age)) {
+            oldest = &texture_cache[i];
+            oldest_age = age;
+        }
+    }
+    if (oldest == NULL) return NULL;
+
+    if (evictions++ == 0)
+        pcLog("native texture: the %d-entry cache is full; evicting the least recently bound texture from now on", PC_TEX_CACHE_MAX);
+    if (oldest->texture != 0) pcRendererDeleteTexture(oldest->texture);
+    memset(oldest, 0, sizeof(*oldest));
+    return oldest;
 }
 
 /* log each (gindex, reason) once: the same texture is requested every frame */
@@ -552,6 +651,24 @@ static void debug_dump_texture(const TIM2_PICTUREHEADER_EX* ext, const TIM2_PICT
  * sampler depende de quien la cargo ultima. */
 static int native_texture_load_impl(NJS_TEXMEMLIST* addr);
 
+/* Texturas nuevas (fallo de cache) repartidas entre la carga de sala (entre "bytes expanded" y "free after setup") y el juego. Solo cuentas: el
+ * resumen sale en el log en la siguiente carga de sala. */
+extern double pcOsTime(void);
+static int room_phase;
+static unsigned int new_load_n, new_play_n;
+static double new_load_ms, new_play_ms, new_play_max_ms;
+
+void pcTextureRoomPhase(int loading) { room_phase = loading ? 1 : 0; }
+
+void pcTextureRoomSummary(void)
+{
+    if (new_load_n + new_play_n != 0u)
+        pcLog("texturas nuevas desde la carga anterior: %u durante la carga (%.1f ms), %u ya en juego (%.1f ms, la peor %.1f ms)",
+              new_load_n, new_load_ms, new_play_n, new_play_ms, new_play_max_ms);
+    new_load_n = new_play_n = 0u;
+    new_load_ms = new_play_ms = new_play_max_ms = 0.0;
+}
+
 /* Perfil (profile_game=1): CPU de pcNativeTextureLoad por frame, repartido en hash de contenido, decodificacion+subida y enlace. */
 static double tex_ms_total, tex_ms_hash, tex_ms_new, tex_ms_bind;
 static unsigned tex_calls, tex_calls_new, tex_logged_frame;
@@ -560,6 +677,14 @@ int pcNativeTextureLoad(NJS_TEXMEMLIST* addr)
 {
     int result;
     double t0;
+    if (pcPerfOn() && !pcGameProfileEnabled()) {
+        extern double pcOsTime(void);
+        t0 = pcOsTime();
+        result = native_texture_load_impl(addr);
+        t0 = (pcOsTime() - t0) * 1000.0;
+        if (t0 > 2.0) pcPerfEvent("texture_load", t0, "");
+        return result;
+    }
     if (!pcGameProfileEnabled()) return native_texture_load_impl(addr);
     t0 = pcGameProfileNowMs();
     result = native_texture_load_impl(addr);
@@ -593,6 +718,8 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
     int linear = 1, wrap_u = 1, wrap_v = 1;
     int clut_in_vram = 0;
     double bind_t0 = 0.0;
+    int decoded_ok;
+    unsigned char* hd_idx = NULL;
 
     if (addr == NULL || addr->texinfo.texsurface.pSurface == NULL) {
         pcRendererBindTexture(0);
@@ -686,8 +813,10 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         entry->image_type == ph->ImageType && entry->clut_type == ph->ClutType &&
         entry->pict_format == ph->PictFormat) {
         texture = entry->texture;
+        entry->last_frame = pcRendererFrameNumber();
     } else {
         double tn0 = pcGameProfileEnabled() ? pcGameProfileNowMs() : 0.0;
+        double new_t0 = pcOsTime();
         pixels = (size_t)ph->ImageWidth * ph->ImageHeight;
         if (pixels > (size_t)2048 * 2048 || pixels > SIZE_MAX / 4u) {
             pcRendererBindTexture(0);
@@ -695,8 +824,42 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         }
         rgba = (unsigned char*)malloc(pixels * 4u);
         if (rgba == NULL) return 0;
-        if (!decode_tim2(ext, ph, image, clut, clut_in_vram, rgba)) {
+        {
+            /* Doble comprobacion: tras decodificar, la imagen y la paleta de origen deben seguir dando el mismo hash que antes de decodificar
+             * (si el juego las estaba escribiendo, se decodifico un estado a medias). Hasta 3 intentos; si no se estabiliza no se cachea y el
+             * juego la vuelve a pedir en el siguiente frame. */
+            int attempt, stable = 0;
+            decoded_ok = 0;
+            if (pcHdTexWantKeys()) {
+                if ((ph->ImageType == TIM2_IDTEX4 || ph->ImageType == TIM2_IDTEX8) && (clut_in_vram || (ph->ClutType & 0x7Fu) == (unsigned)TIM2_RGB32))
+                    hd_idx = (unsigned char*)malloc(pixels);   /* raster de indices para la clave PCSX2 */
+                else if (pcHdTexLogKeys() && hd_logged_lines < 3000u) {
+                    hd_logged_lines++;
+                    pcLog("hd_textures: Gindex=%u bank=%u %ux%u ImageType=%u paleta_en_VRAM=%d: sin clave PCSX2 (solo se soportan 4 y 8 bits con paleta RGB32)",
+                          gindex, bank, (unsigned)ph->ImageWidth, (unsigned)ph->ImageHeight, (unsigned)ph->ImageType, clut_in_vram ? 1 : 0);
+                }
+            }
+            for (attempt = 0; attempt < 3 && !stable; attempt++) {
+                decoded_ok = decode_tim2(ext, ph, image, clut, clut_in_vram, rgba, hd_idx);
+                if (!decoded_ok) break;
+                if (hash_bytes(image, image_size) == ih && hash_bytes(clut, clut_size) == ch) stable = 1;
+                else {
+                    ih = hash_bytes(image, image_size);
+                    ch = hash_bytes(clut, clut_size);
+                    image_hash_memo[(unsigned int)(((uintptr_t)image >> 4) % IMAGE_HASH_MEMO_N)].valid = 0;
+                }
+            }
+            if (decoded_ok && !stable) {
+                free(rgba);
+                free(hd_idx);
+                pcRendererBindTexture(0);
+                pcPerfEvent("texture_unstable", 0.0, "source changed while decoding");
+                return 0;
+            }
+        }
+        if (!decoded_ok) {
             free(rgba);
+            free(hd_idx);
             pcRendererBindTexture(0);
             if (log_once(gindex, 4))
                 pcLog("native texture: unsupported TIM2 image Gindex=%u type=%u CLUT=%u format=%u size=%ux%u",
@@ -715,8 +878,51 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
                 pcLog("vram clut: Gindex=%u bank=%u type=%u first 16 entries (rgba raw): %s", gindex, bank, (unsigned)ph->ImageType, hex);
             }
         }
-        texture = pcRendererLoadTextureRGBA(rgba, ph->ImageWidth, ph->ImageHeight, linear);
+        {
+            int rw = 0, rh = 0;
+            const unsigned char* hd = NULL;
+            int hdw = 0, hdh = 0;
+            unsigned char* rep = NULL;
+            if (hd_idx) {
+                /* Packs en formato PCSX2: <hash textura>-<hash paleta>-<bits>. */
+                int is8 = ph->ImageType == TIM2_IDTEX8;
+                unsigned long long th = 0;
+                unsigned char hd_pal[1024];
+                unsigned int hd_pal_n = hd_raw_palette(ph, clut, clut_in_vram, hd_pal);
+                if (hd_pal_n && hd_block_hash(hd_idx, ph->ImageWidth, ph->ImageHeight, is8, &th)) {
+                    unsigned long long chh = XXH3_64bits(hd_pal, (size_t)hd_pal_n * 4u);
+                    unsigned int bits = (is8 ? 0x13u : 0x14u) | (log2_pow2(ph->ImageWidth) << 6) | (log2_pow2(ph->ImageHeight) << 10);
+                    hd = pcHdTexLookup(th, chh, bits, &hdw, &hdh);
+                    if (pcHdTexLogKeys()) {
+                        if (hd_logged_lines < 3000u) {
+                            hd_logged_lines++;
+                            pcLog("hd_textures: Gindex=%u bank=%u %ux%u clave PCSX2 %016llx-%016llx-%08x %s", gindex, bank,
+                                  (unsigned)ph->ImageWidth, (unsigned)ph->ImageHeight, th, chh, bits, hd ? "(reemplazada)" : "");
+                        }
+                    }
+                } else if (pcHdTexLogKeys() && hd_logged_lines < 3000u) {
+                    hd_logged_lines++;
+                    pcLog("hd_textures: Gindex=%u bank=%u %ux%u %d bits: sin clave PCSX2 (%s)",
+                          gindex, bank, (unsigned)ph->ImageWidth, (unsigned)ph->ImageHeight, is8 ? 8 : 4,
+                          hd_pal_n ? "ancho y alto deben ser potencia de dos y multiplo de un bloque (32x16 en 4 bits, 16x16 en 8)" : "paleta incompleta o no RGB32");
+                }
+            }
+            if (hd) rep = NULL;
+            else rep = pcTexReplaceLoad(gindex, (unsigned)ph->PictFormat, bank, rgba, (int)ph->ImageWidth, (int)ph->ImageHeight, (unsigned long long)ih, &rw, &rh);
+            if (hd) {
+                texture = pcRendererLoadTextureRGBA(hd, hdw, hdh, linear);
+                if (texture) pcRendererSetTextureLogicalSize(texture, (int)ph->ImageWidth, (int)ph->ImageHeight);
+            } else if (rep) {
+                texture = pcRendererLoadTextureRGBA(rep, rw, rh, linear);
+                if (texture) pcRendererSetTextureLogicalSize(texture, (int)ph->ImageWidth, (int)ph->ImageHeight);
+                pcTexReplaceFree(rep);
+            } else {
+                texture = pcRendererLoadTextureRGBA(rgba, ph->ImageWidth, ph->ImageHeight, linear);
+            }
+        }
         free(rgba);
+        free(hd_idx);
+        hd_idx = NULL;
         if (texture == 0) {
             pcRendererBindTexture(0);
             return 0;
@@ -740,7 +946,13 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         entry->clut_type = ph->ClutType;
         entry->pict_format = ph->PictFormat;
         entry->texture = texture;
+        entry->last_frame = pcRendererFrameNumber();
         if (tn0 != 0.0) { tex_ms_new += pcGameProfileNowMs() - tn0; tex_calls_new++; }
+        {
+            double dt = (pcOsTime() - new_t0) * 1000.0;
+            if (room_phase) { new_load_n++; new_load_ms += dt; }
+            else { new_play_n++; new_play_ms += dt; if (dt > new_play_max_ms) new_play_max_ms = dt; }
+        }
     }
 
     bind_memo.surface = ext;
@@ -759,9 +971,9 @@ bind:
     }
     pcRendererConfigureTexture(texture, linear, wrap_u, wrap_v);
     pcRendererBindTexture(texture);
-    /* TEX0 lo escribe Ps2BindTextureState, no la cabecera TIM2 (su GsTex0.TFX/TCC es basura: se vio TFX=4): siempre MODULATE, y
+    /* TEX0 lo escribia el antiguo Ps2BindTextureState (ya retirado), no la cabecera TIM2 (su GsTex0.TFX/TCC es basura: se vio TFX=4): siempre MODULATE, y
      * TCC=1 para las texturas paletizadas / PictFormat 5..8 y TCC=0 para las RGBA32 (el alfa sale solo del vertice). */
-    pcRendererSetTextureCombine(0 /* SCE_GS_MODULATE */, ph->ImageType == TIM2_RGB32 ? 0 : 1);
+    pcRendererSetTextureCombine(0 /* MODULATE */, ph->ImageType == TIM2_RGB32 ? 0 : 1);
     if (bind_t0 != 0.0) tex_ms_bind += pcGameProfileNowMs() - bind_t0;
     return 1;
 }

@@ -2,6 +2,7 @@
 #include "../../../ps2/veronica/prog/ps2_dvd_image.h"
 #include "../../../ps2/veronica/prog/ps2_sg_maloc.h"
 #include "../../../ps2/veronica/prog/main.h"
+#include "pc_kernel.h"
 
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_fs.h"
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_sudv.h"
@@ -36,14 +37,15 @@ void InitAdx()
     unsigned int i;
     
     printf("Setup host file system.\n");
-    
+
     ADXT_SetupHostFs(&cf_prm);
+
     ADXT_SetupDvdFs(&cf_prm);
-    
+
     ADXPS2_SetupThrd(NULL);
-    
+
     ADXT_Init();
-    
+
     ADXT_SetNumRetry(-1);
     
     for (i = 0; i < 16; i++)
@@ -129,7 +131,7 @@ int CreatePartitionEx(AFS_PATINFO* ap)
                         break; 
                     }
                     
-                    sceGsSyncV(0); 
+                    pcKernelWaitVblank(); 
                 } 
                 
                 AfsInfo[ap->PartitionId].Flag = 1; 
@@ -168,7 +170,7 @@ int CreatePartitionEx(AFS_PATINFO* ap)
             break; 
         }
 
-        sceGsSyncV(0); 
+        pcKernelWaitVblank(); 
     } 
     
     return 0; 
@@ -270,7 +272,7 @@ int OpenAfsIsoFile(char* FileName)
             while (TRUE);
         }
         
-        printf("read file = %s\n", chg_FileName);
+        PC_DEBUG_PRINTF("read file = %s\n", chg_FileName);
         
         ADXPS2_Lock();
         
@@ -400,9 +402,9 @@ void RegistAdxStreamEx(int MaxStream, int DummyStream, ADX_WORK* pAdx)
     for (i = 0; i < MaxStream; i++, pAdx++)
     {
         tp = &AdxTInfo[i];
-        
+
         tp->WorkSize = ADXT_CALC_WORK(pAdx->MaxChannel, 1, DummyStream, pAdx->MaxSampleRate);
-        
+
         tp->pAdxTWork = (unsigned char*)&ADX_STREAM_BUFFER[ADX_STREAM_BUFF_OFFSET[i]];
 
         ADXPS2_Lock();

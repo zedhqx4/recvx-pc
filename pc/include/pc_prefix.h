@@ -21,6 +21,11 @@
 #include <assert.h>
 #include <errno.h>
 #include <setjmp.h>
+#include <wchar.h>  /* glibc's extern-inline wchar functions need __gnu_inline before legacy attribute shims */
+
+#ifndef _WIN32
+#include "pc_compat.h"   /* MSVC CRT names (_stricmp, _mkdir, _stat, _findfirst...) over POSIX; before the macros below */
+#endif
 
 /* GCC/MWCC attributes (alignment, VU sections) are not needed on PC. */
 #define __attribute__(x)
@@ -46,6 +51,12 @@ static __inline int pc_rand_impl(int seed, int set)
     next = next * 6364136223846793005ULL + 1;
     return (int)((next >> 32) & 0x7FFFFFFF);
 }
+/* PC: debug text printed by the original game code (texture formats, file names...). It stays
+ * off unless game_debug_prints=1 is set in recvx.ini: writing to a terminal costs time while a
+ * room loads and decodes dozens of textures. */
+int pcGameDebugPrints(void);
+#define PC_DEBUG_PRINTF(...) do { if (pcGameDebugPrints()) printf(__VA_ARGS__); } while (0)
+
 #define rand() pc_rand_impl(0, 0)
 #define srand(s) ((void)pc_rand_impl((int)(s), 1))
 

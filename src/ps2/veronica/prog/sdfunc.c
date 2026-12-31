@@ -89,15 +89,20 @@ short DefBg[3] = { 0, 1, 2 };
 SYS_BT_SYSTEMID BootDiscSystemId;
 NEXTSOUND_INFO NextSoundInfo;
 int PatId[4] = { -1, -1, -1, -1 };
+static char SoundAfsBgmFileName[] = "BGM?.AFS";
+static char SoundAfsVoiceFileName[] = "VOICE?.AFS";
+static char SoundAfsMultiSpqFileName[] = "MULTSPQ?.AFS";
+static char SoundAfsItemFileName[] = "ITEM?.AFS";
+
 AFS_PATINFO SoundAfsPatDef[8] = {
-    { "BGM?.AFS"    , 0, 128, NULL },
-    { "VOICE?.AFS"  , 1, 768, NULL },
-    { "MULTSPQ?.AFS", 2, 512, NULL },
-    { "ADV.AFS"     , 3, 128, NULL },
-    { "ITEM?.AFS"   , 4, 512, NULL },
-    { "MRY.AFS"     , 5, 160, NULL },
-    { "SYSTEM.AFS"  , 6, 256, NULL },
-    { NULL          , 0, 0  , NULL }
+    { SoundAfsBgmFileName     , 0, 128, NULL },
+    { SoundAfsVoiceFileName   , 1, 768, NULL },
+    { SoundAfsMultiSpqFileName, 2, 512, NULL },
+    { "ADV.AFS"               , 3, 128, NULL },
+    { SoundAfsItemFileName    , 4, 512, NULL },
+    { "MRY.AFS"               , 5, 160, NULL },
+    { "SYSTEM.AFS"            , 6, 256, NULL },
+    { NULL                    , 0, 0  , NULL }
 };
 ADX_WORK AdxDef[2] = { { 2, 48000, 2, -1 }, { 1, 48000, 2, -1 } };
 SDE_DATA_TYPE SdTypeDef[5] = { SDE_DATA_TYPE_MIDI_SEQ_BANK, SDE_DATA_TYPE_MIDI_PRG_BANK, SDE_DATA_TYPE_SHOT_BANK, SDE_DATA_TYPE_FX_PRG_BANK, SDE_DATA_TYPE_FX_OUT_BANK }; 
@@ -306,18 +311,17 @@ void InitSoundProgram()
     SoundInitLevel = 3;
     
     InitAdx();
-    
+
     RegistAdxStreamEx(2, 4, (ADX_WORK*)AdxDef);
-    
-    if (MountSoundAfs() != 0) 
+    if (MountSoundAfs() != 0)
     {
         ExitApplication();
     }
-    
+
     SoundInitLevel = 4;
     
     InitReadKeyEx(1);
-    
+
     SetRepeatKeyTimer(5, 2);
     
     InitVibrationUnit();
@@ -331,7 +335,7 @@ void InitSoundProgram()
     memset(&SoundCommand, 0, sizeof(SND_CMD));
     
     InitAdvSystem();
-    
+
     SoundInitLevel = -1;
 }
 
@@ -362,10 +366,10 @@ void ExitSoundProgram()
 // 100% matching! 
 int MountSoundAfs()
 {
-    int i; 
-    int WorkSize; 
-    unsigned char* p; 
-    
+    int i;
+    int WorkSize;
+    unsigned char* p;
+
     if (!(sys->ss_flg & 0x1))
     {
         SoundAfsPatDef[0].AfsFileName[3] = '1';
@@ -380,31 +384,31 @@ int MountSoundAfs()
         SoundAfsPatDef[2].AfsFileName[7] = '2';
         SoundAfsPatDef[4].AfsFileName[4] = '2';
     }
-    
-    i = 0;
 
+    i = 0;
     WorkSize = 0;
-    
-    while (SoundAfsPatDef[i].AfsFileName != NULL) 
+
+    while (SoundAfsPatDef[i].AfsFileName != NULL)
     {
-        WorkSize += ADXF_CALC_PTINFO_SIZE(SoundAfsPatDef[i].MaxInsideFileNum); 
-        
+        WorkSize += ADXF_CALC_PTINFO_SIZE(SoundAfsPatDef[i].MaxInsideFileNum);
         i++;
     }
-    
+
     pSoundAfs = syMalloc(WorkSize + ADXF_DEF_SCT_SIZE);
-    
-    p = pSoundAfs;
-    
-    pSpqList = (unsigned short*)p;
-    
-    p += ADXF_DEF_SCT_SIZE;
-    
-    QuickGetDiscTrayStatus();
-    
-    if (!(sys->ss_flg & 0x1)) 
+    if (pSoundAfs == NULL)
     {
-        if (ReadFileEx("MULTSPQ1.IDX", pSpqList) != 0) 
+        return -1;
+    }
+
+    p = pSoundAfs;
+    pSpqList = (unsigned short*)p;
+    p += ADXF_DEF_SCT_SIZE;
+
+    QuickGetDiscTrayStatus();
+
+    if (!(sys->ss_flg & 0x1))
+    {
+        if (ReadFileEx("MULTSPQ1.IDX", pSpqList) != 0)
         {
             ExitApplication();
         }
@@ -413,34 +417,31 @@ int MountSoundAfs()
     {
         ExitApplication();
     }
-    
-    i = 0; 
-    
+
+    i = 0;
     while (SoundAfsPatDef[i].AfsFileName != NULL)
     {
         SoundAfsPatDef[i].pInfoWork = p;
-        
-        p += ADXF_CALC_PTINFO_SIZE(SoundAfsPatDef[i].MaxInsideFileNum); 
-        
-        i++; 
+        p += ADXF_CALC_PTINFO_SIZE(SoundAfsPatDef[i].MaxInsideFileNum);
+        i++;
     }
-    
+
     QuickGetDiscTrayStatus();
-    
-    if (CreatePartitionEx(SoundAfsPatDef) != 0) 
+
+    if (CreatePartitionEx(SoundAfsPatDef) != 0)
     {
         ExitApplication();
     }
-    
+
     PatId[0] = SoundAfsPatDef[0].PartitionId;
     PatId[1] = SoundAfsPatDef[1].PartitionId;
     PatId[2] = SoundAfsPatDef[2].PartitionId;
     PatId[3] = SoundAfsPatDef[3].PartitionId;
-    
+
     sys->itm_partid = SoundAfsPatDef[4].PartitionId;
     sys->dor_partid = SoundAfsPatDef[5].PartitionId;
     sys->sys_partid = SoundAfsPatDef[6].PartitionId;
-    
+
     return 0;
 }
 
@@ -2183,7 +2184,6 @@ int GetTimeAdx(int SlotNo)
     return GetAdxPlayTime(SlotNo);
 }
 
-
 // 100% matching!
 void SetRoomSoundFxLevel(char FxProgNo, char FxLevel)
 {
@@ -2267,7 +2267,6 @@ int SearchFreeEnemySeSlot()
     }
 }
 
-
 // 100% matching!
 int CheckPlaySameSe(int EnemyNo, int SeNo, int Flag) 
 {
@@ -2298,7 +2297,6 @@ int CheckPlaySameSe(int EnemyNo, int SeNo, int Flag)
     return (SameSeCount < MaxSeCount) ? 0 : 1;
 
 }
-
 
 // 100% matching!
 void CallEnemySeMain(unsigned int SlotNo, int SeNo, char Pan, char Vol, int Flag, int FadeRate)
@@ -2348,7 +2346,6 @@ void CallEnemySeMain(unsigned int SlotNo, int SeNo, char Pan, char Vol, int Flag
         RequestSeFadeFunctionEx(SlotNo, -0x7F, Vol, FadeRate);
     }
 }
-
 
 // 100% matching!
 void RegistEnemySlot(int SlotNo, int EnemyNo, int SeNo)

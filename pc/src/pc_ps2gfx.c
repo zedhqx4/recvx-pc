@@ -19,6 +19,23 @@ static unsigned int clip6(float x, float y, float z, float w)
     return f;
 }
 
+/* x16 fixed point as the GS kick data wants it. A vertex far outside the screen (a particle next to the camera plane) can give a
+ * float beyond int range, and the cast was undefined: x86 wraps to INT_MIN whatever the sign, ARM saturates. Clamp, so such a
+ * vertex stays off the side of the screen it is on; NaN keeps the x86 result. */
+static unsigned int Fx16(float v)
+{
+    v *= 16.0f;
+    if (!(v > -2147483648.0f))
+    {
+        return 0x80000000u;
+    }
+    if (v >= 2147483648.0f)
+    {
+        return 0x7FFFFFFFu;
+    }
+    return (unsigned int)(int)v;
+}
+
 void pcPs2Prim3DCore(const void* src, void* dst, unsigned int num, int ftoi_color)
 {
     const float* s = (const float*)src;
@@ -68,10 +85,10 @@ void pcPs2Prim3DCore(const void* src, void* dst, unsigned int num, int ftoi_colo
             flags |= 0x8000;   /* ADC: this vertex does not kick a primitive */
         }
 
-        d[8] = (unsigned int)(int)(x * 16.0f);
-        d[9] = (unsigned int)(int)(y * 16.0f);
-        d[10] = (unsigned int)(int)(sz * 16.0f);
-        d[11] = (unsigned int)(int)(w * 16.0f) | flags;
+        d[8] = Fx16(x);
+        d[9] = Fx16(y);
+        d[10] = Fx16(sz);
+        d[11] = Fx16(w) | flags;
     }
 
     /* average depth after the last vertex (read back as ((float*)p)[12 * num + 3]) */

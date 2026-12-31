@@ -38,14 +38,16 @@ char* cpNameList[18] =
     cSaveData08, cSaveData09, cSaveData10, cSaveData11, cSaveData12, cSaveData13, cSaveData14
 }; 
 
-/* PC: saves go to one place (pc_mc.c), so there is no memory card slot to pick. The slot screen
- * is skipped on the way in; coming back to it (cancel, or after a message) leaves the screen. */
+/* PC: with one card (recvx.ini memory_cards=1) there is no memory card slot to pick. The
+ * slot screen is skipped on the way in; coming back to it (cancel, or after a message) leaves the screen.
+ * With two cards (memory_cards=2, the default; saves/port0 and saves/port1, see pc_mc.c) the game's own slot screen is used. */
+extern int pcMcCards(void);
 static int pcAutoCard;
 
 // 100% matching! 
 SAVE_SCREEN* CreateSaveScreen(SAVE_SCREEN* pSave, void* vpWorkPtrSys) 
 {
-    pcAutoCard = 1;
+    pcAutoCard = (pcMcCards() < 2);
     pSave->ulState = 0;
     pSave->ulSubState = 0;
     
@@ -447,22 +449,26 @@ void ExecuteStateSaveScreenErrUnPS2MemCard(SAVE_SCREEN* pSave)
 // 100% matching! 
 void SetStateSaveScreenSelectCard(SAVE_SCREEN* pSave)
 {
-    if (pcAutoCard)
+    if (pcMcCards() < 2)
     {
-        pcAutoCard = 0;
+        if (pcAutoCard)
+        {
+            pcAutoCard = 0;
 
-        pSave->sCursorX = 0;
-        pSave->sSelectCur = 0;
+            pSave->sCursorX = 0;
+            pSave->sSelectCur = 0;
 
-        mcSetFileSelectWindowCursolInit(pSave->pSelectFileWindow);
-        SetStateSaveScreenLostDirCheck(pSave);
+            mcSetFileSelectWindowCursolInit(pSave->pSelectFileWindow);
+            SetStateSaveScreenLostDirCheck(pSave);
+        }
+        else
+        {
+            SetStateSaveScreenExit(pSave);
+        }
+
+        return;
     }
-    else
-    {
-        SetStateSaveScreenExit(pSave);
-    }
 
-    return;
     pSave->ulState = 10;
     
     pSave->cMesFlag = 0;
@@ -1736,7 +1742,7 @@ void ExecuteStateSaveScreenErrDer(SAVE_SCREEN* pSave)
 // 96.47% matching
 void SetDispSelectMessage()
 {
-    return;
+    if (pcMcCards() < 2) return;
     bhFontScaleSet(0.71f, 0.71f, 0.75f);
     
     bhDispMessage(96.0f, 82.0f, -0.1f, 1, 472, 0, 0);
@@ -1752,7 +1758,7 @@ void SetDispSelectMessage()
 // 100% matching!
 void CheckDispMemoryCard(SAVE_SCREEN* pSave)
 {
-    return;
+    if (pcMcCards() < 2) return;
     int lPort0Card, lPort1Card;
     int lPort0CurX, lPort1CurX; 
     int lPort0CurY, lPort1CurY; // not from the debugging symbols

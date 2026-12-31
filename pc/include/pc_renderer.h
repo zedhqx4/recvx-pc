@@ -25,6 +25,7 @@ typedef struct {
     int alpha_test;
     float alpha_ref;
     int linear_filter;
+    int ui_premul_filter;      /* 1 (2: ademas alfa del texel mas cercano): bilineal ponderado por alfa (premultiplicado) en el fragmento: sin halos oscuros junto a texels alfa 0 al ampliar (piezas 2D) */
     int screen_space;          /* 0: espacio de vista; 1: pixeles (z = profundidad); 2: pixeles homogeneos, w = 1/q (recorte en GPU);
                                   3: igual que 2 pero los vertices llegan CRUDOS (registro de 12 floats de la VU1 sin el campo de
                                   flags: x=X y=Y z=Z, r..a = RGBA en 0..255, u=S v=T, q=Q, fog=F) y el vertex shader hace la
@@ -39,12 +40,32 @@ typedef struct {
     int ot_queue;              /* 1: goes through the OT even without ABE (2D: the GS ordered it by Z bucket, then by submission) */
     int immediate;             /* blended primitive that the game draws at once instead of through the OT */
     float zbuff_a, zbuff_b;    /* screen_space 3 y 4: constantes de Z de la GS, sz = -a + q * -b (0 en los demas modos) */
+    int uv_clamp;              /* 1: el fragmento solo muestrea dentro de uv_clamp_rect (piezas 2D cortadas de un atlas: sin sangrado de vecinas) */
+    float uv_clamp_rect[4];    /* u0, v0, u1, v1 en texels; solo se lee con uv_clamp != 0 */
+    int zq_force;              /* 1: este dibujo cuantiza la profundidad a Z16 aunque la base sea exacta (INI z_quant_local=1; ver pcRendererSetZQuantForce) */
+    int z_int;                 /* 1: capa del mapa: Z de la GS entero aunque model_precise=1 (screen_space 3) y sin test ni escritura de Z; solo cuenta el orden de dibujado */
 } PcNativeDrawState;
+
+/* 1 = los draws que se envien hasta el proximo 0 llevan z_int (ver PcNativeDrawState). Lo usa el mapa (bhControlMap). */
+void pcRendererSetIntegerZ(int on);
+
+/* Contextos en los que la profundidad se cuantiza a Z16 (desempate por orden de dibujo, como la GS) cuando el INI trae z_quant_local=1:
+ * la base pasa a ser profundidad exacta (sin puntos blancos en los bordes) y solo se cuantiza donde el juego pone laminas casi coplanares
+ * que dependen del empate (modelo de la puerta de las pantallas de carga, barrotes de la celda de rm_0000).
+ * context: bit 1 = puerta de carga, bit 2 = sala; on = 1 lo activa, 0 lo apaga. Sin efecto si z_quant_local = 0. */
+void pcRendererSetZQuantForce(int context, int on);
 
 int pcRendererInit(int width, int height);
 void pcRendererShutdown(void);
 void pcRendererBeginFrame(void);
 void pcRendererPresent(void);
+/* Runtime presentation: RGB range 0 = unchanged, 1 = limited-to-full, 2 = full-to-limited; brightness/contrast/gamma applied in the final pass. */
+int pcRendererGetRgbRange(void);
+int pcRendererSetRgbRange(int mode);
+void pcRendererGetImageAdjustments(float* brightness, float* contrast, float* gamma);
+int pcRendererSetImageAdjustments(float brightness, float contrast, float gamma);
+void pcRendererPerfInfo(char* out, int size);   /* perf_log: GL strings and sizes */
+void pcRendererPerfTake(unsigned* uploads, unsigned* kb, int* rw, int* rh);   /* perf_log */
 float pcRendererDepthFromViewZ(float view_z);
 float pcRendererDepthFromReciprocalZ(float reciprocal_z);
 /* GS Z (0..65534, bigger = nearer, as written by the VU0 packer) -> GL depth (0 = nearest). */
@@ -57,10 +78,17 @@ void pcRendererClear(float r, float g, float b, float a, int clear_depth);
 void pcRendererSetDepthMode(int depth_test, int depth_write);
 void pcRendererSetScissor(int enabled, int x, int y, int width, int height);
 void pcRendererSetGlobalFog(int enabled, float r, float g, float b);
-/* Registro ALPHA de la GS (A,B,C,D en los bits 0..7, FIX en 32..39): mezcla (A-B)*C/128 + D. */
-void pcRendererSetGsAlpha(uint64_t reg);
-/* Same for ALPHA_2, the register of GS context 2 (offscreen shadow mask). */
-void pcRendererSetGsAlpha2(uint64_t reg);
+/* Ecuacion de mezcla de la GS: color = (A - B) * C / 128 + D. A, B y D son uno de {Cs, Cd, 0}; C es uno de {As, Ad, FIX}.
+ * fix es ALPHA.FIX (0..255; 128 = 1.0). Los valores numericos de los enums coinciden con los campos del registro ALPHA. */
+enum { PC_BLEND_CS = 0, PC_BLEND_CD = 1, PC_BLEND_ZERO = 2 };
+enum { PC_BLEND_AS = 0, PC_BLEND_AD = 1, PC_BLEND_FIX = 2 };
+typedef struct PcBlendEquation {
+    unsigned char a, b, c, d;
+    unsigned char fix;
+} PcBlendEquation;
+/* Mezcla del contexto 1 (el resto de las superficies) y del contexto 2 (mascara de sombra fuera de pantalla). */
+void pcRendererSetBlend(const PcBlendEquation* equation);
+void pcRendererSetBlend2(const PcBlendEquation* equation);
 void pcRendererDrawTriangleStrip(const PcNativeVertex* vertices, int count, const PcNativeDrawState* state);
 void pcRendererDrawTriangles(const PcNativeVertex* vertices, int count, const PcNativeDrawState* state);
 void pcRendererDrawPoints(const PcNativeVertex* vertices, int count, const PcNativeDrawState* state);
@@ -70,6 +98,8 @@ void pcRendererDrawScreenTriangles(const PcNativeVertex* vertices, int count, co
 void pcRendererFlushTransparent(void);
 void pcRendererFlushTransparentI(void);   /* Ps2DrawOTagI: dos pasadas (alfa >= 128 con Z, despues alfa < 128 sin Z) */
 unsigned int pcRendererLoadTextureRGBA(const unsigned char* rgba, int width, int height, int linear);
+/* Tamano logico de una textura ya subida (para reemplazos de otra resolucion: los UV 2D se normalizan con el tamano original). */
+void pcRendererSetTextureLogicalSize(unsigned int texture, int width, int height);
 int pcRendererUpdateTextureRGBA(unsigned int texture, const unsigned char* rgba, int width, int height);
 void pcRendererDeleteTexture(unsigned int texture);
 void pcRendererBindTexture(unsigned int texture);

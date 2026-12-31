@@ -1,23 +1,32 @@
 /* PC port: SDL window, frame presentation, logging and controller input. */
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
 #include <io.h>
+#endif
 
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include "pc_gfx.h"
 
 #include "pc_platform.h"
 #include "pc_os.h"
 #include "pc_renderer.h"
 #include "pc_bindings.h"
 #include "pc_audio.h"
+#include "../res/version.h"
+#include "pc_kernel.h"
 
 static unsigned int frames;   /* frames presented */
 static struct { double last, sum, worst, swap, present; int n; } frame_time;
+/* perf_log=1: un CSV con una fila por frame (perf_frames.csv junto al exe). Sin cambios de comportamiento. */
+static struct { int on; FILE* f; double t0, present_ms, swap_ms; int mark; unsigned last_vblank; double pump_ms, misc_ms, flush_ms, rpresent_ms;
+              double cyc_last; double init_t; FILE* ev; SDL_Mutex* ev_lock; int env_done; long dry_last; int lock_k; } perf;
 static int pcRenderScale = 3;
 static float pcRenderScaleX = 3.0f;
 static float pcRenderScaleY = 3.0f;
@@ -63,7 +72,6 @@ static int pc_sdl_show_cursor(int toggle)
 }
 #define SDL_ShowCursor(toggle) pc_sdl_show_cursor(toggle)
 
-static SDL_GLContext gl_context;
 static FILE* log_file;
 
 /* ------------------------------------------------------------------------------------------- */
@@ -198,9 +206,29 @@ void pcLogFlush(void)
 /* ------------------------------------------------------------------------------------------- */
 /* logging */
 
+/* INI log=1: escribe recvx.log. Sin esa linea solo se escriben errores FATAL. */
+int pcLogOn(void)
+{
+    static int v = -1;
+    if (v < 0) v = pcIniGetInt("log", 0) != 0;
+    return v;
+}
+
+int pcLogDebug(void)
+{
+    static int v = -1;
+    if (v < 0) v = pcLogOn() && pcIniGetInt("log_debug", 0) != 0;
+    return v;
+}
+
 void pcLog(const char* fmt, ...)
 {
     va_list ap;
+
+    if (!pcLogOn() && strncmp(fmt, "FATAL", 5) != 0)
+    {
+        return;
+    }
 
     if (log_file == NULL)
     {
@@ -430,6 +458,19 @@ void pcIniSet(const char* key, const char* value)
     free(out);
 }
 
+/* game_debug_prints=1 turns on the debug printf lines of the original game code (see PC_DEBUG_PRINTF). */
+int pcGameDebugPrints(void)
+{
+    static int on = -1;
+
+    if (on < 0)
+    {
+        on = (pcIniGetInt("game_debug_prints", 0) != 0);
+    }
+
+    return on;
+}
+
 int pcIniGetInt(const char* key, int def)
 {
     char v[64];
@@ -503,15 +544,12 @@ static void video_settings(void)
     video_cfg.render_w = PS2_WIDTH;
     video_cfg.render_h = PS2_HEIGHT;
 
-    pcOsStartupLog("video_settings: before scale lookup");
     pcRenderScale = pcIniGetInt("scale", pcRenderScale);
-    pcOsStartupLog("video_settings: after scale lookup");
 
     if (pcRenderScale < 1) pcRenderScale = 1;
     if (pcRenderScale > 8) pcRenderScale = 8;
 
     /* Experimental lower internal render resolution; keep the game's logical 640x480 coordinates. */
-    pcOsStartupLog("video_settings: before render lookup");
     if (pcIniGet("render", v, sizeof(v)) &&
         (sscanf(v, "%dx%d", &w, &h) == 2) &&
         (w >= 320) && (w <= PS2_WIDTH) && (h >= 240) && (h <= PS2_HEIGHT))
@@ -519,16 +557,12 @@ static void video_settings(void)
         video_cfg.render_w = w;
         video_cfg.render_h = h;
     }
-    pcOsStartupLog("video_settings: after render lookup");
 
-    pcOsStartupLog("video_settings: before fullscreen lookup");
     if (pcIniGet("fullscreen", v, sizeof(v)))
     {
         video_cfg.fullscreen = (_stricmp(v, "desktop") == 0) ? 2 : (atoi(v) != 0);
     }
-    pcOsStartupLog("video_settings: after fullscreen lookup");
 
-    pcOsStartupLog("video_settings: before aspect lookup");
     if (pcIniGet("aspect", v, sizeof(v)) && (sscanf(v, "%d:%d", &w, &h) == 2) && (w > 0) && (h > 0))
     {
         float a = (float)w / (float)h;
@@ -540,30 +574,36 @@ static void video_settings(void)
         video_cfg.aspect = a;
         video_cfg.win_w = (int)(video_cfg.win_h * a + 0.5f);
     }
-    pcOsStartupLog("video_settings: after aspect lookup");
 
-    pcOsStartupLog("video_settings: before window-size lookup");
     if (pcIniGet("window", v, sizeof(v)) && (sscanf(v, "%dx%d", &w, &h) == 2) && (w >= 320) && (h >= 240))
     {
         video_cfg.win_w = w;
         video_cfg.win_h = h;
     }
-    pcOsStartupLog("video_settings: after window-size lookup");
 
-    pcOsStartupLog("video_settings: before window-position lookup");
     if (pcIniGet("window_pos", v, sizeof(v)) && (sscanf(v, "%d,%d", &w, &h) == 2))
     {
         video_cfg.win_x = w;
         video_cfg.win_y = h;
         video_cfg.has_pos = 1;
     }
-    pcOsStartupLog("video_settings: after window-position lookup");
 
-    pcOsStartupLog("video_settings: before integer settings");
     video_cfg.maximized = pcIniGetInt("window_max", 0) != 0;
     video_cfg.vsync = pcIniGetInt("vsync", 1) != 0;
+    perf.on = pcIniGetInt("perf_log", 0) != 0;
+    if (perf.on)
+    {
+        char path[1100];
+
+        pcLog("perf_log=1: perf_frames.csv (una fila por frame), perf_events.txt (eventos y pilas de congelamientos), perf_env.txt");
+        perf.init_t = pcOsTime();
+        perf.ev_lock = SDL_CreateMutex();
+        pcPlatformExeDir(path, (int)sizeof(path) - 32);
+        strcat(path, "/perf_events.txt");
+        perf.ev = fopen(path, "w");
+        pcOsPerfWatch();
+    }
     video_cfg.pause_unfocused = pcIniGetInt("pause_unfocused", 1) != 0;
-    pcOsStartupLog("video_settings: after integer settings");
 
     /* Keep the existing aspect-derived horizontal multiplier, then scale the backing buffer
      * to the requested internal render dimensions. The default 640x480 remains unchanged. */
@@ -586,6 +626,31 @@ float pcVideoWideScale(void)
     return (4.0f / 3.0f) / video_cfg.aspect;
 }
 
+/* INI fullscreen_hz=59.94 (solo con fullscreen=1, pantalla completa exclusiva): elige el modo de la pantalla mas cercano a esa frecuencia, con la
+ * resolucion del modo actual. Si la pantalla no ofrece un modo a menos de 0.05 Hz, se queda con el actual. Siempre escribe en el log los modos
+ * disponibles a esa resolucion. fs_forced_hz > 0 cuando se logro. */
+static double fs_forced_hz;
+
+static void log_fullscreen_modes(SDL_DisplayID display, const SDL_DisplayMode* cur)
+{
+    int n = 0, i;
+    SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(display, &n);
+    char buf[512];
+    size_t len = 0;
+
+    buf[0] = 0;
+    for (i = 0; modes != NULL && i < n && len + 24 < sizeof(buf); i++)
+    {
+        if (modes[i]->w == cur->w && modes[i]->h == cur->h)
+        {
+            len += (size_t)snprintf(buf + len, sizeof(buf) - len, " %.3f", (double)modes[i]->refresh_rate);
+        }
+    }
+    pcLog("video: pantalla %u, modo actual %dx%d a %.4f Hz; frecuencias disponibles a esa resolucion:%s", (unsigned)display, cur->w, cur->h,
+          (double)cur->refresh_rate, buf[0] ? buf : " (ninguna)");
+    SDL_free(modes);
+}
+
 static void set_fullscreen(int enable)
 {
     if (enable)
@@ -594,6 +659,30 @@ static void set_fullscreen(int enable)
         {
             SDL_DisplayID display = SDL_GetDisplayForWindow(window);
             const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(display);
+            SDL_DisplayMode best;
+            char hv[32];
+
+            fs_forced_hz = 0.0;
+            if (mode != NULL)
+            {
+                log_fullscreen_modes(display, mode);
+                if (pcIniGet("fullscreen_hz", hv, sizeof(hv)) && atof(hv) > 1.0)
+                {
+                    double want = atof(hv);
+
+                    if (SDL_GetClosestFullscreenDisplayMode(display, mode->w, mode->h, (float)want, false, &best) &&
+                        fabs((double)best.refresh_rate - want) < 0.05)
+                    {
+                        mode = &best;
+                        fs_forced_hz = want;
+                        pcLog("video: fullscreen_hz=%.3f: modo exclusivo %dx%d a %.4f Hz", want, best.w, best.h, (double)best.refresh_rate);
+                    }
+                    else
+                    {
+                        pcLog("video: fullscreen_hz=%.3f: la pantalla no ofrece ese modo, se queda con el actual", want);
+                    }
+                }
+            }
             if ((mode != NULL) && !SDL_SetWindowFullscreenMode(window, mode))
                 pcLog("video: could not select exclusive fullscreen mode: %s", SDL_GetError());
         }
@@ -686,8 +775,7 @@ static void save_window(void)
 
 void pcVideoInit(void)
 {
-    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL;
-    unsigned char* spr;
+    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | (SDL_WindowFlags)gfxWindowFlags();
     int x = SDL_WINDOWPOS_CENTERED, y = SDL_WINDOWPOS_CENTERED;
 
     if (window != NULL)
@@ -695,51 +783,39 @@ void pcVideoInit(void)
         return;
     }
 
-    pcOsStartupLog("pcVideoInit: entered");
     pcOsInstallDiagnostics();
-    pcOsStartupLog("pcVideoInit: diagnostics ready");
     SDL_SetMainReady();
-    pcOsStartupLog("pcVideoInit: enabling HIDAPI/libusb GameCube adapter support");
 
     /* Built with HIDAPI/libusb support: explicitly enable the Nintendo Wii U GameCube adapter. */
+    /* first line of recvx.log: which build and compiler produced it (a log alone could not tell builds apart) */
+#if defined(__GNUC__) && !defined(__clang__)
+    pcLog("recvx %s, %s, compiled with gcc %s", RECVX_VERSION_STR, gfxApiName(), __VERSION__);
+#elif defined(__clang__)
+    pcLog("recvx %s, %s, compiled with clang %s", RECVX_VERSION_STR, gfxApiName(), __clang_version__);
+#elif defined(_MSC_VER)
+    pcLog("recvx %s, %s, compiled with MSVC %d", RECVX_VERSION_STR, gfxApiName(), (int)_MSC_VER);
+#else
+    pcLog("recvx %s, %s", RECVX_VERSION_STR, gfxApiName());
+#endif
     pcLog("controller: enabling HIDAPI/libusb GameCube adapter support");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_GAMECUBE, "1");
     SDL_SetHint(SDL_HINT_HIDAPI_LIBUSB, "1");
     SDL_SetHint(SDL_HINT_HIDAPI_LIBUSB_GAMECUBE, "1");
 
-    pcOsStartupLog("pcVideoInit: calling SDL_Init");
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO))
+    gfxPlatformHints();
+
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
     {
-        pcOsStartupLog("pcVideoInit: SDL_Init failed");
         pcPlatformFatal("SDL_Init failed: %s", SDL_GetError());
     }
-    pcOsStartupLog("pcVideoInit: SDL_Init succeeded");
 
-    /* Reserve the PS2's fixed-address scratchpad before creating an OpenGL window/context.
-     * Loading the graphics driver can occupy 0x70000000, which the PS2 code requires. */
-    pcOsStartupLog("pcVideoInit: reserving PS2 scratchpad");
-    spr = pcOsAllocScratchpad();
+    pcLog("video: SDL video driver '%s'", SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "?");
 
-    if (spr == NULL)
-    {
-        pcOsStartupLog("pcVideoInit: scratchpad reservation failed");
-        pcPlatformFatal("Could not reserve the PS2 scratchpad address range (0x70000000). See recvx.log for the address-space diagnostic.");
-    }
-    pcOsStartupLog("pcVideoInit: scratchpad reservation succeeded");
+    gfxWindowPrepare();
 
-    pcOsStartupLog("pcVideoInit: setting OpenGL attributes");
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    pcOsStartupLog("pcVideoInit: OpenGL attributes set");
-
-    pcOsStartupLog("pcVideoInit: loading video settings");
     video_settings();
-    pcOsStartupLog("pcVideoInit: video settings loaded");
 
-    pcOsStartupLog("pcVideoInit: checking saved window position");
     if (video_cfg.has_pos && position_visible(video_cfg.win_x, video_cfg.win_y, video_cfg.win_w, video_cfg.win_h))
     {
         x = video_cfg.win_x;
@@ -750,17 +826,13 @@ void pcVideoInit(void)
     {
         flags |= SDL_WINDOW_MAXIMIZED;
     }
-    pcOsStartupLog("pcVideoInit: window flags configured");
 
-    pcOsStartupLog("pcVideoInit: creating SDL window");
     window = SDL_CreateWindow("Resident Evil Code: Veronica X", video_cfg.win_w, video_cfg.win_h, flags);
 
     if (window == NULL)
     {
-        pcOsStartupLog("pcVideoInit: SDL_CreateWindow failed");
         pcPlatformFatal("Could not create the window: %s", SDL_GetError());
     }
-    pcOsStartupLog("pcVideoInit: SDL window created");
     SDL_SetWindowPosition(window, x, y);
 
     {
@@ -779,35 +851,31 @@ void pcVideoInit(void)
     atexit(save_window);
     if (video_cfg.fullscreen) set_fullscreen(1);
 
-    pcOsStartupLog("pcVideoInit: creating OpenGL context");
-    gl_context = SDL_GL_CreateContext(window);
-
-    if (gl_context == NULL)
+    if (!gfxContextCreate(window, video_cfg.vsync))
     {
-        pcOsStartupLog("pcVideoInit: OpenGL context creation failed");
-        pcPlatformFatal("Could not create an OpenGL 3.3 context: %s", SDL_GetError());
+        pcPlatformFatal("Could not create the graphics context (%s): %s", gfxApiName(), SDL_GetError());
     }
-    pcOsStartupLog("pcVideoInit: OpenGL context created");
 
+    /* INI vsync_lock=1 (opt-in, needs vsync=1): the game's virtual VBLANK follows the monitor's real refresh instead of a free-running 59.94 Hz timer */
+    perf.lock_k = 0;
+    if (fs_forced_hz > 0.0 && pcIniGetInt("vsync_lock", 0) != 0)
     {
-        int swap_interval = video_cfg.vsync ? 1 : 0;
-        bool swap_result = SDL_GL_SetSwapInterval(swap_interval);
-        int active_interval = 0;
-        SDL_GL_GetSwapInterval(&active_interval);
-
-        if (swap_result)
+        /* DwmFlush sigue el reloj del escritorio, no el del modo exclusivo elegido: con fullscreen_hz el juego usa el reloj de software de
+         * 59.94 Hz y es el intercambio con vsync el que lo acompasa con la pantalla. */
+        pcLog("vsync_lock: desactivado porque fullscreen_hz=%.3f fija el modo exclusivo (reloj de software de 59.94 Hz)", fs_forced_hz);
+    }
+    else if (video_cfg.vsync && pcIniGetInt("vsync_lock", 0) != 0)
+    {
+        if (pcOsVblankInit())
         {
-            pcLog("video: VSync %s (active swap interval=%d)",
-                  (active_interval != 0) ? "enabled" : "disabled", active_interval);
+            perf.lock_k = pcKernelSetDisplayLock(pcOsVblankRefreshHz());
         }
         else
         {
-            pcLog("video: SDL_GL_SetSwapInterval(%d) failed: %s (active swap interval=%d)",
-                  swap_interval, SDL_GetError(), active_interval);
+            pcLog("vsync_lock: dwmapi.dll not available");
         }
     }
 
-    pcOsStartupLog("pcVideoInit: initializing native OpenGL renderer");
     if (!pcRendererInit(PS2_WIDTH, PS2_HEIGHT))
     {
         pcPlatformFatal("Could not initialize the native OpenGL renderer.");
@@ -815,14 +883,11 @@ void pcVideoInit(void)
     pcRendererSetRenderScale(pcRenderScaleX, pcRenderScaleY);
     pcRendererSetClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     pcRendererBeginFrame();
-    pcOsStartupLog("pcVideoInit: native renderer initialized");
 
     pcPadInit();
-    pcOsStartupLog("pcVideoInit: controller initialized");
 
     pcLog("video: SDL %d.%d.%d, window %dx%d%s, aspect %.3f", SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION,
           video_cfg.win_w, video_cfg.win_h, video_cfg.fullscreen ? " (fullscreen)" : "", video_cfg.aspect);
-    pcOsStartupLog("pcVideoInit: complete");
 }
 
 /* testing aids drive the game without the window being active: never pause for them */
@@ -872,7 +937,7 @@ static int pause_until_active(void)
             {
                 pcRendererFlushTransparent();
                 pcRendererPresent();   /* redraw the frozen picture */
-                SDL_GL_SwapWindow(window);
+                gfxSwap();
             }
         }
 
@@ -889,148 +954,68 @@ static int pause_until_active(void)
 
 static Uint64 last_mouse_move;
 
-/* Diagnostic hotkeys are inert in normal builds; enable them with debug=1 in recvx.ini. */
-static int pc_debug_mode_enabled(void)
+/* Prueba (rama RGB_Range): brillo, contraste y gamma de la imagen final con el teclado numerico, solo si image_adjustment_debug=1.
+ * 2/3 brillo, 5/6 contraste, 8/9 gamma. Se guardan en recvx.ini. Devuelve 1 si consume el evento (no llega al juego). */
+static int pc_image_adjustment_handle_event(const SDL_Event* ev)
 {
     static int enabled = -1;
-
-    if (enabled < 0)
-    {
-        enabled = pcIniGetInt("debug", 0) != 0;
-    }
-
-    return enabled;
-}
-
-static int ui_uv_tuning;
-static int ui_uv_crop_selected_edge;
-static int ui_uv_crop_rot90_cw;
-static int ui_uv_consume_escape_up;
-static const char* ui_uv_crop_edge_names[4] = { "LEFT", "RIGHT", "TOP", "BOTTOM" };
-
-static void ui_uv_crop_show_status(const char* state)
-{
-    int left, right, top, bottom;
-    const char* profile = ui_uv_crop_rot90_cw ? "ROT90_CW" : "STANDARD";
+    int control = -1;
+    float delta = 0.0f, bri, con, gam;
     char notice[160];
 
-    if (ui_uv_crop_rot90_cw)
-        pcUiUvCropRot90CWGet(&left, &right, &top, &bottom);
-    else
-        pcUiUvCropGet(&left, &right, &top, &bottom);
-
-    snprintf(notice, sizeof(notice), "UV %s %s | %s | L:%d R:%d T:%d B:%d",
-             profile, state, ui_uv_crop_edge_names[ui_uv_crop_selected_edge],
-             left, right, top, bottom);
-    pcLog("UI UV crop profile=%s %s: left=%d right=%d top=%d bottom=%d; selected=%s (1/16 texel units)",
-          profile, state, left, right, top, bottom, ui_uv_crop_edge_names[ui_uv_crop_selected_edge]);
-    title_notice_show(notice);
+    if (enabled < 0) {
+        enabled = pcIniGetInt("image_adjustment_debug", 0) != 0;
+        pcLog("video: image adjustment hotkeys %s (image_adjustment_debug=%d; numpad 2/3 brightness, 5/6 contrast, 8/9 gamma)",
+              enabled ? "enabled" : "disabled", enabled);
+    }
+    if (!enabled || (ev->type != SDL_EVENT_KEY_DOWN && ev->type != SDL_EVENT_KEY_UP)) return 0;
+    switch (ev->key.scancode) {
+    case SDL_SCANCODE_KP_2: control = 0; delta = -0.02f; break;
+    case SDL_SCANCODE_KP_3: control = 0; delta =  0.02f; break;
+    case SDL_SCANCODE_KP_5: control = 1; delta = -0.05f; break;
+    case SDL_SCANCODE_KP_6: control = 1; delta =  0.05f; break;
+    case SDL_SCANCODE_KP_8: control = 2; delta = -0.05f; break;
+    case SDL_SCANCODE_KP_9: control = 2; delta =  0.05f; break;
+    default: return 0;
+    }
+    if (ev->type == SDL_EVENT_KEY_UP || ev->key.repeat) return 1;
+    pcRendererGetImageAdjustments(&bri, &con, &gam);
+    if (control == 0) bri += delta; else if (control == 1) con += delta; else gam += delta;
+    if (pcRendererSetImageAdjustments(bri, con, gam)) {
+        pcRendererGetImageAdjustments(&bri, &con, &gam);
+        snprintf(notice, sizeof notice, "IMAGE BRI %+.2f  CON %.2f  GAM %.2f", bri, con, gam);
+        title_notice_show(notice);
+    }
+    return 1;
 }
 
-/* True means the key event was consumed and must not reach the game. */
-static int ui_uv_crop_handle_event(const SDL_Event* ev)
+/* Prueba (rama RGB_Range): rango RGB de salida con las teclas 0/1/2 (fila superior y teclado numerico), solo si RGBRangedebug=1.
+ * El cambio es temporal; el valor de arranque sale del INI RGBRange. */
+static int pc_rgb_range_handle_event(const SDL_Event* ev)
 {
-    int down = (ev->type == SDL_EVENT_KEY_DOWN);
-    SDL_Scancode key;
+    static int enabled = -1;
+    int mode = -1;
+    char notice[128];
 
-    if (!down && ev->type != SDL_EVENT_KEY_UP)
-    {
-        return 0;
+    if (enabled < 0) {
+        enabled = pcIniGetInt("RGBRangedebug", 0) != 0;
+        pcLog("video: RGB range hotkeys %s (RGBRangedebug=%d; keys 0/1/2)", enabled ? "enabled" : "disabled", enabled);
     }
-
-    key = ev->key.scancode;
-
-    if (!pc_debug_mode_enabled())
-    {
-        /* Reserve diagnostic hotkeys without invoking tools or leaking them into game input. */
-        return (key == SDL_SCANCODE_F10 || key == SDL_SCANCODE_F12);
+    if (!enabled || (ev->type != SDL_EVENT_KEY_DOWN && ev->type != SDL_EVENT_KEY_UP)) return 0;
+    switch (ev->key.scancode) {
+    case SDL_SCANCODE_0: case SDL_SCANCODE_KP_0: mode = 0; break;
+    case SDL_SCANCODE_1: case SDL_SCANCODE_KP_1: mode = 1; break;
+    case SDL_SCANCODE_2: case SDL_SCANCODE_KP_2: mode = 2; break;
+    default: return 0;
     }
-
-    if (key == SDL_SCANCODE_F10)
-    {
-        if (down && !ev->key.repeat)
-        {
-            ui_uv_tuning = !ui_uv_tuning;
-            ui_uv_crop_show_status(ui_uv_tuning ? "ON (TAB edge, R profile, UP/DOWN adjust, BS reset, F10 done)" : "OFF");
-        }
-        return 1;
+    if (ev->type == SDL_EVENT_KEY_UP || ev->key.repeat) return 1;
+    if (pcRendererSetRgbRange(mode)) {
+        snprintf(notice, sizeof notice, "RGB RANGE %d: %s", mode,
+                 mode == 0 ? "UNCHANGED" : mode == 1 ? "EXPAND 16-235 TO 0-255" : "COMPRESS 0-255 TO 16-235");
+        title_notice_show(notice);
     }
-
-    if (key == SDL_SCANCODE_ESCAPE)
-    {
-        if (down && ui_uv_tuning && !ev->key.repeat)
-        {
-            ui_uv_tuning = 0;
-            ui_uv_consume_escape_up = 1;
-            ui_uv_crop_show_status("TUNING OFF");
-            return 1;
-        }
-        if (!down && ui_uv_consume_escape_up)
-        {
-            ui_uv_consume_escape_up = 0;
-            return 1;
-        }
-    }
-
-    if (!ui_uv_tuning)
-    {
-        return 0;
-    }
-
-    if (!down)
-    {
-        return 1; /* swallow key-up while tuning to avoid leaking half a keypress */
-    }
-    if (ev->key.repeat)
-    {
-        return 1;
-    }
-
-    switch (key)
-    {
-    case SDL_SCANCODE_TAB:
-        ui_uv_crop_selected_edge = (ui_uv_crop_selected_edge + 1) & 3;
-        ui_uv_crop_show_status("EDGE SELECTED");
-        break;
-
-    case SDL_SCANCODE_R:
-        ui_uv_crop_rot90_cw = !ui_uv_crop_rot90_cw;
-        ui_uv_crop_show_status("PROFILE SELECTED");
-        break;
-
-    case SDL_SCANCODE_UP:
-    case SDL_SCANCODE_DOWN:
-    {
-        int step = (ev->key.mod & SDL_KMOD_SHIFT) ? 4 : 1;
-        int delta = (key == SDL_SCANCODE_UP) ? step : -step;
-        if (ui_uv_crop_rot90_cw)
-            pcUiUvCropRot90CWAdjust(ui_uv_crop_selected_edge, delta);
-        else
-            pcUiUvCropAdjust(ui_uv_crop_selected_edge, delta);
-        ui_uv_crop_show_status("VALUE CHANGED");
-        break;
-    }
-
-    case SDL_SCANCODE_BACKSPACE:
-        if (ui_uv_crop_rot90_cw)
-            pcUiUvCropRot90CWReset((ev->key.mod & SDL_KMOD_SHIFT) ? -1 : ui_uv_crop_selected_edge);
-        else
-            pcUiUvCropReset((ev->key.mod & SDL_KMOD_SHIFT) ? -1 : ui_uv_crop_selected_edge);
-        ui_uv_crop_show_status((ev->key.mod & SDL_KMOD_SHIFT) ? "ALL EDGES RESET" : "EDGE RESET");
-        break;
-
-    case SDL_SCANCODE_F12:
-        /* GS diagnostic removed */
-        ui_uv_crop_show_status("WIREFRAME TOGGLED");
-        break;
-
-    default:
-        break;
-    }
-
-    return 1; /* tuning mode owns keyboard input; don't move the game cursor */
+    return 1;
 }
-
 
 int pcVideoPumpEvents(void)
 {
@@ -1041,6 +1026,18 @@ int pcVideoPumpEvents(void)
         if (ev.type == SDL_EVENT_QUIT)
         {
             return 0;
+        }
+
+        if (perf.on && (pc_window_event(ev.type) != PC_WINDOW_EVENT_NONE))
+        {
+            static const char* names[] = { "none", "moved", "size_changed", "maximized", "restored", "focus_gained", "focus_lost", "exposed" };
+
+            pcPerfEvent("window", -1.0, names[pc_window_event(ev.type)]);
+        }
+
+        if (perf.on && ((ev.type == SDL_EVENT_GAMEPAD_ADDED) || (ev.type == SDL_EVENT_GAMEPAD_REMOVED)))
+        {
+            pcPerfEvent("gamepad", -1.0, ev.type == SDL_EVENT_GAMEPAD_ADDED ? "added" : "removed");
         }
 
         if (pc_window_event(ev.type) != PC_WINDOW_EVENT_NONE)
@@ -1058,6 +1055,12 @@ int pcVideoPumpEvents(void)
             }
         }
 
+        /* El ajuste de imagen tiene la primera opcion: con ambos modos activos, el 2 del teclado numerico es brillo (el 2 de la fila superior sigue siendo rango RGB). */
+        if (pc_image_adjustment_handle_event(&ev) || pc_rgb_range_handle_event(&ev))
+        {
+            continue;
+        }
+
         /* the mouse is not used by the game: it hides after 2 seconds without moving */
         if (ev.type == SDL_EVENT_MOUSE_MOTION)
         {
@@ -1065,13 +1068,14 @@ int pcVideoPumpEvents(void)
             SDL_ShowCursor(SDL_ENABLE);
         }
 
-        /* Live UV crop tuner; changes take effect on the next UI draw and are saved to recvx.ini. */
-        if (ui_uv_crop_handle_event(&ev))
+        /* F8: save the next 8 rendered frames as recvx_burst_K.bmp (half size) to catch one-frame artifacts */
+        /* F7 (solo con perf_log=1; F9 es "volver al titulo"): marca el frame actual en perf_frames.csv (columna mark) cuando notes un tiron */
+        if (perf.on && (ev.type == SDL_EVENT_KEY_DOWN) && !ev.key.repeat && (ev.key.scancode == SDL_SCANCODE_F7))
         {
-            continue;
+            perf.mark = 1;
+            pcPerfEvent("MARK_F7", -1.0, "el usuario noto un tiron");
         }
 
-        /* F8: save the next 8 rendered frames as recvx_burst_K.bmp (half size) to catch one-frame artifacts */
         if ((ev.type == SDL_EVENT_KEY_DOWN) && !ev.key.repeat && (ev.key.scancode == SDL_SCANCODE_F8))
         {
             pcRendererCaptureBurst(8);
@@ -1115,22 +1119,89 @@ int pcVideoPumpEvents(void)
         }
     }
 
+    pcPadLedUpdate();
     return 1;
 }
 
 /* CLAUDE-NOTE[N1]: este es el origen de los "60 fps": el bucle presenta y hace BeginFrame (clear) cada frame aunque no se
  * haya dibujado nada. Un frame vacio es indistinguible de un frame con contenido; falta un contador de draws por frame y
  * un glReadPixels de comprobacion antes de pcRendererPresent(). */
+int pcPerfOn(void)
+{
+    return perf.on;
+}
+
+/* perf_log: una linea de evento (hilo seguro). ms < 0 = evento instantaneo. */
+void pcPerfEvent(const char* what, double ms, const char* detail)
+{
+    if (!perf.on || perf.ev == NULL)
+    {
+        return;
+    }
+
+    if (perf.ev_lock) SDL_LockMutex(perf.ev_lock);
+    fprintf(perf.ev, "[%9.1f ms] frame %u  %-14s %8.2f ms  %s\n", (pcOsTime() - perf.init_t) * 1000.0, frames, what, ms < 0.0 ? 0.0 : ms,
+            detail ? detail : "");
+    if (perf.ev_lock) SDL_UnlockMutex(perf.ev_lock);
+}
+
+/* perf_env.txt: una vez, en el primer frame (ya hay contexto GL) */
+static void perf_write_env(void)
+{
+    char path[1100];
+    char info[1024];
+    FILE* f;
+    FILE* ini;
+
+    perf.env_done = 1;
+    pcPlatformExeDir(path, (int)sizeof(path) - 32);
+    strcat(path, "/perf_env.txt");
+
+    if ((f = fopen(path, "w")) == NULL)
+    {
+        return;
+    }
+
+    pcRendererPerfInfo(info, (int)sizeof(info));
+    {
+        const SDL_DisplayMode* dm = (window != NULL) ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window)) : NULL;
+        fprintf(f, "display: DWM refresh %.4f Hz, SDL mode %.4f Hz, vsync=%d, vsync_lock active=%d (real vblanks per game vblank)\n", pcOsVblankInit() ? pcOsVblankRefreshHz() : 0.0,
+                dm ? (double)dm->refresh_rate : 0.0, video_cfg.vsync, perf.lock_k);
+    }
+    fprintf(f, "version %s\nplatform %s  cpus %d  ram %d MB\n%s\n", RECVX_VERSION_STR, SDL_GetPlatform(), SDL_GetNumLogicalCPUCores(),
+            SDL_GetSystemRAM(), info);
+
+    pcPlatformExeDir(path, (int)sizeof(path) - 32);
+    strcat(path, "/recvx.ini");
+
+    if ((ini = fopen(path, "r")) != NULL)
+    {
+        char line[512];
+
+        fprintf(f, "\n--- recvx.ini ---\n");
+        while (fgets(line, sizeof(line), ini) != NULL)
+        {
+            fputs(line, f);
+        }
+        fclose(ini);
+    }
+
+    fclose(f);
+}
+
 void pcVideoPresent(void)
 {
     static double last_report;
     double present_start = pcOsTime();
+    double tp;
 
     if (!pcVideoPumpEvents())
     {
         pcLog("window closed");
         exit(0);
     }
+    tp = pcOsTime();
+    perf.pump_ms = (tp - present_start) * 1000.0;
 
     if ((SDL_GetTicks() - last_mouse_move > 2000) && (SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE))
     {
@@ -1140,18 +1211,25 @@ void pcVideoPresent(void)
     pcPadUpdate();
     pcOsHeartbeat();
     fps_tick();
+    perf.misc_ms = (pcOsTime() - tp) * 1000.0;
 
+    tp = pcOsTime();
     pcRendererFlushTransparent();
+    perf.flush_ms = (pcOsTime() - tp) * 1000.0;
+    tp = pcOsTime();
         pcRendererPresent();
+    perf.rpresent_ms = (pcOsTime() - tp) * 1000.0;
 
     frame_time.present += pcOsTime() - present_start;
+    perf.present_ms = (pcOsTime() - present_start) * 1000.0;
 
     {
         double t0 = pcOsTime();
 
-        SDL_GL_SwapWindow(window);
+        gfxSwap();
         pcRendererBeginFrame();
         frame_time.swap += pcOsTime() - t0;
+        perf.swap_ms = (pcOsTime() - t0) * 1000.0;
     }
 
     /* frame times for the periodic log line */
@@ -1161,6 +1239,50 @@ void pcVideoPresent(void)
         if (frame_time.last > 0)
         {
             double d = now - frame_time.last;
+
+            if (perf.on)
+            {
+                static int checked;
+                unsigned up, kb; int rw, rh;
+                double outside = d * 1000.0 - perf.present_ms - perf.swap_ms;
+
+                if (!checked)
+                {
+                    char path[1024];
+                    checked = 1;
+                    pcPlatformExeDir(path, sizeof(path) - 32);
+                    strcat(path, "/perf_frames.csv");
+                    perf.f = fopen(path, "w");
+                    if (perf.f) fprintf(perf.f, "frame,t_ms,interval_ms,outside_present_ms,present_ms,swap_ms,tex_uploads,tex_kb,render_w,render_h,vblanks,mark,pump_ms,misc_ms,flush_ms,rpresent_ms,cpu_mcyc,sleep_ms,sleep_over_ms,work_ms,faults,ws_mb,audio_dry,slow,vwaits,vwait_ms,vwait_max_ms,catchup_ticks,late_max_ms,tick_to_present_ms\n");
+                    perf.t0 = perf.init_t;
+                }
+                unsigned vb = pcKernelVblankCount();
+                double cyc_now = pcOsThreadMcycles(), cyc_delta;
+                double slept, over;
+                unsigned faults, ws_kb;
+                long dry_now = 0;
+                int vv;
+                unsigned kw_n, kw_catch; double kw_ms, kw_max, kw_late, kw_tick, kw_since;
+                extern long pcAudioStarved(int v);
+
+                for (vv = 0; vv < 16; vv++) dry_now += pcAudioStarved(vv);
+                cyc_delta = cyc_now - perf.cyc_last;
+                perf.cyc_last = cyc_now;
+                pcOsPerfSleepTake(&slept, &over);
+                pcOsProcMem(&faults, &ws_kb);
+                if (!perf.env_done) perf_write_env();
+                pcRendererPerfTake(&up, &kb, &rw, &rh);
+                pcKernelPerfTake(&kw_n, &kw_ms, &kw_max, &kw_catch, &kw_late, &kw_tick);
+                kw_since = kw_tick > 0.0 ? (now - kw_tick) * 1000.0 : -1.0;
+                if (perf.f)
+                    fprintf(perf.f, "%u,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%u,%d,%d,%u,%d,%.2f,%.2f,%.2f,%.2f,%.1f,%.2f,%.2f,%.2f,%u,%u,%ld,%d,%u,%.2f,%.2f,%u,%.2f,%.2f\n", frames, (now - perf.t0) * 1000.0, d * 1000.0,
+                            outside < 0.0 ? 0.0 : outside, perf.present_ms, perf.swap_ms, up, kb, rw, rh, vb - perf.last_vblank, perf.mark, perf.pump_ms, perf.misc_ms, perf.flush_ms, perf.rpresent_ms,
+                            cyc_delta, slept, over, (outside < 0.0 ? 0.0 : outside) - slept, faults, ws_kb / 1024u, dry_now - perf.dry_last,
+                            d * 1000.0 > 45.0, kw_n, kw_ms, kw_max, kw_catch, kw_late, kw_since);
+                perf.dry_last = dry_now;
+                perf.last_vblank = vb;
+                perf.mark = 0;
+            }
 
             frame_time.sum += d;
             frame_time.n++;
@@ -1190,6 +1312,7 @@ void pcVideoPresent(void)
             pcLog("frame %u: %.1f ms per frame (worst %.1f ms), %.1f ms waiting for the GPU; pcVideoPresent %.1f ms, outside present %.1f ms",
                   frames, avg_frame, frame_time.worst * 1000, avg_swap, avg_present, outside_present);
         }
+        if (perf.f) fflush(perf.f);
         frame_time.sum = frame_time.swap = frame_time.present = frame_time.worst = 0;
         frame_time.n = 0;
         {
@@ -1203,14 +1326,15 @@ void pcVideoPresent(void)
 
                 if (now != starved_seen[v])
                 {
-                    pcLog("audio: voice %d ran dry %ld time(s)", v, now - starved_seen[v]);
+                    extern const char* pcAudioVoiceLabel(int v);
+                    pcLog("audio: voice %d (%s) ran dry %ld time(s)", v, pcAudioVoiceLabel(v), now - starved_seen[v]);
                     starved_seen[v] = now;
                 }
             }
         }
         {
             extern void pcGameStateLog(void);
-            pcGameStateLog();
+            if (pcLogDebug()) pcGameStateLog();
             }
         last_report = SDL_GetTicks();
     }
@@ -1358,7 +1482,7 @@ static int title_event(const SDL_Event* ev)
     {
         pcOsHeartbeat();   /* paused on purpose, not hung */
         pcRendererPresent();
-        SDL_GL_SwapWindow(window);
+        gfxSwap();
 
         if (!SDL_WaitEventTimeout(&e, 100))
         {
@@ -1562,6 +1686,122 @@ static void load_gamepad_mapping_database(void)
     pcLog("controller: accepted %d custom mapping(s) from %s", added, path);
 }
 
+/* gamepad_led=1 (apagado por defecto): la barra de luz del DualShock 4 / DualSense sigue el
+ * estado de salud del personaje: verde Fine, amarillo y naranja Caution, rojo Danger y rosa
+ * Poison. gamepad_led_brightness (0 a 100, 100 por defecto) escala esos cinco colores. Mientras
+ * el juego no este en modo JUGANDO (titulo, menus, cargas) y al salir se pone
+ * gamepad_led_restore=R,G,B, por defecto azul (el del jugador 1); no se escala. SDL no deja
+ * leer el color que tenia el mando, por eso no se puede devolver el anterior. Si el proceso
+ * muere de golpe la luz se queda en el ultimo color hasta que el mando se apague o se reconecte. */
+static const Uint8 led_color[5][3] = { { 0, 255, 0 }, { 255, 255, 0 }, { 255, 64, 0 },
+                                       { 255, 0, 0 }, { 189, 0, 140 } };
+static int led_brightness = 100;
+static Uint8 led_restore[3] = { 0, 0, 255 };
+static int led_enabled = -1;
+static int led_applied = -2;     /* ultimo estado enviado; -2 = nada todavia */
+static int led_has_rgb;
+static SDL_Gamepad* led_pad;
+
+static void pad_led_send(SDL_Gamepad* pad, int state)
+{
+    const Uint8* c = ((state >= 0) && (state < 5)) ? led_color[state] : led_restore;
+    int k = ((state >= 0) && (state < 5)) ? led_brightness : 100;
+
+    if (!SDL_SetGamepadLED(pad, (Uint8)((c[0] * k + 50) / 100), (Uint8)((c[1] * k + 50) / 100),
+                           (Uint8)((c[2] * k + 50) / 100)))
+    {
+        static int warned;
+
+        if (!warned)
+        {
+            warned = 1;
+            pcLog("gamepad_led: SDL_SetGamepadLED fallo: %s", SDL_GetError());
+        }
+    }
+}
+
+static void pad_led_at_exit(void)
+{
+    if ((controller != NULL) && led_has_rgb)
+    {
+        pad_led_send(controller, -1);
+    }
+}
+
+/* Familia del mando del jugador 1 para los glifos de la interfaz (controller_glyphs): "ps3", "ps4", "ps5", "xbox360", "xboxone",
+ * "switch", "gamecube", "steam" o NULL si no hay mando o SDL no lo reconoce (teclado, mandos genericos). */
+const char* pcPadGlyphFamily(void)
+{
+    if (controller == NULL) return NULL;
+    switch (SDL_GetGamepadType(controller)) {
+    case SDL_GAMEPAD_TYPE_PS3: return "ps3";
+    case SDL_GAMEPAD_TYPE_PS4: return "ps4";
+    case SDL_GAMEPAD_TYPE_PS5: return "ps5";
+    case SDL_GAMEPAD_TYPE_XBOX360: return "xbox360";
+    case SDL_GAMEPAD_TYPE_XBOXONE: return "xboxone";
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: return "switch";
+    case SDL_GAMEPAD_TYPE_GAMECUBE: return "gamecube";
+    case SDL_GAMEPAD_TYPE_STEAM: return "steam";
+    default: return NULL;
+    }
+}
+
+void pcPadLedUpdate(void)
+{
+    extern int pcGamePlayerHudState(void);
+    int st;
+
+    if (led_enabled < 0)
+    {
+        char v[64];
+        int r, g, b;
+
+        led_enabled = pcIniGetInt("gamepad_led", 0) != 0;
+        led_brightness = pcIniGetInt("gamepad_led_brightness", 100);
+        led_brightness = (led_brightness < 0) ? 0 : (led_brightness > 100) ? 100 : led_brightness;
+        if (pcIniGet("gamepad_led_restore", v, sizeof(v)) && (sscanf(v, "%d , %d , %d", &r, &g, &b) == 3))
+        {
+            led_restore[0] = (Uint8)(r < 0 ? 0 : r > 255 ? 255 : r);
+            led_restore[1] = (Uint8)(g < 0 ? 0 : g > 255 ? 255 : g);
+            led_restore[2] = (Uint8)(b < 0 ? 0 : b > 255 ? 255 : b);
+        }
+        if (led_enabled)
+        {
+            atexit(pad_led_at_exit);
+        }
+    }
+    if (!led_enabled)
+    {
+        return;
+    }
+    if (controller != led_pad)
+    {
+        led_pad = controller;
+        led_applied = -2;
+        led_has_rgb = (controller != NULL) &&
+                      SDL_GetBooleanProperty(SDL_GetGamepadProperties(controller),
+                                             SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN, false);
+        if (controller != NULL)
+        {
+            pcLog("gamepad_led: %s %s", SDL_GetGamepadName(controller),
+                  led_has_rgb ? "tiene barra de luz RGB" : "no tiene barra de luz RGB, no se usa");
+        }
+    }
+    if (!led_has_rgb)
+    {
+        return;
+    }
+    st = pcGamePlayerHudState();
+    if (st != led_applied)
+    {
+        led_applied = st;
+        pad_led_send(controller, st);
+    }
+}
+
 void pcPadInit(void)
 {
     SDL_JoystickID* joysticks;
@@ -1575,6 +1815,7 @@ void pcPadInit(void)
         SDL_CloseGamepad(controller);
         controller = NULL;
     }
+    led_applied = -2;
 
     joysticks = SDL_GetJoysticks(&joystick_count);
     pcLog("controller: SDL enumerated %d joystick(s)", joystick_count);

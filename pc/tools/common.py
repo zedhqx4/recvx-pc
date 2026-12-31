@@ -22,18 +22,9 @@ INCLUDES = [
 CFLAGS = ["/nologo", "/TC", "/std:c17", "/W3", "/wd4244", "/wd4305", "/wd4996", "/wd4828",
           "/wd4005", "/wd4068", "/we4716", "/wd4307", "/Zc:preprocessor", "/wd5105", "/DTARGET_PC", "/FIpc_prefix.h"]
 
-# Upstream sources replaced by the PC platform layer (pc/src). Grows as pieces are ported.
-EXCLUDE = {
-    # PS2 graphics: GS/VIF packet building and VU1 microcode drivers -> PC renderer
-    # MPEG movie playback through the IPU -> PC movie player
-    "src/ps2/veronica/prog/ps2_MovieFunc.c",
-    # CRI ADX output to the IOP -> pc/src/pc_adx_rna.c
-    "src/cri/mwlib/ee/lib/libadxe/adx_rnap.c",
-    "src/cri/mwlib/ee/lib/libadxe/ps2_rna.c",
-    # CRI host (devkit PC) file system, not used on retail discs
-    "src/cri/mwlib/ee/lib/libadxe/htci.c",
-    "src/cri/mwlib/ee/lib/libadxe/htci_sub.c",
-}
+# Upstream sources replaced by the PC platform layer (pc/src) are deleted from the tree, so nothing is excluded any more.
+# Left as a hook in case a future upstream merge brings one back.
+EXCLUDE = set()
 
 
 def sync_katana():
@@ -56,13 +47,27 @@ def game_sources():
     """All upstream C sources that make up the US executable."""
     files = sorted(glob.glob(os.path.join(ROOT, "src/ps2/veronica/prog/*.c")))
     files += sorted(glob.glob(os.path.join(ROOT, "src/cri/mwlib/ee/lib/libadxe/*.c")))
-    # ps2_Vu1Scissor2.c is #included by another file, gcc_wrapper.c holds EE soft-float helpers
-    files = [f for f in files if os.path.basename(f) not in ("ps2_Vu1Scissor2.c", "gcc_wrapper.c")]
+    # ps2_Vu1Scissor2.c is #included by another file
+    files = [f for f in files if os.path.basename(f) != "ps2_Vu1Scissor2.c"]
     return [f for f in files if rel(f) not in EXCLUDE]
 
 
-def pc_sources():
-    return sorted(glob.glob(os.path.join(ROOT, "pc/src/*.c")) + glob.glob(os.path.join(ROOT, "pc/src/vu/*.c")))
+# Graphics backends: one folder per API under pc/src/gfx/. Only the chosen one is compiled and linked (one exe per backend), so a backend's
+# files are never in the plain pc/src glob. All of them implement pc/include/pc_gfx.h.
+BACKENDS = ("gl", "sdlgpu")
+DEFAULT_BACKEND = "gl"
+
+
+def check_backend(backend):
+    if backend not in BACKENDS:
+        raise SystemExit("unknown backend '%s' (available: %s)" % (backend, ", ".join(BACKENDS)))
+    return backend
+
+
+def pc_sources(backend=DEFAULT_BACKEND):
+    check_backend(backend)
+    return sorted(glob.glob(os.path.join(ROOT, "pc/src/*.c")) + glob.glob(os.path.join(ROOT, "pc/src/vu/*.c")) +
+                  glob.glob(os.path.join(ROOT, "pc/src/gfx", backend, "*.c")))
 
 
 # PC platform files that never include game headers: they talk to Windows/SDL and keep the
@@ -71,13 +76,15 @@ NATIVE_LONG = {
     "pc/src/pc_os_win32.c", "pc/src/pc_platform.c", "pc/src/pc_audio.c", "pc/src/pc_kernel.c",
     "pc/src/pc_cdvd.c", "pc/src/pc_iop.c", "pc/src/pc_iop_tsnddrv.c", "pc/src/pc_sce_misc.c", "pc/src/pc_mpeg.c",
     "pc/src/pc_mc.c", "pc/src/pc_overlay.c",
-    "pc/src/pc_gl.c", "pc/src/pc_renderer.c", "pc/src/pc_texture.c",
+    "pc/src/pc_os_posix.c", "pc/src/pc_overlay_posix.c",   # empty on Windows; listed so this stays the same set as PC_NATIVE_LONG_SOURCES in the Makefile
+    "pc/src/pc_renderer.c", "pc/src/pc_texture.c", "pc/src/pc_uvtable.c", "pc/src/pc_texreplace.c", "pc/src/pc_hdtex.c",
 }
 
 
 def extra_flags(path):
     r = rel(path)
-    if r in NATIVE_LONG or r.startswith("pc/src/gs/"):
+    # backend files talk to a graphics API and never include game headers, so they keep the host's "long" too
+    if r in NATIVE_LONG or r.startswith("pc/src/gs/") or r.startswith("pc/src/gfx/"):
         return ["/DPC_NATIVE_LONG"]
     return []
 

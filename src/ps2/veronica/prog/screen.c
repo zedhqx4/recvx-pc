@@ -841,11 +841,7 @@ void bhDrawFullScreenRenderTexture()
     
     bhAllDrawModel();
     
-    SyncPath();
-    
     Ps2DrawOTag();
-    
-    Ps2ClearOT();
     
     njSetTexture(&sys->ren_tlist);
     
@@ -1011,8 +1007,6 @@ void bhDrawSmallScreenRenderTexture()
         bhAllEasyDrawModel();
         
         Ps2DrawOTag();
-        
-        Ps2ClearOT();
         
         sys->st_flg &= ~0x20;
         

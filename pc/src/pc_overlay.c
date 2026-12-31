@@ -1,3 +1,4 @@
+#ifdef _WIN32
 /* PC port: text drawn with Windows' own font into bitmaps that the renderer shows
  * (gsRendererPresent): a notice instead of the game picture (the "return to the title screen?"
  * question), and the build number at the bottom of the title screen. */
@@ -172,3 +173,5 @@ const unsigned char* pcOverlayBuildImage(int height, int* w, int* h)
     title_frames--;
     return cached(&build_image, "build " RECVX_VERSION_STR, height, 1, w, h);
 }
+
+#endif /* _WIN32 */

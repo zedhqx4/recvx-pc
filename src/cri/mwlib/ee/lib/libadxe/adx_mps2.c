@@ -1,7 +1,7 @@
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_mps2.h"
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_fsvr.h"
 
-#include <libgraph.h>
+#include <sce_pc.h>
 #include "pc_kernel.h"
 
 char* volatile adxps2_build = "\nADXPS2 Ver.1.01 Build:Mar 14 2001 14:23:33\n";
@@ -23,20 +23,18 @@ static char adxps2_stk_safe[DEF_STACK_SIZE] bss_align(64);
 // 100% matching!
 void adxps2_adx_thrd_func(void)
 {
-    while (TRUE) 
+    while (TRUE)
     {
         adxps2_exec_svr = 1;
-        
+
         ADXPS2_Lock();
-        
         ADXT_ExecServer();
         ADXT_ExecFsSvr();
-        
         ADXPS2_Unlock();
-        
+
         adxps2_exec_svr = 0;
-        
-        SleepThread(); 
+
+        SleepThread();
     }
 }
 
@@ -73,7 +71,7 @@ int ADXPS2_VsyncCallback(int arg)
 // 100% matching!
 void ADXPS2_RestoreVsyncCallback(void) 
 {
-    adxps2_old_cbf = (void*)sceGsSyncVCallback(ADXPS2_VsyncCallback);
+    adxps2_old_cbf = pcKernelSetVblankCallback(ADXPS2_VsyncCallback);
 }
 
 // 99.89% matching
@@ -109,16 +107,11 @@ void ADXPS2_SetupThrd(ADXPS2_TPRM *tprm)
     th1.initPriority = adxps2_save_tprm.prio_safe;
     
     adxps2_id_safe = CreateThread(&th1);
-    
-    adxps2_id_safe;
-    
     StartThread(adxps2_id_safe, NULL);
     
     if (adxps2_id_safe != 0) 
     {
         SuspendThread(adxps2_id_safe);
-        
-        adxps2_id_safe;
     }
 
     th0.stackSize = DEF_STACK_SIZE;
@@ -132,44 +125,17 @@ void ADXPS2_SetupThrd(ADXPS2_TPRM *tprm)
     th0.initPriority = adxps2_save_tprm.prio_adx;
     
     adxps2_id_adx = CreateThread(&th0);
-    
-    adxps2_id_adx;
-    
     StartThread(adxps2_id_adx, NULL);
     
     adxps2_id_main = GetThreadId();
-    
+
     ReferThreadStatus(adxps2_id_main, &th2);
     
     adxps2_main_prio_def = th2.currentPriority;
     
     ChangeThreadPriority(adxps2_id_main, adxps2_save_tprm.prio_main);
-    
-    ADXPS2_RestoreVsyncCallback();
-}
 
-// 100% matching!
-void ADXPS2_ShutdownThrd(void)
-{
-    SuspendThread(adxps2_id_adx);
-    
-    adxps2_id_adx;
-    
-    DeleteThread(adxps2_id_adx);
-    
-    adxps2_id_adx;
-    
-    SuspendThread(adxps2_id_safe);
-    
-    adxps2_id_safe;
-    
-    DeleteThread(adxps2_id_safe);
-    
-    adxps2_id_safe;
-    
-    adxps2_id_main = GetThreadId();
-    
-    ChangeThreadPriority(adxps2_id_main, adxps2_main_prio_def);
+    ADXPS2_RestoreVsyncCallback();
 }
 
 // 100% matching!
@@ -230,21 +196,3 @@ void ADXPS2_Unlock(void)
     }
 }
 
-// 100% matching!
-void ADXPS2_ExecServer(void) 
-{
-    ADXT_ExecServer();
-    ADXT_ExecFsSvr();
-}
-
-// 100% matching!
-void ADXPS2_SetupUsvr(void) 
-{
-
-}
-
-// 100% matching!
-void ADXPS2_Shutdown(void) 
-{
-
-}

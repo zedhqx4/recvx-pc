@@ -1,7 +1,9 @@
 """Build the PC executable (build_pc/recvx.exe) with 32-bit MSVC.
 
-usage: python pc/tools/build.py [--debug] [--clean]
+usage: python pc/tools/build.py [--debug] [--clean] [--backend gl]
 Optimised by default; --debug builds without optimisation (separate object directory).
+--backend picks the graphics API (pc/src/gfx/<name>); "gl" is the default and keeps the historical names (recvx.exe, obj/). Any other backend
+builds recvx_<name>.exe with its own object directory, so backends never overwrite each other.
 Compiles changed sources in parallel, links against SDL3 and copies SDL3.dll next to the exe.
 Failing compiles are listed; the link step still runs so missing symbols show up together.
 """
@@ -55,11 +57,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--debug", action="store_true")
     ap.add_argument("--clean", action="store_true")
+    ap.add_argument("--backend", default=common.DEFAULT_BACKEND, help="graphics backend: " + ", ".join(common.BACKENDS))
     opts = ap.parse_args()
+    common.check_backend(opts.backend)
 
-    global OBJ_DIR
+    global OBJ_DIR, EXE
+    suffix = "" if opts.backend == common.DEFAULT_BACKEND else "_" + opts.backend
+    if suffix:
+        OBJ_DIR = os.path.join(common.BUILD, "obj" + suffix)
+        EXE = os.path.join(common.BUILD, "recvx" + suffix + ".exe")
     if opts.debug:
-        OBJ_DIR = os.path.join(common.BUILD, "obj_debug")
+        OBJ_DIR = os.path.join(common.BUILD, "obj" + suffix + "_debug")
 
     if opts.clean and os.path.isdir(OBJ_DIR):
         shutil.rmtree(OBJ_DIR)
@@ -73,7 +81,7 @@ def main():
     # /GF-: the game writes into string literals (gdFsInit uppercases file names in place)
     flags += ["/O2", "/GF-", "/MD"] if not opts.debug else ["/Od", "/MDd", "/D_DEBUG"]
 
-    sources = common.game_sources() + common.pc_sources()
+    sources = common.game_sources() + common.pc_sources(opts.backend)
     hdr = header_mtime_cache()
     stale = [s for s in sources if not os.path.exists(obj_path(s)) or
              os.path.getmtime(obj_path(s)) < max(source_mtime(s), hdr)]

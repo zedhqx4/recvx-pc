@@ -554,7 +554,8 @@ unsigned int bhCk()
 unsigned int bhSet()
 {
     int v0;             
-    int* a0;            
+    static int sink; /* case 0 and unknown types leave no target: writes land here instead of on stack garbage */
+    int* a0 = &sink;            
     unsigned int v1;   
     unsigned short* a1; 
     
@@ -7574,7 +7575,7 @@ unsigned int bhHEffectSet2()
         v3 = -v3;
     }
     
-    eft->ay = v3 * (65536.0f / 360.0f);
+    eft->ay = (int)(v3 * (65536.0f / 360.0f));
     
     bhScePtr++;
     
@@ -9086,8 +9087,6 @@ unsigned int bhRankingCall()
     njSetBackColor(0, 0, 0);
     
     bhReleaseMainTexture();
-    
-    Ps2ClearOT();
     
     if (sys->fade_an > 0) 
     {

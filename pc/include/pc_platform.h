@@ -5,6 +5,10 @@
 
 void pcLog(const char* fmt, ...);
 void pcLogFlush(void);
+int pcPerfOn(void);      /* INI perf_log=1 */
+void pcPerfEvent(const char* what, double ms, const char* detail);   /* line in perf_events.txt (thread safe; no-op unless perf_log=1) */
+int pcLogOn(void);      /* INI log=1 */
+int pcLogDebug(void);   /* INI log_debug=1: logs de diagnostico periodicos (apagado por defecto) */
 void pcPlatformFatal(const char* fmt, ...);
 /* The game files are missing: offer to open recvx-config.exe to set the game up, then quit. */
 void pcPlatformNotSetUp(void);
@@ -23,12 +27,6 @@ int pcIniFileGetInt(const char* ini, const char* key, int def);
 void pcIniSet(const char* key, const char* value);
 
 /* Live UI UV crop tuner. Edge order: left=0, right=1, top=2, bottom=3; reset edge -1 clears all. */
-void pcUiUvCropGet(int* left, int* right, int* top, int* bottom);
-void pcUiUvCropAdjust(int edge, int delta);
-void pcUiUvCropReset(int edge);
-void pcUiUvCropRot90CWGet(int* left, int* right, int* top, int* bottom);
-void pcUiUvCropRot90CWAdjust(int edge, int delta);
-void pcUiUvCropRot90CWReset(int edge);
 
 /* First file in dir whose name ends with ext (case-insensitive); full path in out. */
 int pcPlatformFindFile(const char* dir, const char* ext, char* out, int size);
@@ -42,10 +40,12 @@ float pcVideoWideScale(void);   /* (4/3) / aspect: horizontal squeeze of the 640
 
 /* Disc */
 int   pcCdOpen(void);
-void* pcCdLoadFile(const char* path, unsigned int* size_out);
 
 /* Controller */
 void pcPadInit(void);
+void pcPadLedUpdate(void);
+/* Familia del mando 1 para glifos de interfaz ("ps4", "xboxone", "gamecube"...), NULL si no hay o no se reconoce. */
+const char* pcPadGlyphFamily(void);
 void pcPadUpdate(void);
 void pcPadGetState(int port, unsigned char* rdata);  /* 32-byte DualShock 2 report */
 int  pcPadHasRumble(void);

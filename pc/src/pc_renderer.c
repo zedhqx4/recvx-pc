@@ -7,22 +7,18 @@
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 
-#include "pc_gl.h"
+#include "pc_gfx.h"
 #include "pc_renderer.h"
 #include "pc_platform.h"
 #include "pc_game_profile.h"
 
-typedef struct {
-    float x, y, z;
-    float r, g, b, a;
-    float u, v;
-    float q;
-    float fog;
-} NativeGpuVertex;
+typedef GfxVertex NativeGpuVertex;
 
-/* Buffer circular de vertices (ver draw_immediate). */
-#define STREAM_VERTICES (1u << 18)
-static unsigned stream_cursor;
+/* Buffer circular de vertices (ver draw_immediate); lo gestiona el backend. */
+#define STREAM_VERTICES GFX_STREAM_VERTICES
+/* Rango de profundidad de la GS: lo usan la matematica de profundidad de aqui y el backend (uniformes uNear/uFar). */
+#define GS_NEAR 1.0f
+#define GS_FAR 65535.0f
 static NativeGpuVertex* scratch;
 static int scratch_capacity;
 
@@ -31,10 +27,10 @@ static int scratch_capacity;
 static struct { uint64_t reg; unsigned count; } alpha_histogram[ALPHA_HISTOGRAM];
 static int alpha_histogram_used;
 
-/* Estado de mezcla equivalente al registro ALPHA de la GS (ver pcRendererSetGsAlpha). */
+/* Estado de mezcla equivalente al registro ALPHA de la GS (ver pcRendererSetBlend). */
 typedef struct {
-    GLenum equation;           /* GL_FUNC_ADD / GL_FUNC_SUBTRACT / GL_FUNC_REVERSE_SUBTRACT */
-    GLenum src, dst;           /* factores sobre Cs y Cd */
+    GfxBlendOp equation;       /* ADD / SUBTRACT / REVERSE_SUBTRACT */
+    GfxBlendFactor src, dst;   /* factores sobre Cs y Cd */
     float fix;                 /* ALPHA.FIX normalizado (128 = 1.0) */
 } GsBlend;
 typedef struct {
@@ -52,13 +48,14 @@ typedef struct {
     NativeFrameState frame;
     PcNativeDrawState state;
     float sort_depth;
-    GLenum topology;
+    int ot_kind;               /* ot_back: 0 normal, 1 cristal (referencia), 2 sangre */
+    GfxTopology topology;
     unsigned long long sequence;
 } NativeQueuedDraw;
 
 /* translucent: la textura tiene algun texel con alfa < 128 (escala GS), incluido 0: el filtro bilineal mezcla esos texels con los
  * opacos y da fragmentos de alfa intermedio en los bordes. */
-typedef struct { GLuint id; int width, height; int translucent; } NativeTextureInfo;
+typedef struct { unsigned int id; int width, height; int translucent; } NativeTextureInfo;
 static NativeQueuedDraw* transparent_queue;
 static int transparent_count, transparent_capacity;
 static unsigned long long transparent_sequence;
@@ -67,21 +64,14 @@ static int native_texture_count, native_texture_capacity;
 static float current_texture_width = 1.0f, current_texture_height = 1.0f;
 static int current_texture_function, current_texture_alpha = 1;
 
-static GLuint framebuffer;
-static GLuint render_texture, render_texture_fbo;   /* copia reducida de la pantalla usada como textura */
-static GLuint render_copy_fbo;                     /* FBO reutilizable para copias GPU -> texturas dinamicas */
+static unsigned int framebuffer;
+static unsigned int render_texture, render_texture_fbo;   /* copia reducida de la pantalla usada como textura */
 static int render_texture_scale = -1;
-static GLuint color_target;
-static GLuint depth_target;
-static GLuint mask_target, mask_framebuffer;   /* contexto 2 de la GS: mascara de sombras, comparte la profundidad */
+static unsigned int color_target;
+static unsigned int depth_target;
+static unsigned int mask_target, mask_framebuffer;   /* contexto 2 de la GS: mascara de sombras, comparte la profundidad */
 enum { TARGET_SCREEN = 0, TARGET_MASK = 1 };
 static int active_target = TARGET_SCREEN;
-static GLuint vertex_array;
-static GLuint vertex_buffer;
-static GLuint program;
-static GLint u_target, u_projection, u_aspect, u_offset, u_near, u_far;
-static GLint u_textured, u_texture, u_fog_enabled, u_fog_color, u_alpha_test, u_alpha_ref;
-static GLint u_zbuf, u_screen_space, u_texture_size, u_texture_function, u_texture_alpha, u_texture_perspective, u_alpha_pass;
 static int output_width = 640;
 static int output_height = 480;
 static int render_width = 640;
@@ -95,13 +85,17 @@ static float clear_color[4] = { 0, 0, 0, 1 };
 static int global_fog_enabled;
 static float global_fog_color[3];
 static int ready;
-static GLuint current_texture;
+static unsigned int current_texture;
 static int depth_override_test = -1;
 static int depth_override_write = -1;
 static int burst_remaining, burst_index;   /* captura en rafaga (F8), ver pcRendererCaptureBurst */
+static int burst_wait, burst_every = 1;    /* INI burst_every: solo se guarda/loguea 1 de cada N frames de la rafaga */
+static int burst_ot_only = 0;              /* INI burst_ot_only=1: la rafaga solo vuelca el OT (no los draws inmediatos): log ~10 veces menor */
+static int burst_log_frames = 2;           /* INI burst_log_frames (defecto 2, max 240): cuantos frames de la rafaga vuelcan el detalle al log */
+static int burst_dump_verts;                   /* INI burst_dump_verts (defecto 0): ademas vuelca TODOS los vertices de cada draw de la rafaga (xy, z, uv, rgba, niebla) */
 
 /* diagnostico para codigo del juego: hay una rafaga F8 en sus dos primeros frames */
-int pcRendererBurstDiag(void) { return burst_remaining > 0 && burst_index < 2; }
+int pcRendererBurstDiag(void) { return burst_remaining > 0 && burst_index < burst_log_frames && burst_wait == 0; }
 
 /* Prueba de alfa por fragmento de la pasada del OT en curso (TEST_1 de Ps2ZbuffOffI / Ps2ZbuffOff2):
  *   ALPHA_PASS_ALL          sin filtro
@@ -110,8 +104,8 @@ int pcRendererBurstDiag(void) { return burst_remaining > 0 && burst_index < 2; }
 enum { ALPHA_PASS_ALL = 0, ALPHA_PASS_OPAQUE = 1, ALPHA_PASS_TRANSLUCENT = 2 };
 static int alpha_pass = ALPHA_PASS_ALL;
 static int ot_writes_depth;   /* durante el vaciado del OT los primitivos con ABE escriben Z (ZMSK=0) si la pasada lo indica */
-static GsBlend gs_blend = { GL_FUNC_ADD, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, 1.0f };    /* ALPHA_1 */
-static GsBlend gs_blend2 = { GL_FUNC_ADD, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, 1.0f };   /* ALPHA_2 */
+static GsBlend gs_blend = { GFX_BLEND_ADD, GFX_SRC_ALPHA, GFX_ONE_MINUS_SRC_ALPHA, 1.0f };    /* ALPHA_1 */
+static GsBlend gs_blend2 = { GFX_BLEND_ADD, GFX_SRC_ALPHA, GFX_ONE_MINUS_SRC_ALPHA, 1.0f };   /* ALPHA_2 */
 static int scissor_enabled;
 static int scissor_rect[4];
 static unsigned long long frame_number;
@@ -121,229 +115,101 @@ static void flush_pending_deletes(void);
 static unsigned stat_immediate, stat_queued, stat_vertices, stat_screen_space;
 static int debug_magenta = -1;
 
-/* CLAUDE-NOTE[N5][CORREGIDO]: vertex shader con problemas de clipping.
- *  - max(z, 0.00001) MUEVE los vertices con z<=0 en vez de recortarlos: un triangulo que cruza el plano de la
- *    camara cambia de forma. El recorte original (ScissorTriangle de la VU1) tampoco se ejecuta en la ruta nativa.
- *  - Correcto: no dividir aqui. clip.xy = (x*proj*aspect)*2/target + (offset*2/target - 1)*z ; clip.z lineal en z ;
- *    clip.w = z. La GPU recorta contra near/far sola.
- * CLAUDE-NOTE[N12]: la formula de proyeccion en si SI coincide con la de la VU1 (x*proj/z*aspect + offset). */
-static const char* vertex_shader =
-    "#version 330 core\n"
-    "layout(location=0) in vec3 aViewPosition;\n"
-    "layout(location=1) in vec4 aColor;\n"
-    "layout(location=2) in vec2 aTexCoord;\n"
-    "layout(location=3) in float aFog;\n"
-    "layout(location=4) in float aQ;\n"
-    "uniform vec2 uTarget; uniform float uProjection; uniform vec2 uAspect; uniform vec2 uOffset;\n"
-    "uniform float uNear; uniform float uFar; uniform int uScreenSpace; uniform vec2 uZbuf; uniform vec2 uTextureSize;\n"
-    /* La GS interpola color y niebla linealmente en pantalla (sin correccion de perspectiva); solo ST lleva Q */
-    "noperspective out vec4 vColor; out vec2 vTexCoord; noperspective out float vFog; out float vQ;\n"
-    "void main(){\n"
-    /* uScreenSpace==3: vertices CRUDOS de la VU1. Mismas operaciones, en el mismo orden, que pcSubmitStrip3D en la CPU
-     * (ruta CPU de los sprites): XYZ2 es punto fijo 12.4 (FTOI4 trunca a 1/16 de pixel), el Z de la GS es entero de 16 bits afin
-     * en Q (FTOI0 trunca), color y niebla se saturan a 0..255 y se truncan (FTOI0), y S/Q se pasa a texels. */
-    "  if(uScreenSpace==3){\n"
-    "    float q=aQ; if(q>-1e-9&&q<1e-9)q=1e-9;\n"
-    "    float sz=-uZbuf.x+q*-uZbuf.y;\n"
-    "    float zc=floor(clamp(sz,0.0,65534.0));\n"
-    "    float depth=clamp(1.0-zc/65535.0,0.0,1.0);\n"
-    "    vec2 p=floor(aViewPosition.xy*16.0)/16.0-vec2(1728.0,1808.0);\n"
-    "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
-    "    vColor=vec4(c.rgb/255.0,min(c.a/128.0,1.0));\n"
-    "    vTexCoord=aTexCoord/q*uTextureSize; vFog=floor(clamp(aFog,0.0,255.0))/255.0; vQ=q;\n"
-    "    float w=1.0/q; vec2 n=vec2(p.x/uTarget.x*2.0-1.0, 1.0-p.y/uTarget.y*2.0);\n"
-    "    gl_Position=vec4(n*w,(depth*2.0-1.0)*w,w); return; }\n"
-    /* uScreenSpace==4: registros crudos del empaquetador del EE (pcSubmitPrepared3D). Misma conversion que su ruta CPU: XY = (int)(X*16)/16
-     * (FTOI4 trunca hacia cero), Z de la GS = (int)(sz*16)/16 con sz = -a - b*Q entre 0 y 65534, color y niebla FTOI0 saturados, S,T en
-     * texels. A diferencia del 3, la posicion NO es homogenea (w=1): la GS interpola Z en pantalla y la division S/Q va en el fragmento. */
-    "  if(uScreenSpace==4){\n"
-    "    float sz=clamp(-uZbuf.x+aQ*-uZbuf.y,0.0,65534.0);\n"
-    "    float gz=trunc(sz*16.0)/16.0;\n"
-    "    float depth=clamp(1.0-gz/65535.0,0.0,1.0);\n"
-    "    vec2 p=trunc(aViewPosition.xy*16.0)/16.0-vec2(1728.0,1808.0);\n"
-    "    vec4 c=floor(clamp(aColor,0.0,255.0));\n"
-    "    vColor=vec4(clamp(c.rgb/255.0,0.0,1.0),clamp(c.a/128.0,0.0,1.0));\n"
-    "    vTexCoord=aTexCoord*uTextureSize; vFog=floor(clamp(aFog,0.0,255.0))/255.0; vQ=aQ;\n"
-    "    gl_Position=vec4(p.x/uTarget.x*2.0-1.0, 1.0-p.y/uTarget.y*2.0, depth*2.0-1.0, 1.0); return; }\n"
-    "  vColor=aColor; vTexCoord=aTexCoord; vFog=aFog; vQ=aQ;\n"
-    /* uScreenSpace==2 (modelos 3D): x,y en pixeles, z = profundidad GS sin recortar, q = 1/w. Coordenadas homogeneas
-     * (x*w, y*w, z*w, w): la GPU recorta contra cercano/lejano y los lados sin generar poligonos de scissor, y UV, Z y
-     * color salen como los de la GS. w>0 al frente (q>0), un vertice con q<=0 queda detras de la camara. */
-    "  if(uScreenSpace==2){ float w=1.0/aQ; vec2 n=vec2(aViewPosition.x/uTarget.x*2.0-1.0, 1.0-aViewPosition.y/uTarget.y*2.0);\n"
-    "    gl_Position=vec4(n*w,(aViewPosition.z*2.0-1.0)*w,w); return; }\n"
-    "  if(uScreenSpace!=0){ vec2 n=vec2(aViewPosition.x/uTarget.x*2.0-1.0, 1.0-aViewPosition.y/uTarget.y*2.0);\n"
-    "    gl_Position=vec4(n,aViewPosition.z*2.0-1.0,1.0); return; }\n"
-    "  float z=aViewPosition.z;\n"
-    "  vec2 sp=vec2(aViewPosition.x*uProjection*uAspect.x, aViewPosition.y*uProjection*uAspect.y);\n"
-    "  float cx=sp.x*2.0/uTarget.x + (uOffset.x*2.0/uTarget.x-1.0)*z;\n"
-    "  float cy=z*(1.0-uOffset.y*2.0/uTarget.y) - sp.y*2.0/uTarget.y;\n"
-    "  float k=uFar/(uFar-uNear);\n"
-    "  float cz=2.0*(k*z-k*uNear)-z;\n"
-    "  gl_Position=vec4(cx,cy,cz,z);\n"
-    "}\n";
+/* INI model_precise=1 (opt-in): modelos 3D (modos 3 y 4) con XY y Z de vertice SIN redondeo de la GS (12.4 / entero). Causa raiz medida del
+ * z-fighting de piezas coplanares (lampara sala 3130): el Z se calcula en la posicion exacta pero el vertice se coloca en la posicion
+ * redondeada a 1/16 px, y con ~6 Z16 de pendiente por pixel el plano de cada triangulo se inclina +-0.1-0.2 Z16 distinto => capas
+ * coplanares se cruzan. Ver coord/PLAN_ZFIGHT.md. */
+static int model_precise;
+/* INI line_quads=1 (opt-in): las lineas 2D (grid del mapa, marcos, calibradores) se dibujan como un rectangulo de 1 pixel de juego de ancho
+ * (640x480) en vez de GFX_LINES. GFX_LINES mide siempre 1 pixel del buffer: a escala de render N la linea queda N veces mas fina y
+ * se ve tenue (el grid del mapa). La Dreamcast no tiene primitiva de linea (PowerVR dibuja triangulos/quads), asi que su linea
+ * escala con la resolucion; el rectangulo reproduce eso y es identico en cualquier GPU/API (el ancho de linea >1 no esta
+ * garantizado en OpenGL core, no existe en D3D/Metal y en Vulkan es opcional). */
+static int line_quads;
+/* INI gs_int_mod / gs_int_fog (defecto 0 desde la 0.9.243 = coma flotante, como antes de la 0.9.131; 1 = aritmetica entera de la GS):
+ * MODULATE (Ct*Cv >> 7) y niebla ((F*Cs + (255-F)*FOGCOL) >> 8). Uniformes de ejecucion, no #define (ver model_precise). */
+static int gs_int_mod = 0, gs_int_fog = 0;
+/* perf_log: contadores por frame (se leen y ponen a 0 con pcRendererPerfTake) */
+static unsigned perf_tex_uploads, perf_tex_kb, perf_draw_calls;
+/* INI z_float=1 (opt-in): buffer de profundidad float32 INVERTIDO (cercano = mayor, GL_GEQUAL, borrado a 0). Los lejanos quedan cerca de 0, donde
+ * el float tiene mas precision. INI z_quant (defecto 1): 1 = se mantiene la cuantizacion Z16 de la GS (empates -> gana el dibujado despues);
+ * 0 = Z sin cuantizar (como la PVR de Dreamcast). Todo por uniformes de ejecucion (los #define de shader hicieron desaparecer las texturas).
+ * Historial: probado antes de model_precise: z_quant=0 quitaba los puntos blancos de los bordes pero exponia el ruido de vertices (z-fight);
+ * ver rama zfight-experimentos y coord/PLAN_ZFIGHT.md. */
+static int z_float = 0, z_quant = 1;
+/* z_quant_local=1: z_quant base = 0 (profundidad exacta: sin los puntos blancos de los bordes que deja la cuantizacion) y cuantizacion a Z16
+ * solo en los dibujos con zq_force (puerta de las pantallas de carga y sala rm_0000), donde las laminas coplanares necesitan el desempate. */
+static int z_quant_local = 0;
+static unsigned zq_force_mask;
 
-static const char* fragment_shader =
-    "#version 330 core\n"
-    "noperspective in vec4 vColor; in vec2 vTexCoord; noperspective in float vFog; in float vQ;\n"
-    "uniform sampler2D uTexture; uniform int uTextured; uniform int uFogEnabled;\n"
-    "uniform vec3 uFogColor; uniform int uAlphaTest; uniform float uAlphaRef; uniform vec2 uTextureSize; uniform int uTextureFunction, uTextureAlpha, uTexturePerspective, uScreenSpace, uAlphaPass;\n"
-    "out vec4 oColor;\n"
-    "void main(){ vec4 c=vColor; if(uTextured!=0){ vec2 uv=vTexCoord; if(uScreenSpace!=0 && uTexturePerspective!=0)uv/=max(vQ,0.000001); vec4 t=texture(uTexture,uv/uTextureSize);\n"
-    /* MODULATE de la GS en enteros: Cs = min((Ct*Cv) >> 7, 255), con Ct y Cv de 8 bits */
-    "    if(uTextureFunction==0){ c.rgb=min(floor(floor(t.rgb*255.0+0.001)*floor(c.rgb*255.0+0.001)/128.0),vec3(255.0))/255.0; if(uTextureAlpha!=0)c.a=t.a*c.a; }\n"
-    "    else if(uTextureFunction==1){ c.rgb=t.rgb; if(uTextureAlpha!=0)c.a=t.a; }\n"
-    "    else if(uTextureFunction==2){ c.rgb=clamp(t.rgb*c.rgb*1.9921875+vec3(c.a*0.5019608),0.0,1.0); if(uTextureAlpha!=0)c.a=clamp(t.a+c.a,0.0,1.0); }\n"
-    "    else if(uTextureFunction==3){ c.rgb=clamp(t.rgb*c.rgb*1.9921875+vec3(c.a*0.5019608),0.0,1.0); if(uTextureAlpha!=0)c.a=t.a; }\n"
-    "    else { c=t; } }\n"
-    "  if(uAlphaTest!=0 && c.a<uAlphaRef)discard;\n"
-    "  if(uAlphaPass==1 && c.a<0.99609375)discard;\n"   /* alfa entero >= 128 (con medio escalon de margen) */
-    "  if(uAlphaPass==2 && c.a>=0.99609375)discard;\n"
-    /* Niebla de la GS en enteros: C = (F*Cs + (255-F)*FOGCOL) >> 8 con Cs, F y FOGCOL de 8 bits (Cs ya saturado). Es 255/256 de la
-     * mezcla "real" con truncado: F=0 da floor(255*FOGCOL/256) = FOGCOL-1 (la GS pinta (17,17,27) con FOGCOL (18,18,28)) y hasta con
-     * F=255 resta 1. En escenas oscuras ese escalon se ve como brillo/negros distintos y como siluetas de lo totalmente nublado. */
-    "  if(uFogEnabled!=0){ vec3 cs=clamp(floor(c.rgb*255.0+0.001),0.0,255.0); float F=floor(clamp(vFog,0.0,1.0)*255.0+0.001); vec3 fc=floor(uFogColor*255.0+0.001);\n"
-    "    c.rgb=floor((F*cs+(255.0-F)*fc)/256.0)/255.0; }\n"
-    "  oColor=c;\n"
-    /* El Z-buffer de la GS es PSMZ16 (ZBUF_1 = PSMCT16S/Z16): el Z interpolado se guarda entero de 16 bits (sz = 0..65535). Dos
-     * superficies casi coplanares dan el MISMO Z y gana la dibujada despues (ZTST=GEQUAL). Con la profundidad de 24 bits de GL
-     * se peleaban (z-fighting); se reproduce la cuantizacion de la GS. */
-    "  gl_FragDepth=1.0-floor((1.0-gl_FragCoord.z)*65535.0+0.01)/65535.0; }\n";
-
-static GLuint compile_shader(GLenum type, const char* source)
-{
-    GLuint shader = glCreateShader(type);
-    GLint ok = 0;
-    GLchar log[2048];
-    GLsizei length = 0;
-
-    if (!shader) return 0;
-    glShaderSource(shader, 1, &source, NULL);
-    glCompileShader(shader);
-    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-        glGetShaderInfoLog(shader, (GLsizei)sizeof(log), &length, log);
-        pcLog("native renderer: shader compilation failed: %.*s", (int)length, log);
-        return 0;
-    }
-    return shader;
-}
-
-static GLuint create_program(void)
-{
-    GLuint vs = compile_shader(GL_VERTEX_SHADER, vertex_shader);
-    GLuint fs = compile_shader(GL_FRAGMENT_SHADER, fragment_shader);
-    GLuint p;
-    GLint ok = 0;
-    GLchar log[2048];
-    GLsizei length = 0;
-
-    if (!vs || !fs) return 0;
-    p = glCreateProgram();
-    if (!p) return 0;
-    glAttachShader(p, vs);
-    glAttachShader(p, fs);
-    glBindAttribLocation(p, 0, "aViewPosition");
-    glBindAttribLocation(p, 1, "aColor");
-    glBindAttribLocation(p, 2, "aTexCoord");
-    glBindAttribLocation(p, 3, "aFog");
-    glLinkProgram(p);
-    glGetProgramiv(p, GL_LINK_STATUS, &ok);
-    if (!ok) {
-        glGetProgramInfoLog(p, (GLsizei)sizeof(log), &length, log);
-        pcLog("native renderer: program link failed: %.*s", (int)length, log);
-        return 0;
-    }
-    return p;
-}
-
-/* Sombra del estado GL que apply_state fija en cada draw. En escenas de ~550 tiras por frame, 15-20 llamadas GL por tira
- * (FBO, viewport, profundidad, mezcla, culling, scissor, programa) eran la mayor parte del coste de envio, y casi todas
- * repetian el valor anterior. Solo se emite lo que cambia. Cualquier funcion que toque ese estado fuera de apply_state
- * (limpiar, sombras, copias, lectura, desenfoque, presentar...) invalida la sombra al entrar y al salir. */
-typedef struct {
-    int valid;
-    GLuint fbo, program;
-    int vw, vh;
-    int depth_test, depth_mask, blend, cull, scissor;
-    int premult;
-    GLenum eq, src, dst;
-    float fix;
-    int sc[4];
-} GlShadow;
-static GlShadow gls;
-static void gl_shadow_invalidate(void) { gls.valid = 0; }
+/* El estado GL de los draws (FBO, viewport, profundidad, mezcla, culling, scissor, programa) lo cachea el backend. Cualquier funcion
+ * que lo toque fuera de gfxDraw (limpiar, sombras, copias, lectura, desenfoque, presentar...) invalida esa cache al entrar y al salir. */
+static void gl_shadow_invalidate(void) { gfxInvalidateState(); }
 static unsigned stat_batches;
 static void batch_flush(void);   /* agrupacion de draws inmediatos, mas abajo */
 
 
+/* INI color_buffer_bits=16 (opt-in, defecto 8): el buffer de color de la ESCENA se crea RGBA16F en vez de RGBA8, para que las capas acumulen sin
+ * redondear a 8 bits. La salida a la ventana sigue siendo de 8 bits. Prueba para el banding de los pasillos oscuros. */
+static int color_buffer_bits = 8;
+/* Presentacion final (ver present_post mas abajo): present_dither, present_dither_amp (%), present_ntsc, present_ntsc_pct (%). */
+static int present_dither = 0, present_ntsc = 0;
+static float present_dither_amp = 1.0f, present_ntsc_mix = 1.0f;
+/* Rango RGB de salida (INI RGBRange, tambien con teclas si RGBRangedebug=1): 0 = sin cambio, 1 = expande 16..235 a 0..255, 2 = comprime 0..255 a 16..235.
+ * Brillo, contraste y gamma (INI image_brightness -0.5..0.5, image_contrast 0..2, image_gamma 0.5..2; teclado numerico si image_adjustment_debug=1)
+ * se aplican en el pase final de presentacion, nunca al framebuffer del juego ni a las capturas. De la rama experimental/RGB_Range. */
+static int RGBRange = 0;
+static float image_brightness = 0.0f, image_contrast = 1.0f, image_gamma = 1.0f;
+
+static float read_ini_float(const char* key, float fallback)
+{
+    char text[64], *end;
+    double value;
+    if (!pcIniGet(key, text, sizeof(text))) return fallback;
+    value = strtod(text, &end);
+    if (end == text || value != value || value > 1e9 || value < -1e9) return fallback;
+    return (float)value;
+}
+
+static float clamp_adjustment(float v, float lo, float hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+static int image_adjustments_active(void)
+{
+    return fabsf(image_brightness) > 0.0001f || fabsf(image_contrast - 1.0f) > 0.0001f || fabsf(image_gamma - 1.0f) > 0.0001f;
+}
+
+static int post_needed(void)
+{
+    return present_dither || present_ntsc || RGBRange != 0 || image_adjustments_active();
+}
+
+/* Los objetos de la escena los crea el backend (pc_gfx_gl.c); aqui solo se guardan sus handles. */
 static int create_targets(int width, int height)
 {
-    GLenum status;
+    GfxTargets t;
+    int ok;
     batch_flush();
     render_width = width;
     render_height = height;
 
-    if (framebuffer) glDeleteFramebuffers(1, &framebuffer);
-    if (mask_framebuffer) glDeleteFramebuffers(1, &mask_framebuffer);
-    if (color_target) glDeleteTextures(1, &color_target);
-    if (mask_target) glDeleteTextures(1, &mask_target);
-    if (depth_target) glDeleteTextures(1, &depth_target);
-
-    glGenTextures(1, &color_target);
-    glBindTexture(GL_TEXTURE_2D, color_target);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-    glGenTextures(1, &depth_target);
-    glBindTexture(GL_TEXTURE_2D, depth_target);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-
-    glGenFramebuffers(1, &framebuffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color_target, 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depth_target, 0);
-    status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    if (status != GL_FRAMEBUFFER_COMPLETE) {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        pcLog("native renderer: framebuffer incomplete (0x%04x)", (unsigned int)status);
-        return 0;
-    }
-
-    /* Mascara de sombras: mismo tamano que la escena y la MISMA textura de profundidad (ZBUF_2 = ZBUF_1 en la GS). */
-    glGenTextures(1, &mask_target);
-    glBindTexture(GL_TEXTURE_2D, mask_target);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glGenFramebuffers(1, &mask_framebuffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, mask_framebuffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, mask_target, 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depth_target, 0);
-    status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    if (status != GL_FRAMEBUFFER_COMPLETE) {
-        pcLog("native renderer: shadow mask framebuffer incomplete (0x%04x)", (unsigned int)status);
-        return 0;
-    }
+    t.scene_fbo = framebuffer; t.mask_fbo = mask_framebuffer;
+    t.color = color_target; t.mask = mask_target; t.depth = depth_target;
+    ok = gfxTargetsCreate(&t, width, height, &color_buffer_bits, z_float);   /* puede bajar color_buffer_bits a 8 */
+    framebuffer = t.scene_fbo; mask_framebuffer = t.mask_fbo;
+    color_target = t.color; mask_target = t.mask; depth_target = t.depth;
+    if (!ok) return 0;
     gl_shadow_invalidate();
     return 1;
 }
 
 int pcRendererInit(int width, int height)
 {
-    GLuint vs;
+    unsigned int vs;
     if (ready) return 1;
-    if (!pcGlLoad()) {
-        pcPlatformFatal("The graphics driver does not expose the OpenGL 3.3 functions required by the native renderer.");
-        return 0;
-    }
+    if (!gfxLoad()) return 0;   /* el backend avisa al usuario si el driver no sirve */
     if (width < 1 || height < 1) return 0;
 
     output_width = width;
@@ -351,48 +217,65 @@ int pcRendererInit(int width, int height)
     offset_x = (float)width * 0.5f;
     offset_y = (float)height * 0.5f;
 
-    program = create_program();
-    if (!program) return 0;
-
-    u_target = glGetUniformLocation(program, "uTarget");
-    u_projection = glGetUniformLocation(program, "uProjection");
-    u_aspect = glGetUniformLocation(program, "uAspect");
-    u_offset = glGetUniformLocation(program, "uOffset");
-    u_near = glGetUniformLocation(program, "uNear");
-    u_far = glGetUniformLocation(program, "uFar");
-    u_textured = glGetUniformLocation(program, "uTextured");
-    u_texture = glGetUniformLocation(program, "uTexture");
-    u_fog_enabled = glGetUniformLocation(program, "uFogEnabled");
-    u_fog_color = glGetUniformLocation(program, "uFogColor");
-    u_alpha_test = glGetUniformLocation(program, "uAlphaTest");
-    u_alpha_ref = glGetUniformLocation(program, "uAlphaRef");
-    u_screen_space = glGetUniformLocation(program, "uScreenSpace");
-    u_zbuf = glGetUniformLocation(program, "uZbuf");
-    u_texture_size = glGetUniformLocation(program, "uTextureSize");
-    u_texture_function = glGetUniformLocation(program, "uTextureFunction");
-    u_texture_alpha = glGetUniformLocation(program, "uTextureAlpha");
-    u_texture_perspective = glGetUniformLocation(program, "uTexturePerspective");
-    u_alpha_pass = glGetUniformLocation(program, "uAlphaPass");
-    glGenVertexArrays(1, &vertex_array);
-    glBindVertexArray(vertex_array);
-    glGenBuffers(1, &vertex_buffer);
-    glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(STREAM_VERTICES * sizeof(NativeGpuVertex)), NULL, GL_STREAM_DRAW);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, x));
-    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, r));
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, u));
-    glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, fog));
-    glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, sizeof(NativeGpuVertex), (void*)offsetof(NativeGpuVertex, q));
-    glEnableVertexAttribArray(0);
-    glEnableVertexAttribArray(1);
-    glEnableVertexAttribArray(2);
-    glEnableVertexAttribArray(3);
-    glEnableVertexAttribArray(4);
-    glBindVertexArray(0);
+    present_dither = pcIniGetInt("present_dither", 1) != 0;
+    present_dither_amp = (float)pcIniGetInt("present_dither_amp", 100) / 100.0f;
+    present_ntsc = pcIniGetInt("present_ntsc", 0) != 0;
+    present_ntsc_mix = (float)pcIniGetInt("present_ntsc_pct", 100) / 100.0f;
+    if (present_ntsc_mix < 0.0f) present_ntsc_mix = 0.0f;
+    if (present_ntsc_mix > 1.0f) present_ntsc_mix = 1.0f;
+    RGBRange = pcIniGetInt("RGBRange", 0);
+    if (RGBRange < 0 || RGBRange > 2) RGBRange = 0;
+    image_brightness = clamp_adjustment(read_ini_float("image_brightness", 0.0f), -0.5f, 0.5f);
+    image_contrast = clamp_adjustment(read_ini_float("image_contrast", 1.0f), 0.0f, 2.0f);
+    image_gamma = clamp_adjustment(read_ini_float("image_gamma", 1.0f), 0.5f, 2.0f);
+    if (RGBRange != 0 || image_adjustments_active())
+        pcLog("native renderer: RGBRange=%d brillo=%.3f contraste=%.3f gamma=%.3f (pase final de presentacion)", RGBRange, image_brightness, image_contrast, image_gamma);
+    if (present_dither) pcLog("native renderer: present_dither=1 amp=%.2f (Bayer 8x8)", present_dither_amp);
+    if (present_ntsc) pcLog("native renderer: present_ntsc=1 mezcla=%.2f (prueba)", present_ntsc_mix);
+    color_buffer_bits = (pcIniGetInt("color_buffer_bits", 16) == 16) ? 16 : 8;
+    if (color_buffer_bits == 16) pcLog("native renderer: color_buffer_bits=16 (escena en RGBA16F)");
+    model_precise = pcIniGetInt("model_precise", 0) != 0;
+    burst_ot_only = pcIniGetInt("burst_ot_only", 0) != 0;
+    burst_every = pcIniGetInt("burst_every", 1);
+    if (burst_every < 1) burst_every = 1;
+    if (burst_every > 120) burst_every = 120;
+    burst_log_frames = pcIniGetInt("burst_log_frames", 2);
+    if (burst_log_frames < 1) burst_log_frames = 1;
+    if (burst_log_frames > 240) burst_log_frames = 240;
+    burst_dump_verts = pcIniGetInt("burst_dump_verts", 0) != 0;
+    pcLog("native renderer: model_precise=%d", model_precise);
+    line_quads = pcIniGetInt("line_quads", 0) != 0;
+    pcLog("native renderer: line_quads=%d", line_quads);
+    z_float = pcIniGetInt("z_float", 0) != 0;
+    z_quant = pcIniGetInt("z_quant", 1) != 0;
+    z_quant_local = pcIniGetInt("z_quant_local", 0) != 0;
+    if (z_quant_local) z_quant = 0;        /* base exacta; la cuantizacion solo en los contextos marcados por el juego (zq_force) */
+    pcLog("native renderer: z_float=%d z_quant=%d z_quant_local=%d", z_float, z_quant, z_quant_local);
+    gs_int_mod = pcIniGetInt("gs_int_mod", 0) != 0;
+    gs_int_fog = pcIniGetInt("gs_int_fog", 0) != 0;
+    pcLog("native renderer: gs_int_mod=%d gs_int_fog=%d", gs_int_mod, gs_int_fog);
+    {
+        GfxDrawInit di;
+        di.model_precise = model_precise; di.gs_int_mod = gs_int_mod; di.gs_int_fog = gs_int_fog;
+        di.z_float = z_float; di.z_quant = z_quant; di.near_plane = GS_NEAR; di.far_plane = GS_FAR;
+        if (!gfxDrawInit(&di)) return 0;   /* programa principal, flujo de vertices y uniformes fijos (pc_gfx_gl.c) */
+    }
 
     if (!create_targets(width, height)) return 0;
     ready = 1;
-    pcLog("native renderer: OpenGL 3.3 initialized (%dx%d render target)", width, height);
+    pcLog("native renderer: %s initialized (%dx%d render target)", gfxApiName(), width, height);
+    {   /* which GPU the driver really gave us: llvmpipe/lavapipe here means software rendering */
+        const char *vendor = NULL, *renderer = NULL, *version = NULL;
+        gfxDriverStrings(&vendor, &renderer, &version);
+        pcLog("native renderer: GPU vendor '%s', renderer '%s', version '%s'",
+              vendor ? vendor : "?", renderer ? renderer : "?", version ? version : "?");
+        if (renderer && (strstr(renderer, "llvmpipe") || strstr(renderer, "softpipe") || strstr(renderer, "lavapipe") ||
+                         strstr(renderer, "SwiftShader") || strstr(renderer, "Software")))
+        {
+            pcLog("native renderer: WARNING the driver renders on the CPU (software rasterizer); expect very low fps. "
+                  "On 32-bit Linux install the 32-bit GPU driver libraries and try SDL_VIDEO_DRIVER=x11");
+        }
+    }
     return 1;
 }
 
@@ -401,19 +284,16 @@ void pcRendererShutdown(void)
 {
     batch_flush();
     if (!ready) return;
-    glDeleteBuffers(1, &vertex_buffer);
-    glDeleteVertexArrays(1, &vertex_array);
-    if (render_texture_fbo) glDeleteFramebuffers(1, &render_texture_fbo);
-    if (render_copy_fbo) glDeleteFramebuffers(1, &render_copy_fbo);
-    render_copy_fbo = 0;
-    if (render_texture) glDeleteTextures(1, &render_texture);
+    gfxDrawShutdown();
+    gfxRenderTextureDestroy(render_texture, render_texture_fbo);
     render_texture = render_texture_fbo = 0;
-    glDeleteFramebuffers(1, &framebuffer);
-    glDeleteFramebuffers(1, &mask_framebuffer);
-    glDeleteTextures(1, &color_target);
-    glDeleteTextures(1, &mask_target);
-    glDeleteTextures(1, &depth_target);
-    vertex_buffer = framebuffer = color_target = depth_target = mask_framebuffer = mask_target = 0;
+    {
+        GfxTargets t;
+        t.scene_fbo = framebuffer; t.mask_fbo = mask_framebuffer;
+        t.color = color_target; t.mask = mask_target; t.depth = depth_target;
+        gfxTargetsDestroy(&t);
+    }
+    framebuffer = color_target = depth_target = mask_framebuffer = mask_target = 0;
     ready = 0;
 }
 
@@ -425,8 +305,7 @@ void pcRendererShutdown(void)
  * Los resultados se leen sin bloquear, unos frames despues (anillo de consultas), para no meter una parada de GPU que falsee la
  * medicion. Se reporta junto a vertices y draws del frame para separar tres costes: CPU por vertice (PROFILE strips3D), envio
  * (draws/lotes GL) y GPU (aqui). */
-#define GPUQ_RING 6
-static GLuint gpuq_id[GPUQ_RING];
+#define GPUQ_RING GFX_TIMER_RING
 static int gpuq_state[GPUQ_RING];           /* 0 libre, 1 en curso, 2 cerrada, esperando resultado */
 static unsigned gpuq_verts[GPUQ_RING], gpuq_draws[GPUQ_RING], gpuq_batches[GPUQ_RING];
 static int gpuq_head = -1, gpu_prof = -1;
@@ -434,8 +313,7 @@ static int gpuq_head = -1, gpu_prof = -1;
  * activa al cerrarlo. TIME_ELAPSED solo da el total; ademas cuenta los huecos en que la GPU espera a la CPU, por eso se mide
  * tambien el tiempo de CPU que tarda la escena (begin..end) para compararlo con el de GPU. */
 enum { GPUCAT_DIRECT, GPUCAT_OT, GPUCAT_SHADOW, GPUCAT_RTT, GPUCAT_RTT_CLEAR, GPUCAT_RTT_BLIT, GPUCAT_RTT_ALPHA, GPUCAT_COUNT };
-#define GPUQ_TS_MAX 96
-static GLuint gpuq_ts[GPUQ_RING][GPUQ_TS_MAX];
+#define GPUQ_TS_MAX GFX_TIMER_STAMPS
 static unsigned char gpuq_ts_cat[GPUQ_RING][GPUQ_TS_MAX];
 static int gpuq_ts_n[GPUQ_RING], gpu_cat_cur;
 static double gpuq_cpu0[GPUQ_RING], gpuq_cpu_span[GPUQ_RING];
@@ -445,10 +323,50 @@ static unsigned emit_cpu_calls;
 static double gpu_sum_ms, gpu_max_ms, gpu_sum_verts, gpu_sum_draws, gpu_sum_batches;
 static unsigned gpu_frames;
 
+static int gpu_perf_only;   /* perf_log=1 sin profile_game: se mide la GPU para perf_events.txt pero sin escribir las lineas PROFILE */
+static unsigned gpuq_fid[GPUQ_RING], gpu_begin_count;
+static double perf_gpu_hist[600];
+static int perf_gpu_n;
+
 static int gpu_profile_on(void)
 {
-    if (gpu_prof < 0) gpu_prof = pcGameProfileEnabled() != 0;
+    if (gpu_prof < 0) {
+        gpu_perf_only = pcPerfOn() != 0 && pcGameProfileEnabled() == 0;
+        gpu_prof = pcGameProfileEnabled() != 0 || pcPerfOn() != 0;
+    }
     return gpu_prof;
+}
+
+static int perf_cmp_double(const void* a, const void* b)
+{
+    const double x = *(const double*)a, y = *(const double*)b;
+    return x < y ? -1 : x > y;
+}
+
+/* perf_log: tiempo de GPU de cada frame (GL_TIME_ELAPSED, leido unos frames despues): evento si pasa de 16 ms y resumen cada 600 frames */
+static void perf_gpu_note(int slot, double ms)
+{
+    char detail[160];
+    if (ms > 16.0) {
+        snprintf(detail, sizeof(detail), "frame~%u cpu_scene=%.1f ms verts=%u draws=%u batches=%u", gpuq_fid[slot], gpuq_cpu_span[slot], gpuq_verts[slot], gpuq_draws[slot], gpuq_batches[slot]);
+        pcPerfEvent("gpu_slow", ms, detail);
+    }
+    perf_gpu_hist[perf_gpu_n++] = ms;
+    if (perf_gpu_n >= 600) {
+        int k, over17 = 0, over25 = 0, over33 = 0;
+        double mx = 0.0;
+        for (k = 0; k < perf_gpu_n; k++) {
+            if (perf_gpu_hist[k] > 16.7) over17++;
+            if (perf_gpu_hist[k] > 25.0) over25++;
+            if (perf_gpu_hist[k] > 33.3) over33++;
+            if (perf_gpu_hist[k] > mx) mx = perf_gpu_hist[k];
+        }
+        qsort(perf_gpu_hist, (size_t)perf_gpu_n, sizeof(double), perf_cmp_double);
+        snprintf(detail, sizeof(detail), "600 frames: p50=%.2f p95=%.2f p99=%.2f max=%.2f ms; >16.7ms: %d  >25ms: %d  >33.3ms: %d", perf_gpu_hist[perf_gpu_n / 2],
+                 perf_gpu_hist[perf_gpu_n * 95 / 100], perf_gpu_hist[perf_gpu_n * 99 / 100], mx, over17, over25, over33);
+        pcPerfEvent("gpu_stats", perf_gpu_hist[perf_gpu_n / 2], detail);
+        perf_gpu_n = 0;
+    }
 }
 
 static void gpu_timer_begin(void)
@@ -456,12 +374,13 @@ static void gpu_timer_begin(void)
     int i, slot = -1;
     if (!gpu_profile_on()) return;
     if (gpuq_head >= 0 && gpuq_state[gpuq_head] == 1) return;   /* otro BeginFrame sin presentado: ya hay una consulta abierta */
-    if (!gpuq_id[0]) glGenQueries(GPUQ_RING, gpuq_id);
+    gfxTimerEnsureSlots();
     for (i = 0; i < GPUQ_RING; i++) if (gpuq_state[i] == 0) { slot = i; break; }
     if (slot < 0) { gpuq_head = -1; return; }    /* anillo lleno: este frame no se mide */
-    if (!gpuq_ts[0][0]) glGenQueries(GPUQ_RING * GPUQ_TS_MAX, &gpuq_ts[0][0]);
-    glBeginQuery(GL_TIME_ELAPSED, gpuq_id[slot]);
-    glQueryCounter(gpuq_ts[slot][0], GL_TIMESTAMP);
+    gfxTimerEnsureStamps();
+    gfxTimerBegin(slot);
+    gpuq_fid[slot] = ++gpu_begin_count;
+    gfxTimerStamp(slot, 0);
     gpuq_ts_n[slot] = 1;
     gpu_cat_cur = GPUCAT_DIRECT;
     gpuq_cpu0[slot] = pcGameProfileNowMs();
@@ -477,7 +396,7 @@ static void gpu_mark(int next)
     if (gpuq_head >= 0 && gpuq_state[gpuq_head] == 1 && gpuq_ts_n[gpuq_head] < GPUQ_TS_MAX) {
         int n = gpuq_ts_n[gpuq_head];
         batch_flush();
-        glQueryCounter(gpuq_ts[gpuq_head][n], GL_TIMESTAMP);
+        gfxTimerStamp(gpuq_head, n);
         gpuq_ts_cat[gpuq_head][n] = (unsigned char)gpu_cat_cur;
         gpuq_ts_n[gpuq_head] = n + 1;
     }
@@ -491,27 +410,22 @@ static void gpu_timer_end(void)
     if (gpuq_head >= 0 && gpuq_state[gpuq_head] == 1) {
         gpu_mark(GPUCAT_DIRECT);   /* cierra el ultimo intervalo */
         gpuq_cpu_span[gpuq_head] = pcGameProfileNowMs() - gpuq_cpu0[gpuq_head];
-        glEndQuery(GL_TIME_ELAPSED);
+        gfxTimerEnd();
         gpuq_state[gpuq_head] = 2;
         gpuq_verts[gpuq_head] = stat_vertices; gpuq_draws[gpuq_head] = stat_immediate; gpuq_batches[gpuq_head] = stat_batches;
         gpuq_head = -1;
     }
     for (i = 0; i < GPUQ_RING; i++) {
-        GLint ready_flag = 0;
         if (gpuq_state[i] != 2) continue;
-        glGetQueryObjectiv(gpuq_id[i], GL_QUERY_RESULT_AVAILABLE, &ready_flag);
-        if (!ready_flag) continue;
+        if (!gfxTimerAvailable(i)) continue;
         {
-            uint64_t ns = 0;
-            double ms;
-            glGetQueryObjectui64v(gpuq_id[i], GL_QUERY_RESULT, &ns);
-            ms = (double)ns / 1.0e6;
+            double ms = gfxTimerElapsedMs(i);
+            if (pcPerfOn()) perf_gpu_note(i, ms);
             {
                 int k;
                 uint64_t prev = 0;
                 for (k = 0; k < gpuq_ts_n[i]; k++) {
-                    uint64_t t = 0;
-                    glGetQueryObjectui64v(gpuq_ts[i][k], GL_QUERY_RESULT, &t);
+                    uint64_t t = gfxTimerStampNs(i, k);
                     if (k > 0) {
                         gpu_cat_ms[gpuq_ts_cat[i][k]] += (double)(t - prev) / 1.0e6;
                         gpu_cat_ivl[gpuq_ts_cat[i][k]] += 1.0;
@@ -527,6 +441,7 @@ static void gpu_timer_end(void)
         gpuq_state[i] = 0;
     }
     if (gpu_frames >= 120) {
+        if (!gpu_perf_only) {
         pcLog("PROFILE gpu scene: %.3f ms avg / %.3f ms max over %u frames | per frame: %.0f vertices, %.0f draws, %.0f GL batches | %.1f ns/vertex",
               gpu_sum_ms / gpu_frames, gpu_max_ms, gpu_frames, gpu_sum_verts / gpu_frames, gpu_sum_draws / gpu_frames,
               gpu_sum_batches / gpu_frames, gpu_sum_verts > 0.0 ? gpu_sum_ms * 1.0e6 / gpu_sum_verts : 0.0);
@@ -536,6 +451,7 @@ static void gpu_timer_end(void)
               gpu_cat_ms[GPUCAT_SHADOW] / gpu_frames, gpu_cat_ivl[GPUCAT_SHADOW] / gpu_frames,
               gpu_cat_ms[GPUCAT_RTT] / gpu_frames, gpu_cat_ms[GPUCAT_RTT_CLEAR] / gpu_frames, gpu_cat_ms[GPUCAT_RTT_BLIT] / gpu_frames,
               gpu_cat_ms[GPUCAT_RTT_ALPHA] / gpu_frames, gpu_cat_ivl[GPUCAT_RTT_ALPHA] / gpu_frames, gpu_blit_cpu_ms / gpu_frames, emit_cpu_ms / gpu_frames, (double)emit_cpu_calls / gpu_frames, gpu_cpu_span_sum / gpu_frames);
+        }
         memset(gpu_cat_ms, 0, sizeof(gpu_cat_ms)); memset(gpu_cat_ivl, 0, sizeof(gpu_cat_ivl)); gpu_cpu_span_sum = 0.0; gpu_blit_cpu_ms = 0.0; emit_cpu_ms = 0.0; emit_cpu_calls = 0;
         gpu_sum_ms = gpu_max_ms = gpu_sum_verts = gpu_sum_draws = gpu_sum_batches = 0.0;
         gpu_frames = 0;
@@ -546,16 +462,16 @@ void pcRendererBeginFrame(void)
 {
     batch_flush();
     gl_shadow_invalidate();
-    stream_cursor = 0;
+    gfxDrawFrameStart();
     if (!ready) return;
     frame_number++;
     if (debug_magenta < 0) { const char* e = getenv("RECVX_CLEAR_DEBUG"); debug_magenta = (e && *e && *e != '0'); }
-    if (frame_number % 120 == 0) {
+    if (pcLogDebug() && frame_number % 120 == 0) {
         /* A frame with 0 draws means the problem is before the renderer; >0 means it is in the renderer. */
         pcLog("native renderer: last frame draws=%u (GL batches=%u) (2D/screen-space=%u) vertices=%u queued_blend=%u",
               stat_immediate, stat_batches, stat_screen_space, stat_vertices, stat_queued);
     }
-    if (frame_number % 120 == 0 && alpha_histogram_used) {
+    if (pcLogDebug() && frame_number % 120 == 0 && alpha_histogram_used) {
         char line[ALPHA_HISTOGRAM * 28 + 1];
         int k, len = 0;
         line[0] = 0;
@@ -567,26 +483,16 @@ void pcRendererBeginFrame(void)
     stat_immediate = stat_queued = stat_vertices = stat_screen_space = stat_batches = 0;
     flush_pending_deletes();
     active_target = TARGET_SCREEN;
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glViewport(0, 0, render_width, render_height);
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
-    glDisable(GL_SCISSOR_TEST);   /* glClear respeta el scissor: un recorte de un draw anterior dejaria restos del frame previo */
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    if (debug_magenta) glClearColor(1.0f, 0.0f, 1.0f, 1.0f); /* RECVX_CLEAR_DEBUG=1: magenta = blit works, nothing drawn */
-    else glClearColor(clear_color[0], clear_color[1], clear_color[2], clear_color[3]);
-    glClearDepth(1.0);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    {
+        static const float magenta[4] = { 1.0f, 0.0f, 1.0f, 1.0f };   /* RECVX_CLEAR_DEBUG=1: magenta = blit works, nothing drawn */
+        gfxFrameBegin(framebuffer, render_width, render_height, z_float, debug_magenta ? magenta : clear_color);
+    }
     gl_shadow_invalidate();
     gpu_timer_begin();
 }
 
 /* CLAUDE-FIX[N8/N10]: la GS usaba UN solo espacio Z (near 1, far 65535, ver CalcPs2ZbuffAB) para 3D y 2D. Aqui cada draw
  * usaba el near/far de su camara (2/20000, 10/1000...), asi que 3D y 2D no eran comparables. Todo usa ahora near=1, far=65535. */
-#define GS_NEAR 1.0f
-#define GS_FAR 65535.0f
 float pcRendererDepthFromViewZ(float z)
 {
     float depth;
@@ -676,20 +582,10 @@ void pcRendererSetClearColor(float r, float g, float b, float a)
  * frame (p.ej. al final de StoreRenderTex / PS2_Render_Tex_Sub) borra todo lo dibujado antes: pantalla negra. */
 void pcRendererClear(float r, float g, float b, float a, int clear_depth)
 {
-    GLbitfield mask = GL_COLOR_BUFFER_BIT;
+    const float rgba[4] = { r, g, b, a };
     batch_flush();
     if (!ready) return;
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glViewport(0, 0, render_width, render_height);
-    glDisable(GL_SCISSOR_TEST);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glClearColor(r, g, b, a);
-    if (clear_depth) {
-        glDepthMask(GL_TRUE);   /* glClear respeta la mascara de escritura de profundidad */
-        glClearDepth(1.0);
-        mask |= GL_DEPTH_BUFFER_BIT;
-    }
-    glClear(mask);
+    gfxClear(framebuffer, render_width, render_height, rgba, clear_depth, z_float);
     gl_shadow_invalidate();
 }
 
@@ -722,12 +618,12 @@ typedef struct { int ka, kb; } GsCoef;
 
 /* Traduce un coeficiente a un factor de glBlendFunc. c: 0=As, 1=Ad, 2=FIX. Devuelve 1 si el coeficiente es negativo
  * (se resuelve con SUBTRACT/REVERSE_SUBTRACT). */
-static int gs_coef_to_factor(GsCoef k, int c, GLenum* factor)
+static int gs_coef_to_factor(GsCoef k, int c, GfxBlendFactor* factor)
 {
-    GLenum plain = (c == 1) ? GL_DST_ALPHA : (c == 2) ? GL_CONSTANT_ALPHA : GL_SRC_ALPHA;
-    GLenum inverse = (c == 1) ? GL_ONE_MINUS_DST_ALPHA : (c == 2) ? GL_ONE_MINUS_CONSTANT_ALPHA : GL_ONE_MINUS_SRC_ALPHA;
-    if (k.ka == 0) { *factor = k.kb ? GL_ONE : GL_ZERO; return 0; }
-    if (k.ka > 0) { *factor = k.kb ? GL_ONE : plain; return 0; }          /* C  (1+C se satura a 1) */
+    GfxBlendFactor plain = (c == 1) ? GFX_DST_ALPHA : (c == 2) ? GFX_CONSTANT_ALPHA : GFX_SRC_ALPHA;
+    GfxBlendFactor inverse = (c == 1) ? GFX_ONE_MINUS_DST_ALPHA : (c == 2) ? GFX_ONE_MINUS_CONSTANT_ALPHA : GFX_ONE_MINUS_SRC_ALPHA;
+    if (k.ka == 0) { *factor = k.kb ? GFX_ONE : GFX_ZERO; return 0; }
+    if (k.ka > 0) { *factor = k.kb ? GFX_ONE : plain; return 0; }          /* C  (1+C se satura a 1) */
     if (k.kb) { *factor = inverse; return 0; }                           /* 1-C */
     *factor = plain; return 1;                                           /* -C  */
 }
@@ -735,10 +631,9 @@ static int gs_coef_to_factor(GsCoef k, int c, GLenum* factor)
 /* ALPHA = (A - B) * C / 128 + D con A,B,D en {Cs,Cd,0} y C en {As,Ad,FIX}. La suma de a lo mas dos terminos (uno por Cs y
  * otro por Cd) cabe en la mezcla fija de OpenGL: cada coeficiente es ka*C + kb con ka en {-1,0,1} y kb en {0,1}. El canal
  * alfa se escribe tal cual (la GS guarda As en el framebuffer; Ad lo lee de ahi). */
-static void gs_alpha_decode(uint64_t reg, GsBlend* out)
+static void blend_decode(const PcBlendEquation* eq, GsBlend* out)
 {
-    int a = (int)(reg & 3u), b = (int)((reg >> 2) & 3u), c = (int)((reg >> 4) & 3u), d = (int)((reg >> 6) & 3u);
-    unsigned int fix = (unsigned int)((reg >> 32) & 0xFFu);
+    int a = eq->a, b = eq->b, c = eq->c, d = eq->d;
     GsCoef cs, cd;
     int neg_s, neg_d;
     if (c > 2) c = 0;
@@ -746,22 +641,23 @@ static void gs_alpha_decode(uint64_t reg, GsBlend* out)
     cd.ka = (a == 1) - (b == 1); cd.kb = (d == 1);
     neg_s = gs_coef_to_factor(cs, c, &out->src);
     neg_d = gs_coef_to_factor(cd, c, &out->dst);
-    out->equation = GL_FUNC_ADD;
-    if (neg_d && !neg_s) out->equation = GL_FUNC_SUBTRACT;          /* Cs*f - Cd*g */
-    else if (neg_s && !neg_d) out->equation = GL_FUNC_REVERSE_SUBTRACT; /* Cd*g - Cs*f */
-    out->fix = (float)fix / 128.0f;
+    out->equation = GFX_BLEND_ADD;
+    if (neg_d && !neg_s) out->equation = GFX_BLEND_SUBTRACT;          /* Cs*f - Cd*g */
+    else if (neg_s && !neg_d) out->equation = GFX_BLEND_REVERSE_SUBTRACT; /* Cd*g - Cs*f */
+    out->fix = (float)eq->fix / 128.0f;
 }
 
-void pcRendererSetGsAlpha(uint64_t reg)
+void pcRendererSetBlend(const PcBlendEquation* eq)
 {
     int i;
+    const uint64_t reg = (uint64_t)eq->a | ((uint64_t)eq->b << 2) | ((uint64_t)eq->c << 4) | ((uint64_t)eq->d << 6) | ((uint64_t)eq->fix << 32);   /* clave del histograma de diagnostico */
     batch_flush();
     for (i = 0; i < alpha_histogram_used && alpha_histogram[i].reg != reg; i++);
     if (i == alpha_histogram_used && i < ALPHA_HISTOGRAM) { alpha_histogram[i].reg = reg; alpha_histogram[i].count = 0; alpha_histogram_used++; }
     if (i < ALPHA_HISTOGRAM) alpha_histogram[i].count++;
-    gs_alpha_decode(reg, &gs_blend);
+    blend_decode(eq, &gs_blend);
 }
-void pcRendererSetGsAlpha2(uint64_t reg) { batch_flush(); gs_alpha_decode(reg, &gs_blend2); }
+void pcRendererSetBlend2(const PcBlendEquation* eq) { batch_flush(); blend_decode(eq, &gs_blend2); }
 
 /* CLAUDE-NOTE[N3][CORREGIDO]: apply_state() lee GLOBALES (projection_value, aspect, offset, near/far, global_fog_*,
  * blend_*_rgb/alpha, scissor_*, depth_override_*), no el estado del draw. Para los draws opacos da igual (se dibujan al
@@ -770,19 +666,12 @@ void pcRendererSetGsAlpha2(uint64_t reg) { batch_flush(); gs_alpha_decode(reg, &
  * de NativeQueuedDraw.
  * CLAUDE-NOTE[N10][PARCIAL]: depth_override_* gana siempre sobre st->depth_*; Ps2ZbuffOn() lo deja en (1,1) y fuerza escritura de
  * profundidad tambien en transparentes y test de profundidad en 2D. */
-/* Ultimos valores subidos al programa (ver apply_state). */
-typedef struct {
-    float target[2], projection, aspect[2], offset[2], fog_color[3], alpha_ref, texture_size[2], zbuf[2];
-    int textured, fog_enabled, alpha_test, screen_space, texture_function, texture_alpha, texture_perspective, alpha_pass;
-} UniformCache;
-static UniformCache uniform_cache;
-static int uniform_cache_valid;
-
-static void apply_state(const PcNativeDrawState* st)
+/* Decide el estado de un draw (destino, profundidad, mezcla, culling, scissor, uniformes) a partir de sus datos y de los globales
+ * del renderer, y lo deja en un paquete. El backend (gfxDraw) solo lo aplica. */
+static void build_packet(const PcNativeDrawState* st, GfxDrawPacket* p)
 {
-    int sv;   /* la sombra es fiable en esta llamada */
     PcNativeDrawState d;
-    sv = gls.valid;
+    memset(p, 0, sizeof(*p));
     if (!st) {
         memset(&d, 0, sizeof(d));
         d.depth_test = 1;
@@ -790,20 +679,18 @@ static void apply_state(const PcNativeDrawState* st)
         st = &d;
     }
 
-    {
-        const GLuint want_fbo = (active_target == TARGET_MASK) ? mask_framebuffer : framebuffer;
-        if (!sv || gls.fbo != want_fbo) { glBindFramebuffer(GL_FRAMEBUFFER, want_fbo); gls.fbo = want_fbo; }
-        if (!sv || gls.vw != render_width || gls.vh != render_height) {
-            glViewport(0, 0, render_width, render_height);
-            gls.vw = render_width; gls.vh = render_height;
-        }
-    }
+    p->target = (active_target == TARGET_MASK) ? mask_framebuffer : framebuffer;
+    p->viewport_w = render_width;
+    p->viewport_h = render_height;
     {
         /* La GS siempre hacia test de Z (ZTE=1, GEQUAL); Ps2ZbuffOn/Off solo cambian la MASCARA de escritura (ZMSK).
          * Los draws de pantalla sin depth (overlays propios) quedan sin test ni escritura. */
         int test, write;
         if (active_target == TARGET_MASK) { test = 1; write = 0; }          /* TEST_2: ZTE=1 GEQUAL, ZBUF_2.ZMSK=1 */
         else if (st->screen_space && !st->depth_test) { test = 0; write = 0; }
+        /* Mapa (z_int): capas con Z casi igual, el orden lo da el dibujado. Aun con Z entero, el Z interpolado de dos primitivos
+         * con el mismo valor difiere +-1 en el buffer de 24 bits segun su geometria: sin test ni escritura de Z no hay empates ruidosos. */
+        else if (st->z_int) { test = 0; write = 0; }
         else {
             test = st->depth_test;
             write = st->depth_write;
@@ -812,110 +699,51 @@ static void apply_state(const PcNativeDrawState* st)
             if (st->blend && !st->immediate && !ot_writes_depth) write = 0;
             if (alpha_pass == ALPHA_PASS_TRANSLUCENT) write = 0;   /* Ps2ZbuffOff2: ZBUF_1.ZMSK = 1 */
         }
-        test = test != 0; write = write != 0;
-        if (!sv || gls.depth_test != test) { if (test) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST); gls.depth_test = test; }
-        if (!sv || gls.depth_mask != write) { glDepthMask(write ? GL_TRUE : GL_FALSE); gls.depth_mask = write; }
+        p->depth_test = test != 0; p->depth_write = write != 0;
     }
     if (st->blend) {
         const GsBlend* b = (active_target == TARGET_MASK) ? &gs_blend2 : &gs_blend;
         const int pm = st->premultiplied_alpha != 0;
-        const GLenum eq = pm ? GL_FUNC_ADD : b->equation;
-        const GLenum src = pm ? GL_ONE : b->src;
-        const GLenum dst = pm ? GL_ONE_MINUS_SRC_ALPHA : b->dst;
-        if (!sv || !gls.blend) glEnable(GL_BLEND);
-        if (!sv || !gls.blend || gls.fix != b->fix) glBlendColor(0.0f, 0.0f, 0.0f, b->fix);
-        if (!sv || !gls.blend || gls.premult != pm || gls.eq != eq || gls.src != src || gls.dst != dst) {
-            if (pm) {
-                glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-                glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-            } else {
-                glBlendEquationSeparate(b->equation, GL_FUNC_ADD);
-                glBlendFuncSeparate(b->src, b->dst, GL_ONE, GL_ZERO);   /* alfa: lo escribe la fuente, como la GS */
-            }
-        }
-        gls.blend = 1; gls.fix = b->fix; gls.premult = pm; gls.eq = eq; gls.src = src; gls.dst = dst;
-    } else {
-        if (!sv || gls.blend) glDisable(GL_BLEND);
-        gls.blend = 0;
+        p->blend = 1;
+        p->blend_premult = pm;
+        p->blend_op = pm ? GFX_BLEND_ADD : b->equation;
+        p->blend_src = pm ? GFX_ONE : b->src;
+        p->blend_dst = pm ? GFX_ONE_MINUS_SRC_ALPHA : b->dst;
+        p->blend_fix = b->fix;
     }
-    {
-        const int cull = st->cull_backfaces != 0;
-        if (!sv || gls.cull != cull) {
-            if (cull) { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); } else glDisable(GL_CULL_FACE);
-            gls.cull = cull;
-        }
-    }
+    p->cull_back = st->cull_backfaces != 0;
 
     if (scissor_enabled) {
-        int sx = (int)((float)scissor_rect[0] * (float)render_width / (float)output_width + 0.5f);
-        int sy = (int)((float)scissor_rect[1] * (float)render_height / (float)output_height + 0.5f);
-        int sw = (int)((float)scissor_rect[2] * (float)render_width / (float)output_width + 0.5f);
-        int sh = (int)((float)scissor_rect[3] * (float)render_height / (float)output_height + 0.5f);
-        const int sc[4] = { sx, render_height - sy - sh, sw, sh };
-        if (!sv || !gls.scissor) glEnable(GL_SCISSOR_TEST);
-        if (!sv || !gls.scissor || memcmp(gls.sc, sc, sizeof(sc)) != 0) {
-            glScissor(sc[0], sc[1], sc[2], sc[3]);
-            memcpy(gls.sc, sc, sizeof(sc));
-        }
-        gls.scissor = 1;
-    } else {
-        if (!sv || gls.scissor) glDisable(GL_SCISSOR_TEST);
-        gls.scissor = 0;
+        p->scissor_on = 1;
+        p->scissor_x = (int)((float)scissor_rect[0] * (float)render_width / (float)output_width + 0.5f);
+        p->scissor_y = (int)((float)scissor_rect[1] * (float)render_height / (float)output_height + 0.5f);
+        p->scissor_w = (int)((float)scissor_rect[2] * (float)render_width / (float)output_width + 0.5f);
+        p->scissor_h = (int)((float)scissor_rect[3] * (float)render_height / (float)output_height + 0.5f);
     }
 
-    if (!sv || gls.program != program) { glUseProgram(program); gls.program = program; }
-    gls.valid = 1;
-    {
-        /* Los uniformes pertenecen al programa: solo se suben los que cambian respecto al draw anterior
-         * (en escenas de ~1000 draws por frame esto es lo que mas CPU consumia). */
-        UniformCache n;
-        memset(&n, 0, sizeof(n));
-        n.target[0] = (float)output_width; n.target[1] = (float)output_height;
-        n.projection = projection_value;
-        n.aspect[0] = aspect_w; n.aspect[1] = aspect_h;
-        n.offset[0] = offset_x; n.offset[1] = offset_y;
-        n.textured = st->textured != 0;
-        n.fog_enabled = global_fog_enabled && st->fog;   /* la GS solo aplica niebla con PRIM.FGE */
-        memcpy(n.fog_color, global_fog_color, sizeof(n.fog_color));
-        n.alpha_test = st->alpha_test != 0;
-        n.alpha_ref = st->alpha_ref;
-        n.screen_space = st->screen_space;   /* 0 espacio de vista, 1 pantalla, 2 pantalla homogenea (w = 1/q), 3 homogenea con vertices crudos */
-        n.texture_size[0] = st->texture_width > 0.0f ? st->texture_width : 1.0f;
-        n.texture_size[1] = st->texture_height > 0.0f ? st->texture_height : 1.0f;
-        n.texture_function = st->texture_function;
-        n.texture_alpha = st->texture_alpha != 0;
-        n.texture_perspective = st->texture_perspective != 0;
-        n.alpha_pass = alpha_pass;
-        n.zbuf[0] = st->zbuff_a; n.zbuf[1] = st->zbuff_b;
-#define UNIFORM_CHANGED(f) (!uniform_cache_valid || memcmp(&uniform_cache.f, &n.f, sizeof(n.f)) != 0)
-        if (UNIFORM_CHANGED(target)) glUniform2f(u_target, n.target[0], n.target[1]);
-        if (UNIFORM_CHANGED(projection)) glUniform1f(u_projection, n.projection);
-        if (UNIFORM_CHANGED(aspect)) glUniform2f(u_aspect, n.aspect[0], n.aspect[1]);
-        if (UNIFORM_CHANGED(offset)) glUniform2f(u_offset, n.offset[0], n.offset[1]);
-        if (!uniform_cache_valid) {
-            glUniform1f(u_near, GS_NEAR);
-            glUniform1f(u_far, GS_FAR);
-            glUniform1i(u_texture, 0);
-        }
-        if (UNIFORM_CHANGED(textured)) glUniform1i(u_textured, n.textured);
-        if (UNIFORM_CHANGED(fog_enabled)) glUniform1i(u_fog_enabled, n.fog_enabled);
-        if (UNIFORM_CHANGED(fog_color)) glUniform3f(u_fog_color, n.fog_color[0], n.fog_color[1], n.fog_color[2]);
-        if (UNIFORM_CHANGED(alpha_test)) glUniform1i(u_alpha_test, n.alpha_test);
-        if (UNIFORM_CHANGED(alpha_ref)) glUniform1f(u_alpha_ref, n.alpha_ref);
-        if (UNIFORM_CHANGED(screen_space)) glUniform1i(u_screen_space, n.screen_space);
-        if (UNIFORM_CHANGED(texture_size)) glUniform2f(u_texture_size, n.texture_size[0], n.texture_size[1]);
-        if (UNIFORM_CHANGED(zbuf)) glUniform2f(u_zbuf, n.zbuf[0], n.zbuf[1]);
-        if (UNIFORM_CHANGED(texture_function)) glUniform1i(u_texture_function, n.texture_function);
-        if (UNIFORM_CHANGED(texture_alpha)) glUniform1i(u_texture_alpha, n.texture_alpha);
-        if (UNIFORM_CHANGED(texture_perspective)) glUniform1i(u_texture_perspective, n.texture_perspective);
-        if (UNIFORM_CHANGED(alpha_pass)) glUniform1i(u_alpha_pass, n.alpha_pass);
-#undef UNIFORM_CHANGED
-        uniform_cache = n;
-        uniform_cache_valid = 1;
-    }
-
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, st->texture);
+    p->texture = st->texture;
+    p->target_size[0] = (float)output_width; p->target_size[1] = (float)output_height;
+    p->projection = projection_value;
+    p->aspect[0] = aspect_w; p->aspect[1] = aspect_h;
+    p->offset[0] = offset_x; p->offset[1] = offset_y;
+    p->textured = st->textured != 0;
+    p->fog_enabled = global_fog_enabled && st->fog;   /* la GS solo aplica niebla con PRIM.FGE */
+    memcpy(p->fog_color, global_fog_color, sizeof(p->fog_color));
+    p->alpha_test = st->alpha_test != 0;
+    p->alpha_ref = st->alpha_ref;
+    p->screen_space = st->screen_space;   /* 0 espacio de vista, 1 pantalla, 2 pantalla homogenea (w = 1/q), 3 homogenea con vertices crudos */
+    p->texture_size[0] = st->texture_width > 0.0f ? st->texture_width : 1.0f;
+    p->texture_size[1] = st->texture_height > 0.0f ? st->texture_height : 1.0f;
+    p->texture_function = st->texture_function;
+    p->texture_alpha = st->texture_alpha != 0;
+    p->texture_perspective = st->texture_perspective != 0;
+    p->alpha_pass = alpha_pass;
+    p->zbuf[0] = st->zbuff_a; p->zbuf[1] = st->zbuff_b;
+    p->z_int = st->z_int != 0;
+    p->zq = z_quant || st->zq_force != 0;
+    p->uv_clamp_on = st->uv_clamp != 0;
+    p->ui_premul = st->linear_filter != 0 ? st->ui_premul_filter : 0;
+    if (p->uv_clamp_on) memcpy(p->uv_clamp, st->uv_clamp_rect, sizeof(p->uv_clamp));
 }
 
 /* Los vertices se escriben en un buffer circular grande (un glBufferSubData por draw, sin malloc ni reasignar el almacen);
@@ -929,29 +757,20 @@ static void apply_state(const PcNativeDrawState* st)
 #define BATCH_MAX_VERTICES 65536
 static NativeGpuVertex* batch_vertices;
 static int batch_count, batch_target;
-static GLenum batch_topology;
+static GfxTopology batch_topology;
 static PcNativeDrawState batch_state;
 
-static void emit_draw_impl(const NativeGpuVertex* upload, int count, const PcNativeDrawState* state, GLenum topology)
+static void emit_draw_impl(const NativeGpuVertex* upload, int count, const PcNativeDrawState* state, GfxTopology topology)
 {
-    apply_state(state);
-    glBindVertexArray(vertex_array);
-    glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer);
-    if (stream_cursor + (unsigned)count > STREAM_VERTICES) {   /* buffer lleno: se suelta el almacen anterior (orphaning) */
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(STREAM_VERTICES * sizeof(NativeGpuVertex)), NULL, GL_STREAM_DRAW);
-        stream_cursor = 0;
-    }
-    glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)((size_t)stream_cursor * sizeof(NativeGpuVertex)),
-                    (GLsizeiptr)((size_t)count * sizeof(NativeGpuVertex)), upload);
-    glDrawArrays(topology, (GLint)stream_cursor, count);
-    stream_cursor += (unsigned)count;
-    glBindVertexArray(0);
+    GfxDrawPacket packet;
+    build_packet(state, &packet);
+    gfxDraw(&packet, upload, count, topology);
 }
 
 /* Tiempo de CPU dentro de los draws GL (apply_state + subida + glDrawArrays), solo con profile_game=1. Sirve para repartir el coste
  * de CPU entre "preparar la geometria" y "enviarla al driver", que de otro modo se mezclan con quien provoca el vaciado del lote
  * (p. ej. el cambio de textura del chunk CtTid). */
-static void emit_draw(const NativeGpuVertex* upload, int count, const PcNativeDrawState* state, GLenum topology)
+static void emit_draw(const NativeGpuVertex* upload, int count, const PcNativeDrawState* state, GfxTopology topology)
 {
     if (gpu_profile_on()) {
         double t0 = pcGameProfileNowMs();
@@ -975,10 +794,10 @@ static void batch_flush(void)
     stat_batches++;
 }
 
-static void batch_add(const NativeGpuVertex* v, int count, const PcNativeDrawState* state, GLenum topology)
+static void batch_add(const NativeGpuVertex* v, int count, const PcNativeDrawState* state, GfxTopology topology)
 {
     int extra, parity_fix = 0;
-    if (topology == GL_TRIANGLES) count -= count % 3;
+    if (topology == GFX_TRIANGLES) count -= count % 3;
     if (count < 3) return;   /* GL no dibuja nada con menos de un triangulo */
     if (batch_count > 0 && (topology != batch_topology || active_target != batch_target ||
                             memcmp(state, &batch_state, sizeof(batch_state)) != 0))
@@ -987,7 +806,7 @@ static void batch_add(const NativeGpuVertex* v, int count, const PcNativeDrawSta
         batch_vertices = (NativeGpuVertex*)malloc((size_t)BATCH_MAX_VERTICES * sizeof(*batch_vertices));
         if (!batch_vertices) { emit_draw(v, count, state, topology); return; }
     }
-    if (batch_count > 0 && topology == GL_TRIANGLE_STRIP) {
+    if (batch_count > 0 && topology == GFX_TRIANGLE_STRIP) {
         parity_fix = ((batch_count + 2) & 1) != 0;
         extra = 2 + parity_fix;
     } else extra = 0;
@@ -1005,7 +824,7 @@ static void batch_add(const NativeGpuVertex* v, int count, const PcNativeDrawSta
     batch_count += count;
 }
 
-static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNativeDrawState* state, GLenum topology)
+static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNativeDrawState* state, GfxTopology topology)
 {
     NativeGpuVertex* upload;
     int i;
@@ -1014,7 +833,7 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
     typedef char pc_vertex_layout_check[(sizeof(PcNativeVertex) == sizeof(NativeGpuVertex)) ? 1 : -1];
     upload = (NativeGpuVertex*)vertices;
     stat_immediate++; stat_vertices += (unsigned)count; if (state && state->screen_space) stat_screen_space++;
-    if (((frame_number % 120 == 119 && stat_immediate <= 150) || (burst_remaining > 0 && burst_index < 2 && stat_immediate <= 2500)) && state) {
+    if (((pcLogDebug() && frame_number % 120 == 119 && stat_immediate <= 150) || (burst_remaining > 0 && !burst_ot_only && burst_index < burst_log_frames && burst_wait == 0 && stat_immediate <= 2500)) && state) {
         const PcNativeVertex* last = &vertices[count - 1];
         pcLog("native draw #%u: topo=0x%x n=%d tex=%u(%gx%g) fn=%d ta=%d textured=%d blend=%d screen=%d depth=%d/%d scissor=%d v0=(%.1f,%.1f,%.3f) vN=(%.1f,%.1f) uv0=(%.1f,%.1f) uvN=(%.1f,%.1f) rgba=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f",
               stat_immediate, (unsigned)topology, count, state->texture, state->texture_width, state->texture_height,
@@ -1023,6 +842,15 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
               last->x, last->y, vertices[0].u, vertices[0].v, last->u, last->v,
               vertices[0].r, vertices[0].g, vertices[0].b, vertices[0].a,
               (unsigned)gs_blend.equation, (unsigned)gs_blend.src, (unsigned)gs_blend.dst, gs_blend.fix);
+        if (burst_dump_verts && burst_remaining > 0 && !burst_ot_only && burst_index < burst_log_frames && burst_wait == 0) {
+            /* diagnostico (burst_dump_verts=1): el resumen de arriba solo trae el primer y el ultimo vertice; aqui salen todos, con el color y la
+             * niebla de cada uno, para ver si un triangulo de una tira cambia de color o de posicion entre dos frames de la rafaga */
+            int k;
+            for (k = 0; k < count && k < 64; k++)
+                pcLog("      d%d: xy=(%.1f,%.1f) z=%.3f uv=(%.2f,%.2f) q=%.4f rgba=(%.2f,%.2f,%.2f,%.2f) fog=%.0f", k, vertices[k].x, vertices[k].y,
+                      vertices[k].z, vertices[k].u, vertices[k].v, vertices[k].q, vertices[k].r, vertices[k].g, vertices[k].b, vertices[k].a,
+                      vertices[k].fog * 255.0f);
+        }
         {   /* diagnostico de niebla: FGE del draw, niebla global y rango de F de sus vertices (255 = sin niebla, 0 = FOGCOL) */
             float fmin = 1.0f, fmax = 0.0f;
             int k;
@@ -1030,7 +858,7 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
             pcLog("      fog: fge=%d global=%d color=(%.2f,%.2f,%.2f) F=[%.0f..%.0f]", state->fog, global_fog_enabled, global_fog_color[0],
                   global_fog_color[1], global_fog_color[2], fmin * 255.0f, fmax * 255.0f);
         }
-        if (burst_remaining > 0 && !state->textured && count == 15 && burst_index < 2) {   /* diagnostico: tiras sin textura de 5 triangulos */
+        if (burst_remaining > 0 && !state->textured && count == 15 && !burst_ot_only && burst_index < burst_log_frames && burst_wait == 0) {   /* diagnostico: tiras sin textura de 5 triangulos */
             static int dumped_strips;
             int k;
             if (dumped_strips < 30) {
@@ -1041,7 +869,7 @@ static void draw_immediate(const PcNativeVertex* vertices, int count, const PcNa
             }
         }
     }
-    if (state && (topology == GL_TRIANGLE_STRIP || topology == GL_TRIANGLES) && count < 8192) {
+    if (state && (topology == GFX_TRIANGLE_STRIP || topology == GFX_TRIANGLES) && count < 8192) {
         batch_add(upload, count, state, topology);
         return;
     }
@@ -1073,7 +901,96 @@ static void restore_frame_state(const NativeFrameState* f)
     depth_override_test = f->depth_test; depth_override_write = f->depth_write;
 }
 
-static void queue_transparent(const PcNativeVertex* vertices, int count, const PcNativeDrawState* state, GLenum topology)
+/* ---- Orden de capas translucidas por contenido de textura (INI ot_back, defecto 1) -------------------------------------------
+ * El OT ordena por cubos de 16 y, dentro del cubo, por orden de envio; capas translucidas casi a la misma profundidad cambian de orden de un frame
+ * al siguiente (en PS2 tambien). Aqui solo se corrige el orden de unas texturas conocidas, reconocidas por su contenido (huella FNV-1a de su RGBA
+ * al subirla). Todo cambia unicamente la clave de orden del OT, nunca la posicion en pantalla ni el Z del dibujo, y solo actua si las texturas
+ * implicadas estan a la vez en el mismo OT:
+ *  - Sala 3130 (sangre sobre la ventana): kind 1 = cristal, kind 2 = sangre (atlas e127a6df55f376db). El cristal se trae por delante de la
+ *    sangre mas cercana (orden entre sus trozos conservado); la sangre no se toca. INI ot_glass_tags / ot_blood_tags = hex,hex anaden mas.
+ *  - kind 3 = materiales translucidos del zombi: se mandan detras de la pieza mas lejana de cristal o sangre (orden entre ellos conservado).
+ *    INI ot_behind_tags.
+ *  - Farola del jardin: kind 4 = cristal de la linterna (no se mueve), kind 5 = halos de luz: suben por encima del cristal y comparten cubo. */
+#define OT_BACK_MAX_TAGS 24
+#define OT_BACK_IDS 48
+#define OT_HASH_TABLE 512
+static int ot_back_ready, ot_back_on;
+static unsigned long long ot_back_tags[OT_BACK_MAX_TAGS];
+static int ot_back_tag_kind[OT_BACK_MAX_TAGS];
+static int ot_back_tag_count;
+static unsigned int ot_kind_ids[OT_BACK_IDS];
+static int ot_kind_of[OT_BACK_IDS];
+static int ot_kind_count;
+static struct { unsigned int id; unsigned long long hash; } ot_hash_tab[OT_HASH_TABLE];
+static int ot_hash_count;
+
+static void ot_back_init(void)
+{
+    char buf[256];
+    int kind;
+    ot_back_ready = 1;
+    ot_back_on = pcIniGetInt("ot_back", 1) != 0;
+    ot_back_tags[0] = 0xaee2ac7530626de5ULL; ot_back_tag_kind[0] = 1;   /* cristal: cuadrado de la escena */
+    ot_back_tags[1] = 0xb5cac401d9b9be7bULL; ot_back_tag_kind[1] = 1;   /* cristal: trozos del efecto */
+    ot_back_tags[2] = 0xe127a6df55f376dbULL; ot_back_tag_kind[2] = 2;   /* sangre: atlas de salpicaduras */
+    /* kind 3 = materiales translucidos del zombi (todos con el mismo gris oscuro de iluminacion), que estan DETRAS del cristal y de la sangre */
+    ot_back_tags[3] = 0xc7dfbd61746da709ULL; ot_back_tag_kind[3] = 3;
+    ot_back_tags[4] = 0x7c0b3979b80bd147ULL; ot_back_tag_kind[4] = 3;
+    ot_back_tags[5] = 0x55a7ca1b5a734a09ULL; ot_back_tag_kind[5] = 3;
+    ot_back_tags[6] = 0xbcf5a46f5b8027e3ULL; ot_back_tag_kind[6] = 3;
+    ot_back_tags[7] = 0xfd250e034dac3d1fULL; ot_back_tag_kind[7] = 3;
+    /* farola del jardin: cristal de la linterna (kind 4) y halos de luz (kind 5). Los halos deben dibujarse SIEMPRE despues del cristal */
+    ot_back_tags[8] = 0x1992b0e84bf81053ULL; ot_back_tag_kind[8] = 4;
+    ot_back_tags[9] = 0xc1544817bce3cc1bULL; ot_back_tag_kind[9] = 5;
+    ot_back_tags[10] = 0xec2ad6daa8089129ULL; ot_back_tag_kind[10] = 5;
+    ot_back_tag_count = 11;
+    for (kind = 1; kind <= 3; kind++) {   /* (los kinds 4 y 5, farola, no tienen lista en el INI) */
+        if (pcIniGet(kind == 1 ? "ot_glass_tags" : kind == 2 ? "ot_blood_tags" : "ot_behind_tags", buf, (int)sizeof(buf)) > 0) {
+            char* c = buf;
+            while (*c && ot_back_tag_count < OT_BACK_MAX_TAGS) {
+                char* e;
+                const unsigned long long v = strtoull(c, &e, 16);
+                if (e == c) break;
+                if (v) { ot_back_tags[ot_back_tag_count] = v; ot_back_tag_kind[ot_back_tag_count++] = kind; }
+                c = e;
+                while (*c == ',' || *c == ' ' || *c == ';') c++;
+            }
+        }
+    }
+}
+
+/* Al subir una textura (<= 256x256): huella del contenido; si es de cristal o sangre se recuerda su id. */
+static void ot_back_register_texture(unsigned int id, const unsigned char* rgba, int width, int height)
+{
+    unsigned long long hsh = 1469598103934665603ULL;
+    size_t k, n;
+    int t;
+    if (!ot_back_ready) ot_back_init();
+    if (!ot_back_on || !rgba || (long)width * (long)height > 65536L) return;
+    n = (size_t)width * (size_t)height * 4u;
+    for (k = 0; k < n; k++) { hsh ^= rgba[k]; hsh *= 1099511628211ULL; }
+    if (ot_hash_count < OT_HASH_TABLE) { ot_hash_tab[ot_hash_count].id = id; ot_hash_tab[ot_hash_count++].hash = hsh; }
+    for (t = 0; t < ot_back_tag_count; t++)
+        if (ot_back_tags[t] == hsh && ot_kind_count < OT_BACK_IDS) { ot_kind_ids[ot_kind_count] = id; ot_kind_of[ot_kind_count++] = ot_back_tag_kind[t]; break; }
+}
+
+static void ot_back_forget_texture(unsigned int id)
+{
+    int i;
+    for (i = 0; i < ot_kind_count; i++)
+        if (ot_kind_ids[i] == id) { ot_kind_ids[i] = ot_kind_ids[ot_kind_count - 1]; ot_kind_of[i] = ot_kind_of[ot_kind_count - 1]; ot_kind_count--; break; }
+    for (i = 0; i < ot_hash_count; i++)
+        if (ot_hash_tab[i].id == id) { ot_hash_tab[i] = ot_hash_tab[ot_hash_count - 1]; ot_hash_count--; break; }
+}
+
+static unsigned long long ot_texture_hash(unsigned int id)   /* solo para el volcado de la rafaga F8 */
+{
+    int i;
+    for (i = 0; i < ot_hash_count; i++) if (ot_hash_tab[i].id == id) return ot_hash_tab[i].hash;
+    return 0;
+}
+
+static void queue_transparent(const PcNativeVertex* vertices, int count, const PcNativeDrawState* state, GfxTopology topology)
 {
     NativeQueuedDraw* item;
     float depth = 0.0f;
@@ -1110,6 +1027,11 @@ static void queue_transparent(const PcNativeVertex* vertices, int count, const P
     }
     (void)i;
     item->sort_depth = depth;
+    if (ot_kind_count > 0 && !state->ot_coarse && depth < 4095.0f) {
+        int g;
+        for (g = 0; g < ot_kind_count; g++)
+            if (ot_kind_ids[g] == state->texture) { item->ot_kind = ot_kind_of[g]; break; }
+    }
     transparent_count++;
 }
 
@@ -1127,35 +1049,85 @@ static int compare_transparent(const void* a, const void* b)
     return 0;
 }
 
-static void draw(const PcNativeVertex* v, int n, const PcNativeDrawState* state, GLenum topology)
+/* Ver PcNativeDrawState.z_int. Se copia el estado solo mientras la marca esta activa (el mapa), no en el resto de draws. */
+static int z_int_hint;
+void pcRendererSetIntegerZ(int on)
 {
+    static int enabled = -1;
+    if (enabled < 0) { enabled = pcIniGetInt("map_z_int", 1) != 0; pcLog("native renderer: map_z_int=%d", enabled); }
+    z_int_hint = enabled && on != 0;
+}
+
+/* Ver pcRendererSetZQuantForce (pc_renderer.h). Solo actua con z_quant_local=1; si no, la marca se ignora y todo queda como antes. */
+void pcRendererSetZQuantForce(int context, int on)
+{
+    if (!z_quant_local) return;
+    if (on) zq_force_mask |= (unsigned)context; else zq_force_mask &= ~(unsigned)context;
+}
+
+static void draw(const PcNativeVertex* v, int n, const PcNativeDrawState* state, GfxTopology topology)
+{
+    PcNativeDrawState zi;
+    const int zq_hint = zq_force_mask != 0;
+    if (state && ((z_int_hint && !state->z_int) || (zq_hint && !state->zq_force))) {
+        zi = *state;
+        if (z_int_hint) zi.z_int = 1;
+        if (zq_hint) zi.zq_force = 1;
+        state = &zi;
+    }
     if (state && ((state->blend && !state->immediate) || state->ot_queue) && active_target == TARGET_SCREEN) queue_transparent(v, n, state, topology);
     else draw_immediate(v, n, state, topology);
 }
 
 void pcRendererDrawTriangleStrip(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
-    draw(v, n, s, GL_TRIANGLE_STRIP);
+    draw(v, n, s, GFX_TRIANGLE_STRIP);
 }
 
 void pcRendererDrawTriangles(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
-    draw(v, n, s, GL_TRIANGLES);
+    draw(v, n, s, GFX_TRIANGLES);
 }
 
 void pcRendererDrawPoints(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
-    draw(v, n, s, GL_POINTS);
+    draw(v, n, s, GFX_POINTS);
 }
 
+/* line_quads: cada segmento (2 vertices, en unidades de juego 640x480) pasa a 2 triangulos de 1 unidad de ancho, con los extremos EXACTOS
+ * en los vertices (sin alargar: las lineas del octagono, el marco y la cruz del zoom terminan justo en otra linea y alargarlas
+ * sobresalia ~0.5 y dejaba puntos). Las lineas del juego van a +0.5 (centro de pixel), asi que las horizontales/verticales
+ * cubren exactamente su fila/columna de pixeles. Cada esquina conserva el color/Z del vertice de su extremo. */
+#define LINE_QUAD_SEGMENTS 256
 void pcRendererDrawLines(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
-    draw(v, n, s, GL_LINES);
+    static PcNativeVertex quad[LINE_QUAD_SEGMENTS * 6];
+    int segments = n / 2, k, o = 0;
+    if (!line_quads || s == NULL || s->screen_space != 1 || segments < 1 || segments > LINE_QUAD_SEGMENTS) {
+        draw(v, n, s, GFX_LINES);
+        return;
+    }
+    for (k = 0; k < segments; k++) {
+        const PcNativeVertex* a = &v[2 * k];
+        const PcNativeVertex* b = &v[2 * k + 1];
+        float dx = b->x - a->x, dy = b->y - a->y, len = sqrtf(dx * dx + dy * dy), ux, uy, px, py;
+        PcNativeVertex c0, c1, c2, c3;   /* a-, a+, b-, b+ (- / + = lados de la normal) */
+        if (len < 1e-4f) { ux = 1.0f; uy = 0.0f; } else { ux = dx / len; uy = dy / len; }
+        px = -uy * 0.5f; py = ux * 0.5f;
+        c0 = *a; c1 = *a; c2 = *b; c3 = *b;
+        c0.x = a->x - px; c0.y = a->y - py;
+        c1.x = a->x + px; c1.y = a->y + py;
+        c2.x = b->x - px; c2.y = b->y - py;
+        c3.x = b->x + px; c3.y = b->y + py;
+        quad[o++] = c0; quad[o++] = c1; quad[o++] = c2;
+        quad[o++] = c2; quad[o++] = c1; quad[o++] = c3;
+    }
+    draw(quad, o, s, GFX_TRIANGLES);
 }
 
 void pcRendererDrawLineStrip(const PcNativeVertex* v, int n, const PcNativeDrawState* s)
 {
-    draw(v, n, s, GL_LINE_STRIP);
+    draw(v, n, s, GFX_LINE_STRIP);
 }
 
 void pcRendererDrawScreenTriangles(const PcNativeVertex* v, int n, const PcNativeDrawState* state)
@@ -1163,7 +1135,7 @@ void pcRendererDrawScreenTriangles(const PcNativeVertex* v, int n, const PcNativ
     PcNativeDrawState ss;
     if (state) ss = *state; else memset(&ss, 0, sizeof(ss));
     ss.screen_space = 1;
-    draw(v, n, &ss, GL_TRIANGLES);
+    draw(v, n, &ss, GFX_TRIANGLES);
 }
 
 /* Vacia la cola de primitivos con ABE en el orden del OT (bucket de Z de mayor a menor distancia, despues orden de envio).
@@ -1176,7 +1148,7 @@ void pcRendererDrawScreenTriangles(const PcNativeVertex* v, int n, const PcNativ
  *   objetos y de archivos, sin depender del orden de envio. */
 static int ot_flush_logs;
 
-static int texture_is_translucent(GLuint id);
+static int texture_is_translucent(unsigned int id);
 
 /* Con ABE hay fragmentos con alfa < 1 si algun vertice tiene alfa < 1 o la textura tiene texels con alfa < 1 (los bordes filtrados
  * de una mascara salen con alfa intermedio aunque los texels sean solo 0 o 255). */
@@ -1250,6 +1222,64 @@ static void flush_transparent(int two_pass)
     queue_prev_item = NULL;   /* el OT se agrupa por contexto (draw_queued_item); el lote se vacia al final */
     active_target = TARGET_SCREEN;   /* el OT siempre dibuja en la pantalla, nunca en la mascara de sombras */
     capture_frame_state(&live);
+    if (ot_kind_count > 0) {
+        /* cristal de la ventana por delante de la sangre (ver ot_back): la sangre no se toca y los trozos de cristal que quedan detras de la sangre
+         * mas cercana suben justo por encima de ella (cubo blood_max+1), con parte fraccionaria que conserva el orden entre ellos */
+        float glass_min = 1e9f, blood_max = -1.0f;
+        for (i = 0; i < transparent_count; i++) {
+            const NativeQueuedDraw* q = &transparent_queue[i];
+            if (q->ot_kind == 1 && q->sort_depth < glass_min) glass_min = q->sort_depth;
+            else if (q->ot_kind == 2 && q->sort_depth > blood_max) blood_max = q->sort_depth;
+        }
+        if (glass_min < 1e8f && blood_max >= glass_min) {
+            float lo = 1e9f, hi = -1.0f;
+            for (i = 0; i < transparent_count; i++) {
+                const NativeQueuedDraw* q = &transparent_queue[i];
+                if (q->ot_kind == 1 && q->sort_depth <= blood_max) { if (q->sort_depth < lo) lo = q->sort_depth; if (q->sort_depth > hi) hi = q->sort_depth; }
+            }
+            for (i = 0; i < transparent_count; i++) {
+                NativeQueuedDraw* q = &transparent_queue[i];
+                if (q->ot_kind == 1 && q->sort_depth <= blood_max)
+                    q->sort_depth = (blood_max + 1.0f) + 0.9f * (q->sort_depth - lo) / (hi - lo + 1.0f);
+            }
+        }
+    }
+    if (ot_kind_count > 0) {
+        /* Materiales del zombi (kind 3): estan detras del cristal y de la sangre, pero el OT los mezcla con ellos (cubos 90-560 contra sangre 32-152),
+         * asi que unos trozos del zombi tapan la sangre y otros no. Se mandan TODOS justo detras de la pieza mas lejana de cristal o sangre,
+         * con parte fraccionaria que conserva el orden entre ellos. Solo si hay cristal o sangre en este OT. */
+        float front_min = 1e9f, lo = 1e9f, hi = -1.0f;
+        for (i = 0; i < transparent_count; i++) {
+            const NativeQueuedDraw* q = &transparent_queue[i];
+            if ((q->ot_kind == 1 || q->ot_kind == 2) && q->sort_depth < front_min) front_min = q->sort_depth;
+            else if (q->ot_kind == 3) { if (q->sort_depth < lo) lo = q->sort_depth; if (q->sort_depth > hi) hi = q->sort_depth; }
+        }
+        if (front_min < 1e8f && front_min >= 1.0f && hi >= front_min) {
+            for (i = 0; i < transparent_count; i++) {
+                NativeQueuedDraw* q = &transparent_queue[i];
+                if (q->ot_kind == 3 && q->sort_depth >= front_min)
+                    q->sort_depth = (front_min - 1.0f) + 0.9f * (q->sort_depth - front_min) / (hi - front_min + 1.0f);
+            }
+        }
+    }
+    if (ot_kind_count > 0) {
+        /* Farola: el cristal de la linterna (kind 4) NO se mueve. Los halos (kind 5) se traen hacia delante, por encima de la pieza mas cercana
+         * del cristal, y comparten cubo: asi siempre se dibujan despues del cristal y entre ellos en el orden en que el juego los envio (sus dos
+         * texturas, c1544817 y ec2ad6da, se intercalaban distinto cada frame por los cubos de 16). Solo si hay cristal de linterna y halos. */
+        float halo_min = 1e9f, shell_max = -1.0f;
+        for (i = 0; i < transparent_count; i++) {
+            const NativeQueuedDraw* q = &transparent_queue[i];
+            if (q->ot_kind == 5 && q->sort_depth < halo_min) halo_min = q->sort_depth;
+            else if (q->ot_kind == 4 && q->sort_depth > shell_max) shell_max = q->sort_depth;
+        }
+        if (halo_min < 1e8f && shell_max >= 0.0f) {
+            const float key = halo_min > shell_max ? halo_min : shell_max + 1.0f;
+            for (i = 0; i < transparent_count; i++) {
+                NativeQueuedDraw* q = &transparent_queue[i];
+                if (q->ot_kind == 5) q->sort_depth = key;
+            }
+        }
+    }
     qsort(transparent_queue, (size_t)transparent_count, sizeof(*transparent_queue), compare_transparent);
 
     if (two_pass && ot_flush_logs < 8) {
@@ -1265,16 +1295,16 @@ static void flush_transparent(int two_pass)
     }
 
     /* Durante una rafaga (F8) se vuelca el OT completo de los 2 primeros frames: sirve para ver que particulas/paneles hay */
-    if (burst_remaining > 0 && burst_index < 2) {
+    if (burst_remaining > 0 && burst_index < burst_log_frames && burst_wait == 0) {
         pcLog("native OT burst frame %d (%s): %d queued draws", burst_index, two_pass ? "two-pass" : "one-pass", transparent_count);
         for (i = 0; i < transparent_count && i < 220; i++) {
             const NativeQueuedDraw* q = &transparent_queue[i];
-            pcLog("  OT[%d]: bucket=%.0f topo=0x%x n=%d tex=%u(%gx%g) tx=%d ta=%d fn=%d xy0=(%.1f,%.1f) z0=%.4f rgba0=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f dep=%d/%d",
+            pcLog("  OT[%d]: bucket=%.0f topo=0x%x n=%d tex=%u(%gx%g) tx=%d ta=%d fn=%d xy0=(%.1f,%.1f) z0=%.4f rgba0=(%.2f,%.2f,%.2f,%.2f) eq=0x%x src=0x%x dst=0x%x fix=%.2f dep=%d/%d tag=%016llx k=%d seq=%u",
                   i, q->sort_depth, (unsigned)q->topology, q->count, q->state.texture, q->state.texture_width, q->state.texture_height,
                   q->state.textured, q->state.texture_alpha, q->state.texture_function, q->vertices[0].x, q->vertices[0].y, q->vertices[0].z,
                   q->vertices[0].r, q->vertices[0].g, q->vertices[0].b, q->vertices[0].a,
                   (unsigned)q->frame.blend.equation, (unsigned)q->frame.blend.src, (unsigned)q->frame.blend.dst, q->frame.blend.fix,
-                  q->state.depth_test, q->state.depth_write);
+                  q->state.depth_test, q->state.depth_write, ot_texture_hash(q->state.texture), q->ot_kind, (unsigned)q->sequence);
             if (q->count <= 8 && i < 60) {
                 int k;
                 for (k = 0; k < q->count; k++)
@@ -1298,7 +1328,7 @@ static void flush_transparent(int two_pass)
             NativeQueuedDraw* item = &transparent_queue[i];
             draw_queued_item(item, ALPHA_PASS_OPAQUE);
             if (item->state.blend && item_may_be_translucent(item)) draw_queued_item(item, ALPHA_PASS_TRANSLUCENT);
-            else if (item->state.blend && item->state.textured && skipped_logs < 24) {
+            else if (pcLogDebug() && item->state.blend && item->state.textured && skipped_logs < 24) {
                 skipped_logs++;
                 pcLog("OT: mitad translucida OMITIDA tex=%u(%gx%g) ta=%d", item->state.texture, item->state.texture_width, item->state.texture_height, item->state.texture_alpha);
             }
@@ -1330,12 +1360,10 @@ void pcRendererShadowBegin(void)
     gl_shadow_invalidate();
     if (!ready) return;
     active_target = TARGET_MASK;
-    glBindFramebuffer(GL_FRAMEBUFFER, mask_framebuffer);
-    glViewport(0, 0, render_width, render_height);
-    glDisable(GL_SCISSOR_TEST);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-    glClear(GL_COLOR_BUFFER_BIT);   /* sprite RGBAQ=0 sobre toda la pantalla en FRAME_2 */
+    {
+        static const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        gfxClear(mask_framebuffer, render_width, render_height, zero, 0, z_float);   /* sprite RGBAQ=0 sobre toda la pantalla en FRAME_2 */
+    }
     gl_shadow_invalidate();
 }
 
@@ -1345,7 +1373,7 @@ void pcRendererShadowEnd(void)
     gl_shadow_invalidate();
     if (!ready) return;
     active_target = TARGET_SCREEN;
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    gfxTargetBind(framebuffer);
     gl_shadow_invalidate();
     gpu_mark(GPUCAT_DIRECT);
 }
@@ -1373,7 +1401,7 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
             v[i].r = v[i].g = v[i].b = (float)shade / 255.0f;
             v[i].a = 1.0f;
             v[i].u = x;                                  /* texels de una mascara de 640x480 ... */
-            v[i].v = (float)output_height - y;           /* ... con el origen de GL abajo */
+            v[i].v = gfxTargetTexturesFlipped() ? (float)output_height - y : y;   /* ... GL guarda las filas de un FBO de abajo arriba, SDL_GPU de arriba abajo */
             v[i].q = 1.0f;
         }
         memset(&st, 0, sizeof(st));
@@ -1388,9 +1416,12 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
         st.alpha_test = 1;
         st.alpha_ref = 0.004f;
         st.screen_space = 1;                             /* depth_test = 0: ZTST ALWAYS, ZMSK = 1 */
-        gs_alpha_decode(0x80000000A1ULL, &gs_blend);     /* (Cd - Cs) * FIX/128 */
+        {
+            static const PcBlendEquation shadow_fill = { PC_BLEND_CD, PC_BLEND_CS, PC_BLEND_FIX, PC_BLEND_ZERO, 128 };   /* (Cd - Cs) * FIX/128 */
+            blend_decode(&shadow_fill, &gs_blend);
+        }
         active_target = TARGET_SCREEN;
-        draw_immediate(v, 6, &st, GL_TRIANGLES);
+        draw_immediate(v, 6, &st, GFX_TRIANGLES);
         batch_flush();
         gs_blend = saved_blend;
         active_target = saved_target;
@@ -1406,17 +1437,26 @@ static void shadow_compose_impl(float x0, float y0, float x1, float y1, int shad
     if (cx1 > render_width) cx1 = render_width;
     if (cy1 > render_height) cy1 = render_height;
     if (cx1 > cx0 && cy1 > cy0) {
-        glBindFramebuffer(GL_FRAMEBUFFER, mask_framebuffer);
-        glViewport(0, 0, render_width, render_height);
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(cx0, render_height - cy1, cx1 - cx0, cy1 - cy0);
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glDisable(GL_SCISSOR_TEST);
-        glBindFramebuffer(GL_FRAMEBUFFER, saved_target == TARGET_MASK ? mask_framebuffer : framebuffer);
+        static const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        gfxClearRect(mask_framebuffer, render_width, render_height, cx0, cy0, cx1 - cx0, cy1 - cy0, zero,
+                     saved_target == TARGET_MASK ? mask_framebuffer : framebuffer);
     }
     gl_shadow_invalidate();
+}
+
+/* perf_log: texturas subidas (cantidad y KB de RGBA) desde la ultima llamada, y resolucion interna de render actual */
+void pcRendererPerfInfo(char* out, int size)
+{
+    const char *vendor, *renderer, *version;
+    gfxDriverStrings(&vendor, &renderer, &version);
+    snprintf(out, (size_t)size, "GL vendor: %s\nGL renderer: %s\nGL version: %s\nrender %dx%d  output %dx%d",
+             vendor, renderer, version, render_width, render_height, output_width, output_height);
+}
+
+void pcRendererPerfTake(unsigned* uploads, unsigned* kb, int* rw, int* rh)
+{
+    *uploads = perf_tex_uploads; *kb = perf_tex_kb; *rw = render_width; *rh = render_height;
+    perf_tex_uploads = perf_tex_kb = 0; (void)perf_draw_calls;
 }
 
 void pcRendererShadowCompose(float x0, float y0, float x1, float y1, int shade)
@@ -1427,7 +1467,7 @@ void pcRendererShadowCompose(float x0, float y0, float x1, float y1, int shade)
     gpu_mark(GPUCAT_DIRECT);
 }
 
-static void remember_texture(GLuint id, int width, int height, int translucent)
+static void remember_texture(unsigned int id, int width, int height, int translucent)
 {
     int i;
     for (i = 0; i < native_texture_count; i++) {
@@ -1464,11 +1504,11 @@ static int rgba_has_partial_alpha(const unsigned char* rgba, int width, int heig
 }
 
 /* Diagnostico: histograma del alfa de las primeras texturas subidas (para ver con que alfa llegan las mascaras de texto) */
-static void log_texture_alpha(const char* what, GLuint id, const unsigned char* rgba, int width, int height)
+static void log_texture_alpha(const char* what, unsigned int id, const unsigned char* rgba, int width, int height)
 {
     static int logged;
     size_t i, n = (size_t)width * (size_t)height, zero = 0, partial = 0;
-    if (logged >= 900) return;
+    if (!pcLogDebug() || logged >= 900) return;   /* ademas evita recorrer todos los pixeles de cada textura subida */
     logged++;
     for (i = 0; i < n; i++) {
         unsigned char a = rgba[i * 4 + 3];
@@ -1477,7 +1517,7 @@ static void log_texture_alpha(const char* what, GLuint id, const unsigned char* 
     pcLog("texture alpha (%s): id=%u %dx%d zero=%zu partial=%zu opaque=%zu", what, (unsigned)id, width, height, zero, partial, n - zero - partial);
 }
 
-static int texture_is_translucent(GLuint id)
+static int texture_is_translucent(unsigned int id)
 {
     int i;
     for (i = 0; i < native_texture_count; i++)
@@ -1485,20 +1525,28 @@ static int texture_is_translucent(GLuint id)
     return 1;   /* desconocida: se asume translucida (un dibujado de mas, nunca de menos) */
 }
 
+void pcRendererSetTextureLogicalSize(unsigned int texture, int width, int height)
+{
+    int i;
+    for (i = 0; i < native_texture_count; i++) {
+        if (native_textures[i].id == texture) {
+            native_textures[i].width = width;
+            native_textures[i].height = height;
+            return;
+        }
+    }
+}
+
 unsigned int pcRendererLoadTextureRGBA(const unsigned char* rgba, int width, int height, int linear)
 {
-    GLuint texture = 0;
+    unsigned int texture;
     batch_flush();
     if (!ready || !rgba || width <= 0 || height <= 0) return 0;
-    glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear ? GL_LINEAR : GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    perf_tex_uploads++; perf_tex_kb += (unsigned)(width * height / 256);
+    texture = gfxTextureCreate(rgba, width, height, linear);   /* 0: el driver rechazo la subida (ya registrado); no se guarda nada */
+    if (!texture) return 0;
     remember_texture(texture, width, height, rgba_has_partial_alpha(rgba, width, height));
+    ot_back_register_texture(texture, rgba, width, height);
     log_texture_alpha("load", texture, rgba, width, height);
     return texture;
 }
@@ -1522,39 +1570,18 @@ static int pcRendererRenderTextureScale(void)
 
 static int ensure_render_texture(void)
 {
-    GLenum status;
     int scale, size;
     if (render_texture) return 1;
     if (!ready) return 0;
     scale = pcRendererRenderTextureScale();
     size = RENDER_TEXTURE_SIZE * scale;
-    glGenTextures(1, &render_texture);
-    glBindTexture(GL_TEXTURE_2D, render_texture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    glGenFramebuffers(1, &render_texture_fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, render_texture_fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, render_texture, 0);
-    status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    if (status != GL_FRAMEBUFFER_COMPLETE) {
-        pcLog("native renderer: render-texture FBO incomplete (0x%04x)", (unsigned int)status);
-        glDeleteFramebuffers(1, &render_texture_fbo);
-        glDeleteTextures(1, &render_texture);
-        render_texture = render_texture_fbo = 0;
-        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-        glViewport(0, 0, render_width, render_height);
+    if (!gfxRenderTextureCreate(&render_texture, &render_texture_fbo, size)) {
+        gfxSceneRestore(framebuffer, render_width, render_height, 0, NULL);
         return 0;
     }
     /* El tamaño registrado es lógico; el almacenamiento GL es size x size. */
     remember_texture(render_texture, RENDER_TEXTURE_SIZE, RENDER_TEXTURE_SIZE, 0);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glViewport(0, 0, render_width, render_height);
+    gfxSceneRestore(framebuffer, render_width, render_height, 0, NULL);
     gl_shadow_invalidate();
     return 1;
 }
@@ -1569,23 +1596,15 @@ static void copy_to_render_texture_impl(int sx0, int sy0, int sx1, int sy1, int 
     scale = pcRendererRenderTextureScale();
     kx = (float)render_width / 640.0f;
     ky = (float)render_height / 480.0f;
-    glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, render_texture_fbo);
-    glBlitFramebuffer((GLint)(sx0 * kx), render_height - (GLint)(sy0 * ky),
-                      (GLint)(sx1 * kx), render_height - (GLint)(sy1 * ky),
-                      dx0 * scale, dy0 * scale, dx1 * scale, dy1 * scale,
-                      GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    gfxRenderTextureBlit(framebuffer, render_texture_fbo,
+                         (int)(sx0 * kx), render_height - (int)(sy0 * ky),
+                         (int)(sx1 * kx), render_height - (int)(sy1 * ky),
+                         dx0 * scale, dy0 * scale, dx1 * scale, dy1 * scale);
     render_texture_copies++;
     if (render_texture_copies <= 8 || render_texture_copies % 120 == 0)
         pcLog("native renderer: render-texture GPU blit #%u src=(%d,%d)-(%d,%d) dst=(%d,%d)-(%d,%d) scale=%dx (binds %u)",
               render_texture_copies, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, scale, render_texture_binds);
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    if (scissor_enabled) {
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(scissor_rect[0], scissor_rect[1], scissor_rect[2], scissor_rect[3]);
-    }
-    glViewport(0, 0, render_width, render_height);
+    gfxSceneRestore(framebuffer, render_width, render_height, scissor_enabled, scissor_rect);
     gl_shadow_invalidate();
 }
 
@@ -1599,74 +1618,12 @@ void pcRendererCopyScreenToRenderTexture(int sx0, int sy0, int sx1, int sy1, int
 
 /* Copia una franja de un TIM2 renderizado a una unica textura GL persistente.
  * width/height son dimensiones lógicas; el almacenamiento físico usa render_texture_scale. */
-/* ---- Copia a textura por draw ----------------------------------------------------------------------------
- * Ruta paralela a glBlitFramebuffer, activable por INI. La copia por blit costaba 3-6 ms de GPU por banda aunque la textura destino
- * fuera de 1024^2 o de 2048^2 y sin esperas de CPU (log 5eb925c7), asi que no era trabajo por pixel. Aqui se dibuja un triangulo
- * que cubre el rectangulo destino y el fragmento muestrea la pantalla con el MISMO mapeo que el blit: centro de cada pixel destino
- * -> coordenada de origen = origen + (px+0.5)*(ancho_origen/ancho_destino), con el eje Y invertido, filtro LINEAR y borde fijado. */
-static GLuint rtt_program, rtt_vao;
-static GLint rtt_u_map, rtt_u_org, rtt_u_size;
-
-static int rtt_draw_prepare(void)
-{
-    static const char* vs_src =
-        "#version 330 core\n"
-        "void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
-    static const char* fs_src =
-        "#version 330 core\nuniform sampler2D uSrc; uniform vec4 uMap; uniform vec2 uOrg; uniform vec2 uSize; out vec4 o;\n"
-        "void main(){ vec2 l=gl_FragCoord.xy-uOrg; vec2 s=vec2(uMap.x+l.x*uMap.z, uMap.y-l.y*uMap.w); o=texture(uSrc,s/uSize); }\n";
-    if (!rtt_program) {
-        GLuint vs = compile_shader(GL_VERTEX_SHADER, vs_src), fs = compile_shader(GL_FRAGMENT_SHADER, fs_src);
-        GLint ok = 0;
-        if (!vs || !fs) return 0;
-        rtt_program = glCreateProgram();
-        glAttachShader(rtt_program, vs);
-        glAttachShader(rtt_program, fs);
-        glLinkProgram(rtt_program);
-        glGetProgramiv(rtt_program, GL_LINK_STATUS, &ok);
-        glDeleteShader(vs);
-        glDeleteShader(fs);
-        if (!ok) { glDeleteProgram(rtt_program); rtt_program = 0; pcLog("native renderer: rtt: link failed, se usa glBlitFramebuffer"); return 0; }
-        glUseProgram(rtt_program);
-        glUniform1i(glGetUniformLocation(rtt_program, "uSrc"), 0);
-        rtt_u_map = glGetUniformLocation(rtt_program, "uMap");
-        rtt_u_org = glGetUniformLocation(rtt_program, "uOrg");
-        rtt_u_size = glGetUniformLocation(rtt_program, "uSize");
-        glGenVertexArrays(1, &rtt_vao);
-    }
-    return rtt_program != 0;
-}
-
-/* Rectangulo destino (dx,dy,dw,dh) de la textura que esta en el FBO de dibujo; origen: esquina (sx0,sy0) con sy0 > sy1 (mismo
- * convenio invertido que el blit), tamano sw x sh en pixeles de la pantalla. Devuelve 0 si no pudo (se usa el blit). */
-static int rtt_draw_copy(int dx, int dy, int dw, int dh, int sx0, int sy0, int sx1, int sy1)
-{
-    if (!rtt_draw_prepare() || dw <= 0 || dh <= 0) return 0;
-    glViewport(dx, dy, dw, dh);
-    glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
-    glDisable(GL_CULL_FACE);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glUseProgram(rtt_program);
-    glUniform4f(rtt_u_map, (float)sx0, (float)sy0, (float)(sx1 - sx0) / (float)dw, (float)(sy0 - sy1) / (float)dh);
-    glUniform2f(rtt_u_org, (float)dx, (float)dy);
-    glUniform2f(rtt_u_size, (float)render_width, (float)render_height);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, color_target);
-    glBindVertexArray(rtt_vao);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    glBindVertexArray(0);
-    gl_shadow_invalidate();
-    return 1;
-}
-
 static int copy_rect_to_texture_impl(unsigned int* texture, int x, int y, int w, int h,
                                       int image_width, int image_height)
 {
     float kx, ky;
-    int vw, vh, scale, known = 0, oldw = 0, oldh = 0, i;
-    GLuint id;
+    int vw, vh, scale, known = 0, oldw = 0, oldh = 0, i, alloc_mode, began;
+    unsigned int id;
     batch_flush();             /* lo agrupado debe estar ya en el framebuffer antes de copiarlo */
     gl_shadow_invalidate();    /* esta copia cambia FBO, viewport, scissor y mascara de color fuera de apply_state */
     if (!ready || texture == NULL || x < 0 || y < 0 || w <= 0 || h <= 0 ||
@@ -1680,14 +1637,8 @@ static int copy_rect_to_texture_impl(unsigned int* texture, int x, int y, int w,
     if (vw < 0) vw = 0;
     if (vh < 0) vh = 0;
 
-    id = (GLuint)*texture;
-    if (id == 0) {
-        glGenTextures(1, &id);
-        if (id == 0) return 0;
-        *texture = (unsigned int)id;
-    }
-
-    for (i = 0; i < native_texture_count; i++) {
+    id = *texture;
+    for (i = 0; i < native_texture_count && id != 0; i++) {
         if (native_textures[i].id == id) {
             known = 1;
             oldw = native_textures[i].width;
@@ -1695,61 +1646,27 @@ static int copy_rect_to_texture_impl(unsigned int* texture, int x, int y, int w,
             break;
         }
     }
-
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, id);
-    if (!known || oldw != image_width || oldh != image_height) {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image_width * scale, image_height * scale,
-                     0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    } else if (y == 0) {
-        /* Inicio de una captura nueva: el contenido anterior ya no sirve (la limpieza de y==0 rellena TODA la textura). Se vuelve a
-         * especificar con datos NULL ("orphaning"), de modo que el driver pueda dar almacenamiento nuevo si el viejo sigue en uso por
-         * los draws del frame anterior, en vez de esperar a que la GPU termine de leerlo. El resultado es identico. */
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image_width * scale, image_height * scale,
-                     0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    /* 1 = (re)crear el almacenamiento (textura nueva o de otro tamano), 2 = soltar el viejo ("orphaning") al empezar una captura, 0 = conservar */
+    alloc_mode = (id == 0 || !known || oldw != image_width || oldh != image_height) ? 1 : (y == 0 ? 2 : 0);
+    began = gfxCopyBegin(texture, alloc_mode, image_width * scale, image_height * scale, framebuffer);
+    if (began == 0) return 0;
+    if (began < 0) {   /* destino incompleto */
+        gfxSceneRestore(framebuffer, render_width, render_height, scissor_enabled, scissor_rect);
+        return 0;
     }
-
-    if (!render_copy_fbo) glGenFramebuffers(1, &render_copy_fbo);
-    if (!render_copy_fbo) return 0;
+    id = *texture;
 
     kx = (float)render_width / 640.0f;
     ky = (float)render_height / 480.0f;
-    glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, render_copy_fbo);
-    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, id, 0);
-    if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-        if (scissor_enabled) {
-            glEnable(GL_SCISSOR_TEST);
-            glScissor(scissor_rect[0], scissor_rect[1], scissor_rect[2], scissor_rect[3]);
-        }
-        glViewport(0, 0, render_width, render_height);
-        return 0;
-    }
-
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     gpu_mark(GPUCAT_RTT_CLEAR);
-    if (y == 0) {
-        /* Cada captura comienza con negro; las filas 480..511 permanecen negras. */
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-    }
+    if (y == 0) gfxCopyClear();
     gpu_mark(GPUCAT_RTT_BLIT);
     if (vw > 0 && vh > 0) {
         double cpu_t0 = gpu_profile_on() ? pcGameProfileNowMs() : 0.0;
-        if (!rtt_draw_copy(x * scale, y * scale, vw * scale, vh * scale,
-                           (GLint)(x * kx), render_height - (GLint)(y * ky),
-                           (GLint)((x + vw) * kx), render_height - (GLint)((y + vh) * ky)))   /* sin programa (fallo de enlace): glBlitFramebuffer */
-        glBlitFramebuffer((GLint)(x * kx), render_height - (GLint)(y * ky),
-                          (GLint)((x + vw) * kx), render_height - (GLint)((y + vh) * ky),
-                          x * scale, y * scale, (x + vw) * scale, (y + vh) * scale,
-                          GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        gfxCopyBlit(color_target, framebuffer, render_width, render_height,
+                    x * scale, y * scale, vw * scale, vh * scale,
+                    (int)(x * kx), render_height - (int)(y * ky),
+                    (int)((x + vw) * kx), render_height - (int)((y + vh) * ky));
         if (gpu_profile_on()) gpu_blit_cpu_ms += pcGameProfileNowMs() - cpu_t0;
     }
 
@@ -1757,22 +1674,9 @@ static int copy_rect_to_texture_impl(unsigned int* texture, int x, int y, int w,
      * copiado: el resto de la textura ya tiene alfa=1 (la limpieza de y==0 pone RGBA=(0,0,0,1) y las bandas anteriores ya
      * repusieron su alfa), asi que el resultado es identico a limpiar toda la textura en cada banda, con menos relleno. */
     gpu_mark(GPUCAT_RTT_ALPHA);
-    if (vw > 0 && vh > 0) {
-        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
-        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(x * scale, y * scale, vw * scale, vh * scale);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glDisable(GL_SCISSOR_TEST);
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    }
+    if (vw > 0 && vh > 0) gfxCopyAlpha(x * scale, y * scale, vw * scale, vh * scale);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    if (scissor_enabled) {
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(scissor_rect[0], scissor_rect[1], scissor_rect[2], scissor_rect[3]);
-    }
-    glViewport(0, 0, render_width, render_height);
+    gfxSceneRestore(framebuffer, render_width, render_height, scissor_enabled, scissor_rect);
     remember_texture(id, image_width, image_height, 0);
     return 1;
 }
@@ -1789,44 +1693,19 @@ int pcRendererCopyScreenRectToTexture(unsigned int* texture, int x, int y, int w
 
 /* Lee el rectangulo (x,y,w,h) de la pantalla de juego (pixeles de 640x480 de la GS, y hacia abajo) a RGBA8, fila 0 arriba.
  * Lo que cae fuera de la pantalla queda negro. */
-static unsigned store_texture, store_fbo;
-
 int pcRendererReadScreenRect(int x, int y, int w, int h, unsigned char* rgba)
 {
     float kx, ky;
     int vw, vh;
     batch_flush();
     if (!ready || rgba == NULL || w <= 0 || h <= 0 || w > 512 || h > 512 || x < 0 || y < 0) return 0;
-    if (!store_texture) {
-        glGenTextures(1, &store_texture);
-        glBindTexture(GL_TEXTURE_2D, store_texture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 512, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glGenFramebuffers(1, &store_fbo);
-        glBindFramebuffer(GL_FRAMEBUFFER, store_fbo);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, store_texture, 0);
-    }
     kx = (float)render_width / 640.0f;
     ky = (float)render_height / 480.0f;
     vw = (x + w > 640) ? 640 - x : w;
     vh = (y + h > 480) ? 480 - y : h;
-    glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, store_fbo);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    if (vw > 0 && vh > 0) {
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
-        glBlitFramebuffer((GLint)(x * kx), render_height - (GLint)(y * ky), (GLint)((x + vw) * kx), render_height - (GLint)((y + vh) * ky),
-                          0, 0, vw, vh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-    }
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, store_fbo);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    {   /* glReadPixels devuelve la fila 0 abajo: la fila 0 de la region (arriba en la pantalla) se copio a la fila 0 del FBO,
-         * que es justo la que sale primero, asi que no hace falta voltear. */
-        glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-    }
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    gfxReadRect(framebuffer, vw, vh, (int)(x * kx), render_height - (int)(y * ky),
+                (int)((x + vw) * kx), render_height - (int)((y + vh) * ky), w, h, rgba);
+    gfxTargetBind(framebuffer);
     gl_shadow_invalidate();
     return 1;
 }
@@ -1843,7 +1722,7 @@ void pcRendererBindRenderTexture(void)
     if (render_texture_binds <= 8 && render_texture_copies == 0)
         pcLog("native renderer: render texture bound before any copy (bind #%u): it is still empty", render_texture_binds);
     pcRendererBindTexture(render_texture);
-    pcRendererSetTextureCombine(0 /* MODULATE */, 0);   /* rama final de Ps2BindTextureState: TCC=0 */
+    pcRendererSetTextureCombine(0 /* MODULATE */, 0);   /* rama final del antiguo bind de textura PS2: TCC=0 */
 }
 
 int pcRendererUpdateTextureRGBA(unsigned int texture, const unsigned char* rgba, int width, int height)
@@ -1853,20 +1732,18 @@ int pcRendererUpdateTextureRGBA(unsigned int texture, const unsigned char* rgba,
     if (!ready || texture == 0 || rgba == NULL || width <= 0 || height <= 0)
         return 0;
 
-    glBindTexture(GL_TEXTURE_2D, (GLuint)texture);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     for (i = 0; i < native_texture_count; i++) {
-        if (native_textures[i].id == (GLuint)texture) {
-            if (native_textures[i].width != width || native_textures[i].height != height) {
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        if (native_textures[i].id == (unsigned int)texture) {
+            const int resize = native_textures[i].width != width || native_textures[i].height != height;
+            perf_tex_uploads++; perf_tex_kb += (unsigned)(width * height / 256);
+            gfxTextureUpdate(texture, rgba, width, height, resize);
+            if (resize) {
                 native_textures[i].width = width;
                 native_textures[i].height = height;
-            } else {
-                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
             }
             native_textures[i].translucent = rgba_has_partial_alpha(rgba, width, height);
-            log_texture_alpha("update", (GLuint)texture, rgba, width, height);
-            if (current_texture == (GLuint)texture) {
+            log_texture_alpha("update", (unsigned int)texture, rgba, width, height);
+            if (current_texture == (unsigned int)texture) {
                 current_texture_width = (float)width;
                 current_texture_height = (float)height;
             }
@@ -1879,28 +1756,29 @@ int pcRendererUpdateTextureRGBA(unsigned int texture, const unsigned char* rgba,
 /* CLAUDE-FIX: las transparencias se encolan y se pintan en el flush; si una textura se reemplazaba (misma Gindex con otro
  * contenido, p.ej. 2222000) antes del flush, glDeleteTextures dejaba al draw encolado con un id muerto o reutilizado
  * (sin textura / textura equivocada). Ahora el borrado real se difiere al inicio del siguiente frame. */
-static GLuint* pending_delete;
+static unsigned int* pending_delete;
 static int pending_delete_count, pending_delete_capacity;
 
 static void flush_pending_deletes(void)
 {
-    if (pending_delete_count > 0) glDeleteTextures(pending_delete_count, pending_delete);
+    gfxTextureDelete(pending_delete, pending_delete_count);
     pending_delete_count = 0;
 }
 
 void pcRendererDeleteTexture(unsigned int texture)
 {
-    GLuint t = (GLuint)texture;
+    unsigned int t = (unsigned int)texture;
     int i;
     batch_flush();
+    ot_back_forget_texture(t);
     if (t) {
         if (pending_delete_count == pending_delete_capacity) {
             int cap = pending_delete_capacity ? pending_delete_capacity * 2 : 64;
-            GLuint* grown = (GLuint*)realloc(pending_delete, (size_t)cap * sizeof(*grown));
+            unsigned int* grown = (unsigned int*)realloc(pending_delete, (size_t)cap * sizeof(*grown));
             if (grown) { pending_delete = grown; pending_delete_capacity = cap; }
         }
         if (pending_delete_count < pending_delete_capacity) pending_delete[pending_delete_count++] = t;
-        else glDeleteTextures(1, &t);
+        else { unsigned int now = (unsigned int)t; gfxTextureDelete(&now, 1); }
     }
     for (i = 0; i < native_texture_count; i++) {
         if (native_textures[i].id == t) {
@@ -1914,7 +1792,7 @@ void pcRendererDeleteTexture(unsigned int texture)
 void pcRendererBindTexture(unsigned int texture)
 {
     int i;
-    current_texture = (GLuint)texture;
+    current_texture = (unsigned int)texture;
     current_texture_width = current_texture_height = 1.0f;
     for (i = 0; i < native_texture_count; i++) {
         if (native_textures[i].id == current_texture) {
@@ -2010,12 +1888,11 @@ static void debug_dump_frame(void)
         frame_dump_enabled = env != NULL;
     }
     if (burst_remaining <= 0 && (!frame_dump_enabled || frame_number % 120u != 119u)) return;
+    if (burst_remaining > 0 && burst_wait > 0) { burst_wait--; return; }   /* burst_every: este frame de la rafaga se salta */
     n = (size_t)render_width * (size_t)render_height;
     px = (unsigned char*)malloc(n * 4);
     if (!px) return;
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, render_width, render_height, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    gfxReadPixels(framebuffer, render_width, render_height, px);
     if (burst_remaining > 0) {
         char name[64];
         snprintf(name, sizeof(name), "recvx_burst_%d.bmp", burst_index);
@@ -2024,6 +1901,7 @@ static void debug_dump_frame(void)
                   burst_index, (unsigned long long)frame_number, stat_immediate, stat_queued, name);
         burst_index++;
         burst_remaining--;
+        burst_wait = burst_every - 1;
         free(px);
         return;
     }
@@ -2044,75 +1922,17 @@ static void debug_dump_frame(void)
     gl_shadow_invalidate();
 }
 
-/* Motion blur (recvx.ini: motion_blur=1, motion_blur_strength=0..90, por defecto 50): mezcla cada imagen con la anterior YA mezclada
- * (acumulacion temporal, estela exponencial) en la etapa de presentado, despues de la escena y los overlays. No toca el Z, la niebla ni
- * la aritmetica de la GS: solo lo que se ve en la ventana (las capturas F8 salen sin desenfoque). Para que los cortes de camara no
- * dejen fantasma, el peso de la imagen anterior cae a 0 donde la diferencia con la actual es enorme (> ~0.5-0.9). */
+/* Motion blur (recvx.ini: motion_blur=1, motion_blur_strength=0..90, por defecto 50): ver gfxBlurApply en el backend. Aqui solo se lee
+ * la configuracion. Mezcla cada imagen con la anterior YA mezclada (acumulacion temporal, estela exponencial) en la etapa de presentado,
+ * despues de la escena y los overlays. No toca el Z, la niebla ni la aritmetica de la GS: solo lo que se ve en la ventana (las capturas F8
+ * salen sin desenfoque). Para que los cortes de camara no dejen fantasma, el peso de la imagen anterior cae a 0 donde la diferencia con la
+ * actual es enorme (> ~0.5-0.9). */
 extern int pcIniGetInt(const char* key, int def);
-static GLuint blur_program, blur_vao, blur_tex[2], blur_fbo[2];
-static int blur_w, blur_h, blur_history, blur_valid, blur_enabled = -1, blur_strength = 50;
+static int blur_enabled = -1, blur_strength = 50;
 
-static int blur_prepare(void)
+/* Devuelve el framebuffer a leer en el presentado: el mezclado o el de la escena. */
+static unsigned int blur_apply(void)
 {
-    static const char* vs_src =
-        "#version 330 core\nout vec2 vUv;\n"
-        "void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); vUv=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
-    static const char* fs_src =
-        "#version 330 core\nin vec2 vUv; uniform sampler2D uCur; uniform sampler2D uHist; uniform float uK; out vec4 o;\n"
-        "void main(){ vec3 c=texture(uCur,vUv).rgb; vec3 h=texture(uHist,vUv).rgb; vec3 d=abs(c-h);\n"
-        "  float k=uK*(1.0-smoothstep(0.5,0.9,max(d.r,max(d.g,d.b)))); o=vec4(mix(c,h,k),1.0); }\n";
-    int i;
-    if (!blur_program) {
-        GLuint vs = compile_shader(GL_VERTEX_SHADER, vs_src), fs = compile_shader(GL_FRAGMENT_SHADER, fs_src);
-        GLint ok = 0;
-        if (!vs || !fs) return 0;
-        blur_program = glCreateProgram();
-        glAttachShader(blur_program, vs);
-        glAttachShader(blur_program, fs);
-        glLinkProgram(blur_program);
-        glGetProgramiv(blur_program, GL_LINK_STATUS, &ok);
-        glDeleteShader(vs);
-        glDeleteShader(fs);
-        if (!ok) { glDeleteProgram(blur_program); blur_program = 0; pcLog("native renderer: motion blur: link failed"); return 0; }
-        glUseProgram(blur_program);
-        glUniform1i(glGetUniformLocation(blur_program, "uCur"), 0);
-        glUniform1i(glGetUniformLocation(blur_program, "uHist"), 1);
-        glGenVertexArrays(1, &blur_vao);
-    }
-    if (blur_w != render_width || blur_h != render_height) {
-        if (blur_fbo[0]) glDeleteFramebuffers(2, blur_fbo);
-        if (blur_tex[0]) glDeleteTextures(2, blur_tex);
-        glGenTextures(2, blur_tex);
-        glGenFramebuffers(2, blur_fbo);
-        for (i = 0; i < 2; i++) {
-            glBindTexture(GL_TEXTURE_2D, blur_tex[i]);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, render_width, render_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glBindFramebuffer(GL_FRAMEBUFFER, blur_fbo[i]);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, blur_tex[i], 0);
-            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-                gl_shadow_invalidate();
-                glBindFramebuffer(GL_FRAMEBUFFER, 0);
-                pcLog("native renderer: motion blur: framebuffer incomplete");
-                return 0;
-            }
-        }
-        blur_w = render_width;
-        blur_h = render_height;
-        blur_valid = 0;
-        blur_history = 0;
-    }
-    gl_shadow_invalidate();
-    return 1;
-}
-
-/* Devuelve el framebuffer a leer en el presentado: el mezclado (y deja la mezcla como historia) o el de la escena. */
-static GLuint blur_apply(void)
-{
-    int out;
     if (blur_enabled < 0) {
         blur_enabled = pcIniGetInt("motion_blur", 0) != 0;
         blur_strength = pcIniGetInt("motion_blur_strength", 50);
@@ -2120,32 +1940,27 @@ static GLuint blur_apply(void)
         if (blur_strength > 90) blur_strength = 90;
         pcLog("native renderer: motion blur %s (intensidad %d%%)", blur_enabled ? "activo" : "desactivado", blur_strength);
     }
-    if (!blur_enabled || !blur_prepare()) return framebuffer;
+    if (!blur_enabled) return framebuffer;
+    return gfxBlurApply(framebuffer, color_target, render_width, render_height, blur_strength);
+}
 
-    out = 1 - blur_history;
-    glBindFramebuffer(GL_FRAMEBUFFER, blur_fbo[out]);
-    glViewport(0, 0, render_width, render_height);
-    glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
-    glDisable(GL_CULL_FACE);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glUseProgram(blur_program);
-    glUniform1f(glGetUniformLocation(blur_program, "uK"), blur_valid ? (float)blur_strength / 100.0f : 0.0f);
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, blur_tex[blur_history]);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, color_target);
-    glBindVertexArray(blur_vao);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    glBindVertexArray(0);
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, 0);
-    glActiveTexture(GL_TEXTURE0);
-    blur_history = out;
-    blur_valid = 1;
-    gl_shadow_invalidate();
-    return blur_fbo[out];
+/* INI present_dither=1 (opt-in, defecto 0): la imagen final se presenta con un pase de shader en vez de glBlitFramebuffer y se le suma un
+ * dither ordenado Bayer 8x8 en pixeles de la ventana, de +-(amplitud/2) niveles de 8 bits (present_dither_amp, en %, defecto 100). El mapeo es el
+ * mismo del blit (LINEAR, sin voltear). Solo sirve de algo con color_buffer_bits=16: sobre un buffer de 8 bits los escalones ya estan en la fuente.
+ * Con blur de movimiento activo se usa el blit.
+ * INI present_ntsc=1 (opt-in): antes del dither, convierte los colores de NTSC (primarios y blanco D65, gamma 2.2) a sRGB (gamma 2.4), mezclado al
+ * present_ntsc_pct % (defecto 100). Es el shader "ntsc-colors" de libretro (colorspace-tools.h, de Asmodean/PsxFX y SimoneT, GPL v2+): las matrices y
+ * la secuencia NTSC() -> XYZtoSRGB() -> DecodeGamma(2.4) son las del original. */
+static int present_post(int x, int y, int vw, int vh)
+{
+    GfxPostParams p;
+    p.dither_amp = present_dither ? present_dither_amp : 0.0f;
+    p.ntsc_mix = present_ntsc ? present_ntsc_mix : 0.0f;
+    p.rgb_mode = RGBRange;
+    p.brightness = image_brightness;
+    p.contrast = image_contrast;
+    p.gamma = image_gamma;
+    return gfxPresentPost(color_target, x, y, vw, vh, &p);
 }
 
 void pcRendererPresent(void)
@@ -2167,8 +1982,7 @@ void pcRendererPresent(void)
         int saved_depth_test = depth_override_test;
         int saved_depth_write = depth_override_write;
 
-        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-        glViewport(0, 0, render_width, render_height);
+        gfxTargetBindViewport(framebuffer, render_width, render_height);
         scissor_enabled = 0;
         depth_override_test = -1;
         depth_override_write = -1;
@@ -2239,24 +2053,17 @@ void pcRendererPresent(void)
     float aspect;
     if (ready) debug_dump_frame();
     int vw, vh, x, y;
-    GLuint present_source;
+    unsigned int present_source;
     if (!ready) return;
 
-    window = SDL_GL_GetCurrentWindow();
+    window = (SDL_Window*)gfxWindow();
     if (window) SDL_GetWindowSizeInPixels(window, &ww, &wh);
     if (ww <= 0 || wh <= 0) return;
 
     batch_flush();
     gpu_timer_end();   /* fin de la medicion de la escena: lo diferido y lo agrupado ya se enviaron */
     present_source = blur_apply();
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, present_source);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-    glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
+    gfxPresentBegin(present_source, (RGBRange == 2) ? (16.0f / 255.0f) : 0.0f);
 
     aspect = pcVideoAspect();
     vw = ww;
@@ -2267,10 +2074,49 @@ void pcRendererPresent(void)
     }
     x = (ww - vw) / 2;
     y = (wh - vh) / 2;
-    glBlitFramebuffer(0, 0, render_width, render_height,
-                      x, y, x + vw, y + vh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    gl_shadow_invalidate();
+    if (!(post_needed() && present_source == framebuffer && present_post(x, y, vw, vh)))
+        gfxPresentBlit(render_width, render_height, x, y, vw, vh);
+    gfxPresentEnd();
+}
+
+int pcRendererGetRgbRange(void)
+{
+    return RGBRange;
+}
+
+int pcRendererSetRgbRange(int mode)
+{
+    if (mode < 0 || mode > 2) {
+        pcLog("native renderer: RGBRange %d invalido (0..2)", mode);
+        return 0;
+    }
+    if (RGBRange != mode) {
+        RGBRange = mode;
+        pcLog("native renderer: RGBRange cambiado en vivo a %d (%s)", RGBRange,
+              RGBRange == 0 ? "sin cambio" : RGBRange == 1 ? "16-235 -> 0-255" : "0-255 -> 16-235");
+    }
+    return 1;
+}
+
+void pcRendererGetImageAdjustments(float* brightness, float* contrast, float* gamma)
+{
+    if (brightness) *brightness = image_brightness;
+    if (contrast) *contrast = image_contrast;
+    if (gamma) *gamma = image_gamma;
+}
+
+int pcRendererSetImageAdjustments(float brightness, float contrast, float gamma)
+{
+    char value[32];
+    if (!(brightness == brightness) || !(contrast == contrast) || !(gamma == gamma)) return 0;
+    image_brightness = clamp_adjustment(brightness, -0.5f, 0.5f);
+    image_contrast = clamp_adjustment(contrast, 0.0f, 2.0f);
+    image_gamma = clamp_adjustment(gamma, 0.5f, 2.0f);
+    snprintf(value, sizeof value, "%.3f", image_brightness); pcIniSet("image_brightness", value);
+    snprintf(value, sizeof value, "%.3f", image_contrast); pcIniSet("image_contrast", value);
+    snprintf(value, sizeof value, "%.3f", image_gamma); pcIniSet("image_gamma", value);
+    pcLog("native renderer: imagen brillo=%.3f contraste=%.3f gamma=%.3f", image_brightness, image_contrast, image_gamma);
+    return 1;
 }
 
 void pcRendererSetTextureCombine(int function, int texture_alpha)
@@ -2287,13 +2133,7 @@ void pcRendererCurrentTextureCombine(int* function, int* texture_alpha)
 
 void pcRendererConfigureTexture(unsigned int texture, int linear, int wrap_u, int wrap_v)
 {
-    GLenum wu = (wrap_u == 1 || wrap_u == 2) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
-    GLenum wv = (wrap_v == 1 || wrap_v == 2) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
     batch_flush();
     if (!ready || texture == 0) return;
-    glBindTexture(GL_TEXTURE_2D, (GLuint)texture);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear ? GL_LINEAR : GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, (GLint)wu);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, (GLint)wv);
+    gfxTextureConfigure(texture, linear, wrap_u, wrap_v);
 }

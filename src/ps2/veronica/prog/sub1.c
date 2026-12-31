@@ -1340,29 +1340,8 @@ static inline void StatusInit_Parts06bCheck()
 }
 
 // 100% matching! 
-void Ps2ZbuffOffI()
-{
-	D2_SyncTag();
-    
-    ((u_long*)WORKBASE)[0] = DMAend | 0x2;
-    ((u_long*)WORKBASE)[1] = 0;
-    
-    ((u_long*)WORKBASE)[2] = SCE_GIF_SET_TAG(1, SCE_GS_TRUE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1);
-    ((u_long*)WORKBASE)[3] = SCE_GIF_PACKED_AD;
-    
-    ((u_long*)WORKBASE)[4] = SCE_GS_SET_TEST_1(1, SCE_GS_ALPHA_GEQUAL, 128, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    ((u_long*)WORKBASE)[5] = SCE_GS_TEST_1;
-    
-    loadImage((void*)0xF0000000);
-    
-    D2_SyncTag();
-}
-
-// 100% matching! 
 void Ps2DrawOTagI()
 {
-	int i;
-	
 	{
 		/* El OT no existe en PC: los primitivos con ABE esperan en la cola del renderer. Ps2ZbuffOffI + Ps2ZbuffOff2 los
 		 * recorrian en dos pasadas (fragmentos con alfa >= 128 con Z, despues los de alfa < 128 sin Z). */
@@ -1371,26 +1350,6 @@ void Ps2DrawOTagI()
 		Ps2_current_texbreak = 1;
 		return;
 	}
-
-	Ps2ZbuffOffI();
-
-	for (i = 0; i < 4096; ) 
-	{
-		i = Ps2DrawOTagSub(i);
-	}
-
-	SyncPath();
-
-	Ps2ZbuffOff2();
-
-	for (i = 0; i < 4096; ) 
-	{
-		i = Ps2DrawOTagSub(i);
-	}
-
-	Ps2ZbuffOn();
-
-	Ps2_current_texbreak = 1;
 }
 
 
@@ -2614,6 +2573,12 @@ void KazuSet(S_WORK* st, unsigned char flg)
     unsigned char max;
 
     itemid = 0;
+    /* StatusMain calls KazuSet(st, 1) every frame, also when the item box is not open (subscreenmode & 0x4 clear). In
+     * that case no branch below sets the loop bounds, and they were read uninitialized: with gcc 16 (Arch) the loop ran
+     * far past parts_20b and crashed when the inventory opened. 0..0 means "nothing to draw", which is the right result
+     * outside the item box. */
+    num1 = 0;
+    num2 = 0;
     
     if ((sys->gm_flg & 0x8000000))
     { 
@@ -3577,12 +3542,7 @@ void StatusMain()
             clip[0].y = 0;
         }
         
-        SyncPath();
-        
         Ps2DrawOTag();
-        Ps2ClearOT();
-        
-        SyncPath();
         
         njUserClipping(2, clip);
         
@@ -3590,8 +3550,6 @@ void StatusMain()
         
         swork.statusflg |= 0x400000;
 
-        SyncPath();
-        
         if (st->itemid == 117) 
         {
             Ps2DrawOTag();
@@ -3601,10 +3559,6 @@ void StatusMain()
             Ps2DrawOTagI();
         }
             
-        Ps2ClearOT();
-        
-        SyncPath();
-        
         njUserClipping(0, clip);
     }
     else if ((swork.statusflg & 0x400000)) 
@@ -6339,7 +6293,7 @@ unsigned char Use_00(S_WORK* st)
     unsigned short psnchk;  
     unsigned char itemid;  
     unsigned char poison2;  
-    unsigned char herbuse;  
+    unsigned char herbuse = 0;  /* no herb used */
 
     pw = &pulsework;
     

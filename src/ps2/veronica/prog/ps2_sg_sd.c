@@ -1205,7 +1205,10 @@ static unsigned char Volume_Control(SND_WORK* set_snd_work)
 
             fade_vol /= set_snd_work->vol_set_time;
             
-            set_snd_work->vol = set_snd_work->vol_old + (fade_vol * (set_snd_work->vol_set_time - set_snd_work->vol_timer));
+            /* A fade starts with vol_old = the volume it had and vol = the target (see the callers), and the fade-down branch above
+             * returns the step in dvol. This branch wrote the step into vol (the target) and returned dvol unset, so a fade up
+             * returned garbage and lost its target. */
+            dvol = set_snd_work->vol_old + (fade_vol * (set_snd_work->vol_set_time - set_snd_work->vol_timer));
 
             set_snd_work->vol_timer--;
         }

@@ -95,3 +95,9 @@ Inventario (cita archivo:linea; recuenta con `git grep -c`):
      (preprocesado identico, harness, o log del usuario).
 Reglas: como G1-G3 (busca llamadores en todo `src/`, marca DUDOSA lo que requiera compilar con el SDK, dudas bajo `## Preguntas`).
 Terminado cuando: clasificacion A/B/C completa con conteos, lista de bloques muertos, propuesta de structs y orden de retirada.
+
+## G5 (preparado 2026-12-02, sin ejecutar)
+Plan de retirada del residuo GIF/GS y de las capas restantes: `coord/PLAN_G5_CAPAS.md` (G4 pasos 1, 3 y 5 ya estan hechos; quedan GIF_REGLIST, PcPrim3DMode, comentarios, movie setImageTag y medicion de codigo inalcanzable).
+
+## FPS (preparado 2026-12-02, sin ejecutar)
+Plan para 60/120/240 fps por interpolacion en GPU sobre listas de dibujo nativas, con presentacion desacoplada de la logica a 30 Hz: `coord/PLAN_FPS.md`. Siguiente: F0 (medicion). Faltan datos del usuario (Hz del monitor, VRR, escenas lentas).

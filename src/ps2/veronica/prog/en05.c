@@ -1527,7 +1527,7 @@ void bhEne05_MV01(BH_PWORK* epw)
 	NJS_POINT3 pos;
 	NJS_POINT3 n;
 	NJS_POINT3 local_n;
-	float rate;    
+	float rate = 1.0f;  /* distance 0: 10 / dist is infinity, clamped to 1 below */
 	float dist;
 	float dist2;
 	NJS_POINT3 pos2;

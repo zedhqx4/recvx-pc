@@ -2265,7 +2265,7 @@ void bhEne02_SetSandEffectMain(int type0, NJS_POINT3* pos, int type)
 {
     int i;         
     NJS_POINT3 wp; 
-    int ang; // devs didn't really initialize this variable on case 8
+    int ang = 0; // devs didn't really initialize this variable on case 8 (garbage in the original)
     float r;       
 
     switch (type) 

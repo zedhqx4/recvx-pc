@@ -630,11 +630,3 @@ static void Pad_set(PAD_WORK* pbt, unsigned short pad_num)
     } while (i >= 0);
 }
 
-// 100% matching! 
-void Pad_init()
-{
-    while (scePadInit(0) == 0);
-    
-    scePadPortOpen(0, 0, Padd1);
-    scePadPortOpen(1, 0, Padd2);
-}

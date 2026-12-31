@@ -685,3 +685,203 @@ recalcula siempre, de modo que los cambios de paleta se detectan exactamente igu
 ## 0.9.192 - gpu_vertex ya no es interruptor (vertex shader siempre)
 - ps2_dummy.c: se borra pcGpuVertexEnabled (INI gpu_vertex / env RECVX_GPU_VERTEX). Las tiras 3D y el empaquetador del EE usan siempre la conversion en el vertex shader (screen_space 3/4), salvo los sprites (topologia 6), que siguen convirtiendo en la CPU (screen_space 2) como ya hacia la ruta GPU. Por eso el codigo de conversion CPU del bucle no se borra: sigue vivo para sprites.
 - Con gpu_vertex=1 (lo que corre el usuario) el comportamiento es identico.
+
+## 0.9.193 - G4 paso 5a: se borran los constructores GIF/GS inalcanzables de ps2_dummy.c (-642 lineas)
+- Informe de GPT: coord/reports/G4.md (clasificacion A/B/C). Aqui solo el codigo que quedaba DESPUES de un `return` incondicional del camino PC: colas de Ps2AddPrim3D/Ex/Ex1P/Mod/ExI, Ps2SetFogColor/Sys, Ps2ScreenClear, Ps2DispScreenClear, Ps2ZbuffOff/Off2/On, Ps2ShadowStart/Draw/Main0/Main1/End, PS2_Render_Tex_Sub. Los preambulos vivos (comprobacion de textura TME/ABE, llamadas pcRenderer*) se conservan.
+- Tambien variables locales que solo usaba el codigo muerto (p, pp, p128, zsum, clip_vec, zbuff_ab_vec, ...). Las etiquetas l_00xxxx no tenian goto.
+- Validacion: el codigo es inalcanzable (return incondicional antes); balance de llaves/parentesis 0/0; solo se anaden 4 lineas en blanco. No se pudo compilar (SDK).
+
+## 0.9.194 - G4 paso 5b: colas muertas de njColorBlendingModeSys y njUserClipping (ps2_NaSystem.c, -64 lineas)
+- Quedaba detras de `return;` el constructor GIF (ALPHA/PABE/FBA y SCISSOR). Los llamadores vivos usan pcRendererSetGsAlpha / pcRendererSetScissor, que no cambian.
+
+## 0.9.195 - G4 paso 5c: colas muertas de Ps2DrawOTagI (sub1.c) y StoreRenderTex (ps2_loadtim2.c)
+- Ps2DrawOTagI: se quita la segunda pasada del OT (Ps2ZbuffOffI/Ps2DrawOTagSub/Ps2ZbuffOff2/Ps2ZbuffOn) que estaba tras el return PC. StoreRenderTex: se quita `Ps2ScreenClear()` tras el return (la limpieza real es pcRendererClear, antes).
+
+## 0.9.196 - G4 paso 5d: funciones huerfanas tras 5a-5c (-424 lineas)
+- Sin llamadores (git grep -w en src/include/pc): Ps2ScreenClear, Ps2DispScreenClear, Ps2ZbuffOff, Ps2ZbuffOff2, Ps2ZbuffOn, Ps2DrawOTagSub (215 lineas), Ps2ZbuffOffI (sub1.c) y los static Ps2EnsureTextureImage y pc_tim2_source_hashes. Declaraciones borradas de ps2_dummy.h/sub1.h.
+- Ojo: la profundidad/alfa del OT siguen modeladas en pc_renderer (pcRendererSetDepthMode etc. no se tocan).
+
+## 0.9.197 - fix de 0.9.196: Ps2BitCount borrada por error
+- Mi script de borrado de Ps2DrawOTagSub buscaba "\n}\n" pero su cierre era "} " (espacio final), asi que arrastro Ps2BitCount (usada por ps2_NaSprite.c). El CI lo detecto: "unresolved symbol Ps2BitCount". Restaurada. Comprobado comparando todas las definiciones de funciones antes/despues (solo faltan las huerfanas previstas). Leccion: los borrados por script deben comprobar el conjunto de definiciones, no solo llaves.
+
+## 0.9.198 - G4 paso 6: cluster de carga TIM2/VRAM sin llamadores (-~540 lineas)
+- Borrados (sin llamadores en src/include/pc): Send_Tim2_dataEx, Send_Tim2_dataExClutOnly, Set_GsTex, Clut_Load_Func, P32_Image_Load, Tim2_Image_Load, LoadToVram, Tim2CalcBufWidth, ClearVram (ps2_loadtim2.c); Ps2BindTextureState, PS2_swap (ps2_dummy.c); prototipos en headers. Send_1024_Clut_data queda solo con pcTextureUploadVramClut (el bucle DMA/GIF era inerte: loadImage/D2_SyncTag/SyncPath son no-ops). clear_buff (sin usos) fuera.
+- Herramienta nueva: pc/tools/remove_funcs.py (borrado de funciones con emparejado de llaves; evita el fallo de 0.9.196).
+- Comprobado: conjunto de definiciones antes/despues = solo las previstas; llaves/parentesis 0/0.
+
+## 0.9.199 - fix de 0.9.198: Ps2PxlconvCheck restaurada
+- El borrado de 0.9.198 se llevo Ps2PxlconvCheck (la llama Ps2TexLoad en ps2_dummy.c). Detectado con la comprobacion global de definiciones (src + pc/src, 58856c94 vs HEAD): ahora solo faltan las 20 funciones huerfanas previstas. El script remove_funcs.py se uso con nombres exactos; la causa mas probable es el `#pragma divbyzerocheck on/off` entre funciones; revisar antes de usarlo de nuevo.
+
+## 0.9.200 - G4: Ps2AddPrim colapsada en Ps2AddPrim2D (el parametro clip_3d_on siempre era 0)
+- El unico llamador era el envoltorio Ps2AddPrim2D con clip_3d_on=0, asi que la ruta 2D nativa (que termina en `return`) era la unica que se ejecutaba. Ps2AddPrim2D es ahora la funcion real; se borra el resto del cuerpo (~130 lineas: paquete GIF/REGLIST, clip_3d_on!=0, llamada a Ps2AddOT) y las variables locales que solo usaba. Header: se quita Ps2AddPrim.
+- Sin cambio de comportamiento: se quitan condiciones constantes (clip_3d_on == 0 -> bloque directo). Comprobacion: check_defs.py (solo desaparece Ps2AddPrim), llaves 0/0.
+
+## 0.9.201 - G4: se retira el OT antiguo (Ps2AddOT y estructuras)
+- Ps2AddOT (94 lineas) ya no tenia llamadores tras 0.9.200. Se borran Ps2AddOT, Ps2_OT, Ps2_ot_list(_no), Ps2_PP, Ps2_tp_tag y los tipos PS2_OT_LIST/PS2_OT/PS2_TP_TAG. Ps2ClearOT queda como funcion vacia (17 llamadores del juego; se podran quitar luego).
+
+## 0.9.202 - G4 paso 3: ecuacion de mezcla tipada (PcBlendEquation)
+- pcRendererSetGsAlpha/SetGsAlpha2(uint64_t) -> pcRendererSetBlend/SetBlend2(const PcBlendEquation*) con enums PC_BLEND_CS/CD/ZERO y PC_BLEND_AS/AD/FIX. gs_alpha_decode -> blend_decode (mismo cuerpo, campos en vez de bits). La tabla alpha_tbl de njColorBlendingModeSys y las llamadas de sombra usan structs; el centinela 0xFFFFFFFF es PC_BLEND_NONE (a=0xFF).
+- Validacion: pc/tools/test_blend_equation.c compara el decodificador viejo (registro) con el nuevo (struct) en los 65536 casos A/B/C/D x FIX: 0 diferencias; la tabla de 156 entradas convertida coincide con los valores originales (script).
+
+## 0.9.203 - G4 paso 1a: constantes PRIM con nombre (pc/include/pc_prim.h)
+- PC_PRIM_TME/FGE/ABE/FST y PC_PRIM_TOPOLOGY(prim) + enum de topologias sustituyen 59 literales (0x8000000000000, 0x20000000000000, 0x80000000000000, (prim>>47)&7) y las 4 mascaras SCE_GIF_SET_TAG(...PRIM ABE...) en ps2_dummy.c, ps2_NaDraw*.c, ps2_NaGraphics3D.c, ps2_NinjaCnk.c. Sustitucion mecanica, mismos valores: comprobado revirtiendo la sustitucion y comparando con el original (0 diferencias aparte de las 4 mascaras, equivalentes: SET_PRIM(...,abe=1) en el campo PRIM del tag = bit 53).
+- Pendiente del paso 1: los productores (macros SCE_GIF_SET_TAG/SCE_GS_SET_PRIM en ps2_NaSprite.c y ps2_NinjaCnk.c) aun codifican el descriptor con macros GIF; migrarlos a PC_PRIM_* requiere un harness de los 2048 valores.
+
+## 0.9.204 - G4 paso 1b: los productores PRIM usan pc_prim.h
+- ps2_NaSprite.c (2 expresiones) y ps2_NinjaCnk.c (Ps2AddPrim3DMod + 10 en njCnkCsUvh/Uvn) dejan de usar SCE_GIF_SET_TAG/SCE_GIF_PRIM/SCE_GS_SET_PRIM; ahora PC_PRIM_SET_TOPOLOGY(...) | PC_PRIM_*. Nuevas constantes IIP/AA1/CTXT/FIX para conservar bit a bit el valor.
+- Validacion: pc/tools/test_prim_desc.c (gcc -I pc/include): los 2048 valores del campo PRIM reconstruidos y leidos con las constantes nuevas = macros GS originales, y las 6 expresiones de los productores iguales a las originales: 2048 casos, 0 fallos.
+- Queda en el juego un uso de SCE_GS_SET_PRIM: ps2_MovieFunc.c:347 (paquete real de transferencia de video, clase A, aparte).
+
+## 0.9.205 - G4: PS2_GS_SAVE reducido a los campos que se usan
+- Ps2InitPS2_GS_SAVE no tenia llamadores (solo definicion y prototipo): borrada. La estructura PS2_GS_SAVE pierde SC_TAG/GIF_TAG/TEX0/TEX1/CLAMP/TEST/FOGCOL/ALPHA/FBA/SCISSOR (+tags) que solo se escribian ahi; quedan mode_bk[2], set_last y dc_alpha (njColorBlendingModeSys/njSetBlendingMode).
+
+## 0.9.206 - fix de 0.9.205: quedaba una llamada a Ps2InitPS2_GS_SAVE en pc/src/pc_system.c
+- Mi grep de llamadores solo miraba src/include (no pc/src). check_defs.py lo detecto (REF). Se quita la llamada: Ps2_gs_save es global (cero al inicio), y la funcion solo ponia a cero esos campos. Leccion: grep de llamadores SIEMPRE incluye pc/src y pc/include.
+
+## 0.9.207 - G4: se elimina el doble buffer GS (Db)
+- Db (sceGsDBuffDc) solo se escribia: njSetBackColor (clear0/1.rgbaq; el color real ya iba a pcRendererSetClearColor) y njAdjustDisplay (DISPLAY.DX/DY, sin efecto en PC). Se borran la variable, su extern y las escrituras; njAdjustDisplay queda con (void) y comentario. El tipo sceGsDBuffDc de libgraph.h queda sin uso (se borra con el resto de libgraph.h).
+- grep de llamadores incluyendo pc/src y pc/include; check_defs.py sin desapariciones inesperadas.
+
+## 0.9.208 - fix de 0.9.204: `unsigned long long` no compila en los archivos del juego
+- pc_prefix.h redefine `long` (long -> __int64), asi que `unsigned long long` da C2632 en MSVC dentro de src/ps2. PC_PRIM_SET_TOPOLOGY usa uint64_t. Los literales ULL son validos (sufijo, no tipo). Regla: en codigo incluido por archivos del juego, nunca escribir `long long`; usar uint64_t.
+
+## 0.9.209 - PC_PRIM_SET_TOPOLOGY sin ningun tipo
+- 0.9.208 (cast a uint64_t) podria no haber sido la compilacion que fallo, o el fallo persiste por otra via; se elimina cualquier nombre de tipo: (topologia) * 0x0000800000000000ULL. Preprocesado simulando `#define long long long`: sin tipos en la expansion.
+
+## 0.9.210 - se borran del arbol las fuentes PS2 que el PC ya reemplazaba (EXCLUDE vacio)
+- Borrados: src/ps2/veronica/prog/ps2_MovieFunc.c (1510 lineas; reemplazado por pc/src/pc_movie.c + pc_mpeg.c), libadxe/adx_rnap.c y ps2_rna.c (reemplazados por pc_adx_rna.c), libadxe/htci.c y htci_sub.c (sistema de archivos del host devkit). Ya estaban excluidos de la build: el numero de archivos compilados no cambia (194 juego + 28 pc = 222). El historial git los conserva.
+- Se conserva ps2_MovieFunc.h (tipos y prototipos que usan pc_movie.c/pc_stubs.c/sfd/sg_sd/sdfunc). compile_config.json/report.json (herramientas de la decompilacion PS2) quedan sin tocar: ya no pueden reconstruir la build PS2.
+
+## 0.9.211 - se borran envios de programas VU, shims sceDma* y LoadImage (sin llamadores)
+- Ps2Vu0ProgSend/Ps2Vu1ProgSend (solo definicion + prototipo; nunca llamadas), sceDmaSend/sceDmaSync, los simbolos ps2_vu0sub0/ps2_vu1sub0/ps2_vu1sub1, sceGsSetDefLoadImage/sceGsExecLoadImage, y los tipos sceGsLoadImage y sceDmaChan. check_defs.py: 6 desapariciones esperadas, 0 referencias restantes (grep incluye pc/src y pc/include).
+- Queda por retirar: StoreImage (viva, necesita API tipada de captura), sceGsSyncV/SyncPath, macros GS de libgraph.h/types.h.
+
+## 0.9.212 - StoreImage GS sustituido por pcTextureCaptureScreen (pc/include/pc_texture.h)
+- StoreRenderTex ya no usa sceGsStoreImage/SetDefStoreImage/ExecStoreImage (3 franjas 255/255/2 con maquina de estado en pc_libgraph.c). Ahora una sola llamada pcTextureCaptureScreen(imagen): vacia transparentes, invalida fuentes, copia GPU->GPU de 512x512 (INI rtt_gpu_copy, defecto 1) y, si falla o esta a 0, lectura completa por CPU con alfa 0x80 (mismo respaldo que antes). Se borran el tipo sceGsStoreImage y la rama de captura no-render-texture (sin llamadores).
+- Cambio de comportamiento posible: la copia GPU es una sola de 512 filas en vez de 3 franjas; mismo resultado esperado. Si las texturas de render (espejos/pantallas, fondos de menu) salen mal, revertir 0.9.212. Funcion nueva comprobada sintacticamente en aislamiento (ninja.h no esta aqui).
+- Queda en pc_libgraph.c solo sceGsSyncPath + loadImage/SyncPath/D2_SyncTag.
+
+## 0.9.213 - se borra pc/src/pc_libgraph.c (SyncPath/D2_SyncTag/loadImage/sceGsSyncPath inertes)
+- Funciones vacias (ya sin StoreImage/LoadImage/DMA tras 0.9.211-212). Se quitan sus 6 llamadas (screen.c 1, sub1.c 4, ps2_sfd_mw.c 1), prototipos (ps2_loadtim2.h, libgraph.h) y el archivo entero. Build: 27 archivos pc + 194 juego (pc_libgraph.c era el 28o). Grep de llamadores (src include pc/src pc/include) limpio.
+- Quedan sceGsSyncV/sceGsSyncVCallback (en pc_kernel.c; hacen trabajo real de espera de vblank): renombrar a API neutra en el siguiente paso.
+
+## 0.9.214 - sceGsSyncV/sceGsSyncVCallback -> pcKernelWaitVblank/pcKernelSetVblankCallback
+- API neutra de vblank en pc/include/pc_kernel.h (implementacion en pc_kernel.c, mismo cuerpo). 6 llamadas renombradas (adxwrap.c 2, ps2_sfd_mw.c 2, adx_mps2.c 1 + el retorno ahora es el puntero de funcion real, sin cast a int: el valor de retorno de sceGsSyncV (paridad) no lo usaba nadie). Declaraciones PS2 borradas de libgraph.h y sce_pc.h. Grep (src include pc/src pc/include) limpio.
+
+## 0.9.215 - poda de headers GS: libgraph.h borrado, types.h/macros.h/sce_pc.h limpios
+- pc/include/libgraph.h (365 lineas: registros GS, encoders SCE_GS_SET_*, tags GIF, structs sceGs*, DBuffDc, GSL/u_long64_t) borrado entero: ningun simbolo tenia uso fuera del propio header salvo SCE_GS_MODULATE (solo en un comentario de pc_texture.c). types.h y adx_mps2.c incluian <libgraph.h> para obtener sce_pc.h; ahora incluyen <sce_pc.h> directamente.
+- types.h: 37 #define sin uso (SCE_GS_*, GS_X/Y_COORD(_MOD), GS_COORD, SCR_WIDTH/HEIGHT, WORKBASE, DMA*, UNCACHED_BASE, DISP_*), macros.h: SCE_GIF_PRIM. Se conservan SCR_WIDTH2/HEIGHT2 (los usa ps2_dummy.c).
+- sce_pc.h: D0..D4_CHCR, SCE_VIF1_SET_*, 34 SCECd* sin uso. Se conservan sceGsTex0/sceGsTex1 (campos GsTex0/GsTex1 de la cabecera TIM2: formato de datos) y las constantes SCECd usadas.
+- Comprobacion: grep -w de cada nombre en src include pc/src pc/include = 0 referencias; sce_pc.h compila solo con gcc. No se pudo compilar la cadena types.h completa aqui (falla igual sin los cambios por intrinsics con `long` redefinido).
+
+## 0.9.216 - Ps2ClearOT borrada (funcion vacia, 15 llamadas)
+- Sin OT en PC, Ps2ClearOT() no hacia nada. Se borran definicion, prototipo y las 15 llamadas (door, event, map, ps2_NaSystem, screen x2, sub1 x2, system x5, pc_system). Cada llamada era una sentencia suelta (comprobado por script: la sentencia anterior termina en ; { o }, no hay if/else sin llaves). Grep de llamadores limpio.
+
+## 0.9.217 - 21 headers EE de pega borrados; los includes apuntan a <sce_pc.h>
+- eekernel, eeregs, eestruct, eetypes, libcdvd, libdev, libdma, libipu, libmc, libmpeg, libpad, libsdr, libssyn, libvu0, csl, sdmacro, sdrcmd, sif, sifdev, sifrpc, PREFIX_PS2_DEBUG: cada uno era exactamente `#pragma once` + `#include "sce_pc.h"`. Se sustituyen las 43 lineas #include de 15 archivos por un unico `#include <sce_pc.h>` por archivo (types.h pasa de 17 includes a 1). Sin cambio de contenido efectivo: mismas declaraciones, mismo orden relativo. Grep de nombres de los headers borrados = 0 fuera de notas.
+
+## 0.9.218 - ui_uv_clamp: acotado del muestreo de piezas 2D a su rectangulo UV (experimento, por defecto 0 = sin cambio)
+- Hallazgo (ramas pc-port / reconstruction/3-UI_Fixes): el renderer GS de pc-port ya limitaba cada pieza 2D con UV enteras (FST+TME) a su propio rectangulo UV, desde medio texel dentro (gs.c: cu0/cv0/cu1/cv1 por vertice, `clamp(vUV, vClamp.xy, vClamp.zw)` en el fragmento). pc_snap_uv tambien viene de pc-port. El renderer nativo (dff3bdb5, 2026-11-08) NO tenia ese acotado; el recorte por bordes (ui_uv_crop_*) se calibro con el acotado activo, de ahi que sin el haga falta ajustar a mano.
+- Implementacion: PcNativeDrawState.uv_clamp + uv_clamp_rect[4] (texels); uniforms uUvClamp/uUvClampOn en el fragment shader; la ruta 2D de Ps2AddPrim2D calcula el rectangulo sobre los vertices ya recortados (mismo orden que en pc-port: crop -> clamp) con INI ui_uv_clamp (0 = igual que antes, 1 = activo). El rectangulo va en el estado, no en el vertice: no cambia el formato de vertice y los draws 2D con rectangulos distintos no se agrupan (decenas-cientos por frame).
+- Prueba prevista: ui_uv_clamp=1 con (a) tu INI actual y (b) ui_uv_crop_*=0 / INI en blanco, a 1x y a escala alta. Si (b) queda bien: se borran crop, afinador y rot90 (~400 lineas) y la clave.
+- Sin compilar el GLSL aqui (no hay validador); el cambio es una linea `uv=clamp(uv,uUvClamp.xy,uUvClamp.zw)`.
+
+## 0.9.219 - diagnostico UIUV (rafaga F8): UV del juego frente a pixeles de pantalla en piezas 2D
+- Prueba de 0.9.218 (ui_uv_clamp=1): no corrige el menu/inventario. A 1x el usuario necesita (0,17,-16,16) y CW (0,8,0,8) (mejor: 0,19,-16,16 y CW 3,64,12,12): no es un simple sangrado de bordes (el acotado a medio texel no lo arregla), hay un desfase de ~1 texel que el renderer GS de pc-port no tenia.
+- pcUiUvDiag: en la rafaga F8 (2 primeros frames) cada pieza 2D con FST se registra como "UIUV raw" (tal como llega) y "UIUV fix" (tras pc_snap_uv + recorte): n, textura, y por vertice (x,y en pantalla sin offset) -> (u,v en texels). Con ello se ve la relacion exacta UV/pixel para decidir la formula, en vez de afinar a ojo. Sin cambio de comportamiento.
+
+## 0.9.220 - ui_uv_gs_sample: UV evaluadas en el punto de muestreo de la GS (causa raiz del desfase de las UV 2D)
+- Datos del log UIUV (inventario, 200 piezas): TODAS las UV crudas del juego terminan en .5 (199 de 200 cambian con pc_snap_uv), y el ancho UV = ancho en pantalla (40..104 px <-> u 4.5..68.5). Es la convencion de la GS: la GS evalua UV en la coordenada entera del pixel; el juego pone UV = texel + 0.5 para caer en el centro del texel. GL evalua en el centro del pixel (i+0.5): lee medio texel adelantado (mezcla de 2 texels = borroso/sangrado), y pc_snap_uv (+0.5 hasta el entero) lo adelanta un texel entero -> de ahi el desfase de ~1 texel que el usuario compensaba con ui_uv_crop_* a mano (top -16 / bottom +16 = -1 texel) y por que dependia de la escala.
+- Correccion: uv' = uv(X-0.5, Y-0.5) = uv - 0.5*(duv/dx + duv/dy), gradiente por primitiva en pixeles del juego (de los 3 primeros vertices no degenerados; sprites: de las dos esquinas). Validado con harness sobre 3 piezas reales del log: normal (-0.5,-0.5), espejo en U (+0.5,-0.5), rot90 (-0.5,+0.5). Sirve para cualquier escala/orientacion/espejo sin perfiles (sustituye pc_snap_uv, recorte y el perfil rot90).
+- INI ui_uv_gs_sample (defecto 0 = ruta anterior; 1 = correccion, desactiva pc_snap_uv y el recorte ui_uv_crop_*). Se puede combinar con ui_uv_clamp=1 (acotado a medio texel del rectangulo ya corregido). Si queda bien a 1x y a escala alta: borrar pc_snap_uv, pc_crop_uv_edges, afinador F10, rot90 y las 8 claves ui_uv_crop_*.
+
+## 0.9.221 - log de ui_uv_gs_sample / ui_uv_clamp al primer uso (para saber con que ajustes se hizo cada captura). Sin cambio de comportamiento.
+
+## 0.9.222 - fix de compilacion de 0.9.221 (C2371 pcLog)
+- 0.9.221 anadio `extern void pcLog(...)` dentro de pcUiGsSample; en los archivos del juego pcLog ya esta declarado (pc_platform.h con otro tipo base por el `#define long`), de ahi C2371 "redefinition; different basic types". Era la misma advertencia que ya figura en el comentario de pcPrimLog ("no extern pcLog aqui"); se elimina la declaracion. Leccion: en ps2_dummy.c no redeclarar funciones de pc_platform.h.
+
+## 0.9.223 - volcado de piezas 2D y tabla de correcciones de UV (pc_uvtable)
+- Respuesta a "las UV estan mal" en menu de opciones y terminal: los 3 logs UIUV disponibles son solo del inventario (200 piezas n=4 FST), no hay datos de esas pantallas. El diagnostico de 0.9.219 solo veia FST, <=200 piezas y sin Gindex.
+- Nuevo: pc/src/pc_uvtable.c (+ pc_uvtable.h): clave de pieza = FNV-1a64(gindex, tex w/h, topologia, fst, n, x16,y16,u16,v16 crudos, antes de pantalla ancha/ajustes); volcado `recvx_uiuv.tsv` en la rafaga F8 (todas las piezas 2D texturizadas: FST/ST, sprites, n<=64, sin duplicados) y tabla `ui_uv_table.txt`. Ps2AddPrim2D: construye la pieza cruda solo si hay tabla o rafaga (pcUiUvWanted), vuelca con las UV por defecto y, si hay entrada y la pieza no fue recortada por pantalla ancha, sustituye las UV de los vertices (sprite: esquinas 0 y 2) y la acota. ui_uv_clamp tambien acota ST.
+- Herramientas: pc/tools/uiuv_common.py, uiuv_dump_to_obj.py, uiuv_obj_to_table.py; prueba pc/tools/test_uiuv_tools.py (+ test_uiuv.c): clave C = Python en 6 piezas sinteticas, OBJ sin editar -> tabla vacia, edicion de quad y sprite llega al lookup. Sin compilar ps2_dummy.c (balance llaves 0/0) ni MSVC.
+- Registro del tema: coord/UIUV.md.
+
+## 0.9.224 - fix de compilacion de 0.9.223: pc_uvtable.c con `long` nativo
+- CI: C2632 `'__int64' followed by 'long'` en pc_uvtable.c (lineas 76 y 155: `unsigned long long`). pc_prefix.h redefine `long` (long -> long long) en todo archivo salvo los de la lista NATIVE_LONG de pc/tools/common.py. pc_uvtable.c habla con el runtime de C (fopen/strtoull/%llx) y no estaba en la lista. Se anade (como pc_renderer.c y pc_texture.c). Su cabecera solo usa int/float/unsigned, asi que no afecta a los archivos del juego.
+- Regla (ya anotada en 0.9.208): en pc/src/*.c que NO estan en NATIVE_LONG no se puede escribir `long long`; si un archivo nuevo necesita tipos de 64 bits con nombre o printf %ll, anadirlo a NATIVE_LONG.
+
+## 0.9.225 - UV 2D: ui_uv_gs_sample y ui_uv_clamp por defecto, acotado a los limites de la textura
+- Datos reales (volcados F8 de inventario, OPCIONES y terminal): fuera del inventario TODO son sprites con ST; las texturas del juego se crean con GL_REPEAT (pc_renderer.c:1510) y 26 piezas llegan a u=513 en atlas de 512 (envuelven al borde opuesto; la GS hacia CLAMP).
+- ps2_dummy.c: `ui_uv_gs_sample` 0 -> 1 (justificado en UV enteras por la prueba a 1x del usuario); `ui_uv_clamp` 0 -> 1 (justificado en FST; en ST sin probar en juego); si el bbox UV se pasa del borde de la textura <=2 texels se acota a [0.5, tw-0.5].
+- NO incluye gs_sample para ST (decision tras probar) ni las 28 correcciones de uiuv_autofix: solo 2 validas (fondo de OPCIONES, 24..321 -> 320 y 0..297 -> 296), en coord/uiuv_out/ui_uv_table.validated.txt, sin instalar. Detalle y pruebas en coord/UIUV.md.
+- Sin compilar con MSVC ni probado en el juego.
+
+## 0.9.226 - UV 2D: bordes abiertos (filas E) para costuras entre piezas contiguas
+- Prueba del usuario con 0.9.225 + `ui_uv_table.txt` (2 filas validadas): la linea central de OPCIONES queda corregida. Pendiente solo en el menu de estado a escala != 1x: botones EXIT/FILE/MAP/ITEM y ~1 px de desfase entre piezas.
+- Datos: las piezas crudas de los botones son identicas a 1x y a escala alta (233/238 hashes iguales) => el fallo es de renderizado a escala. Las "copias derechas" de los marcos llevan u-1 / v-1 respecto a su gemela izquierda EN LOS DATOS DEL JUEGO (la GS tambien da ese desfase de 1 texel); no se toca.
+- Hipotesis (sin probar): el acotado por pieza (inset 0.5 texel) deja escalones duros en las costuras entre piezas del mismo arte (botones = 9 piezas); a 1x no se ve. Nuevo: filas `E <hash16> <mascara>` en `ui_uv_table.txt` (1 umin, 2 vmin, 4 umax, 8 vmax) = bordes que NO se acotan porque la pieza vecina continua exactamente el arte (mismo u/v y misma pendiente en la costura). Las genera `pc/tools/uiuv_edges.py` desde los volcados; `pc_uvtable.c` las carga (`pcUiUvEdgeMask`) y `ps2_dummy.c` las aplica en el bloque de acotado (solo si la pieza no fue recortada por pantalla ancha).
+- Sin las filas E el comportamiento es el de 0.9.225. Tabla lista: `coord/uiuv_out/ui_uv_table.edges.txt` (2 filas P validadas + 53 filas E) -> copiar junto al exe como `ui_uv_table.txt`. Probado: carga/consulta de filas E con gcc; sin compilar con MSVC ni probado en el juego.
+
+## 0.9.227 - Filtro bilineal premultiplicado en piezas 2D (ui_premul_filter, 1 por defecto)
+- Causa probable de los botones "mal" a escala alta (el usuario: GC/DC usan las mismas texturas; las combinaciones gs_sample x clamp y la tabla labels_trim no cambian nada; las piezas llevan MASCARA ALPHA, cuerpo = marco con interior alfa 0, rotulo = texto por mascara): GL filtra RGB y alfa por separado (no premultiplicado). Junto a un texel alfa 0 con RGB negro la linea clara cae como (1-t)^2 en vez de (1-t) => linea debil / halo oscuro al ampliar. A 1x (centro de texel) no se ve.
+- Cambio: `uUiPremul` en el fragment shader (solo piezas 2D con textura que usa alfa): 4 `texelFetch` ponderados por alfa y des-premultiplicado; en el centro de un texel el resultado es identico al de `texture()` (1x intacto). Campo `ui_premul_filter` en `PcNativeDrawState`; INI `ui_premul_filter=0` lo desactiva.
+- NO verificado: el GLSL no se ha podido compilar aqui (sin validador) ni MSVC ni juego. Los volcados JPG del atlas no llevan alfa: no sacar conclusiones de RGB.
+- 0.9.228 (prueba tras 0.9.227): el usuario ve que el filtro premultiplicado "mejora y mucho" frente a GC/DC pero queda una linea doble, "como si la mascara tuviera filtrado bilineal". HD atlas (alfa real): cuerpo = alfa 128 en el marco y 0 en el hueco (v21..34, u8..62), rotulo = alfa 128 en todo el rotulo (negro opaco + texto); el rotulo cubre 1 fila del hueco por arriba y 2 por abajo. Nuevo `ui_premul_filter=2`: ademas la MASCARA (alfa) se toma del texel mas cercano (borde duro), el color sigue premultiplicado. Defecto sigue en 1. Sin compilar GLSL/MSVC ni probar.
+- 0.9.229: el usuario confirma que `ui_premul_filter=2` arregla los botones del menu de estado a escala alta (linea doble) => pasa a ser el valor por defecto (0 = apagado, 1 = solo premultiplicado).
+- 0.9.230: la tabla de UV 2D (2 filas P validadas + 53 filas E) va INCRUSTADA en `pc_uvtable.c` (`default_rows[]`, mismo contenido que `coord/uiuv_out/ui_uv_table.edges.txt`). Un `ui_uv_table.txt` junto al exe sustituye las filas con el mismo hash y anade las demas; `ui_uv_table=0` en el INI lo desactiva todo. Ya no hace falta copiar el archivo. Probado con gcc: 2 P + 53 E cargadas sin archivo; una fila externa del mismo hash sustituye a la incrustada. Sin MSVC ni juego.
+
+## 0.9.231 - Limpieza del trabajo temporal de UV 2D
+- Retirado de `ps2_dummy.c` (-540 lineas): `pc_snap_uv`, recorte por bordes (`pc_ui_uv_crop_*`, `pc_crop_uv_edges`, perfil rot90_cw), claves INI `ui_uv_crop*`, `pcUiUvDiag` (diagnostico "raw/fix") y la declaracion `pcIniSet`. Con `ui_uv_gs_sample=0` las UV quedan como llegan del juego.
+- Retirado de `pc_platform.c`/`.h`: afinador en vivo F10/F12 (`ui_uv_crop_handle_event` y `pcUiUvCrop*`), y `pc_debug_mode_enabled` (sin usos). F10/F12 ya no se reservan.
+- Retirada la herramienta `pc/tools/uiuv_autotrim.py` (redundante con autofix). Se conservan: `uiuv_common/dump_to_obj/obj_to_table/edges/analyze/autofix`, tests y `UIUV_README.md`, y el volcado de piezas (`pcUiUvCapture`, rafaga F8) para futuras tablas.
+- `pc/README.md` y `DEVELOPMENT_LOG.md` (seccion 3, tabla de claves) actualizados. check_defs.py: 23 definiciones desaparecidas, todas intencionadas, sin referencias colgantes. Balance de llaves/parentesis OK. Sin MSVC ni juego.
+
+## 2026-12-02 - Preparacion G5 (solo plan, sin cambios de codigo)
+- Escrito `coord/PLAN_G5_CAPAS.md` y entrada en `coord/TASKS.md`. HEAD `7d60eb98` (0.9.231), sin cambios en src/pc/include.
+- Hallazgo: G4 (base 0.9.192) esta casi consumido: PC_PRIM_*, PcBlendEquation, colas muertas y sceDma* ya hechos. Queda: GIF_REGLIST en types.h (~170 lineas), PcPrim3D->PcPrim3DMode, comentarios obsoletos, movie setImageTag, sceGsTex0/1 (opcional) y medicion de codigo inalcanzable (C4702).
+- Orden recomendado: 1 -> 3 -> 2 -> medicion -> 6 -> 4 -> 5. Un commit por paso, con autorizacion del usuario.
+
+## 0.9.232 - G5 paso 1: fuera los macros GIF_REGLIST
+- `include/ps2/veronica/prog/types.h`: eliminados `PP_NARG*`, `PP_ARG_N`, `PP_RSEQ_N`, `CAT/CAT_` y `GIF_REGLIST` + `GIF_REGLIST_1..16` (194 lineas). Verificado antes: 0 usuarios en src/pc/include. `check_defs.py HEAD`: 0 definiciones desaparecidas distintas de estas.
+- Solo preprocesador: no cambia codigo ejecutable. Si la CI da "identificador no definido" sobre alguno de estos nombres, revertir este commit.
+- Siguiente: paso 3 (comentarios obsoletos), luego paso 2 (PcPrim3DMode). Ver `coord/PLAN_G5_CAPAS.md`.
+
+## 0.9.233 - G5 paso 3: comentarios y etiqueta de log obsoletos
+- Comentarios que nombraban helpers ya retirados (`Ps2BindTextureState`, `LoadToVram`, `Ps2DrawOTagSub`, `SCE_GS_MODULATE`) ahora dicen "antiguo ... (retirado)". Etiqueta del log de perfil: `Send_Tim2_dataEx ms` -> `Upload ms` (game.c:413). Nada ejecutable cambia.
+- Siguiente: paso 2 (PcPrim3D -> PcPrim3DMode con campos con nombre).
+
+## 0.9.234 - G5 paso 2: PcPrim3D -> PcPrim3DMode con constructor
+- `ps2_dummy.c`: tipo renombrado a `PcPrim3DMode`; nuevo `pcPrim3DModeMake(floating_color, shadow_mask, ot, ot_z)` y los 5 inicializadores posicionales (Ps2AddPrim3D, ...Strip, ...Prio/albinoid, ...Mod, ...ExI) lo usan con los mismos valores. Sin cambios de comportamiento; C89 (sin inicializadores designados).
+- Si la CI falla aqui: revertir este commit. Siguiente: medicion de codigo inalcanzable (C4702) y pasos 6/4/5 del plan.
+
+## 2026-12-02 - Verificacion usuario de 0.9.234
+- El usuario compilo y probo 0.9.234 (incluye pasos G5 1, 2 y 3): "todo bien aparentemente". Pasos 1-3 cerrados.
+- Pendiente del plan G5: medicion C4702, movie setImageTag (requiere prueba de intro), sceGsTex0/1 (opcional).
+
+## 0.9.235 - G5 medicion de codigo inalcanzable (sin tocar codigo del juego)
+- Nuevo `pc/tools/unreachable.py`: compila todo con `/O2 /w34702` a una carpeta temporal y escribe `build_pc/unreachable_c4702.txt` (total, por archivo, lineas). Nuevo workflow `.github/workflows/unreachable-report.yml` (manual y al subir cambios de esos dos archivos a `optimizacion`): ejecuta la herramienta, imprime las primeras 60 lineas en el log y sube el informe como artefacto `unreachable-c4702`.
+- No ejecutado localmente (sin MSVC). Cada linea del informe = inicio de un tramo inalcanzable; revisar a mano antes de borrar (G4 s.7: no mezclar con codigo vivo). Siguiente: con el informe, borrar por archivo en commits separados.
+
+## 2026-12-02 - Resultado medicion C4702 (0.9.235)
+- CI run 46879592729: 34 lineas en 7 archivos (ps2_SaveScreen.c 15, ps2_LoadScreen.c 14, 5 archivos con 1). Son stubs de memory card con `return;` inicial. Detalle y decision pendiente en `coord/PLAN_G5_CAPAS.md` s.5. El artefacto no se pudo bajar (proxy); se leyo el log con `gh run view --log`.
+
+## 0.9.236 - G5: restos sin uso (pasada de funciones sin referencias)
+- Metodo: script que cuenta apariciones de cada funcion definida en src/pc/include (sin comentarios); solo 14 sin ninguna referencia. 8 son shims del SDK en `pc_iop.c` y 2 `ADXT_Entry*` de libadxe (API de libreria): se dejan. `pcWritePng` y `pcOsLogStack` son utilidades de depuracion: se dejan.
+- Borrado (0 referencias, verificado con grep y `check_defs.py`): `pc_tim2_hash_bytes`, `PcTim2SourceFingerprint`/`pc_tim2_fingerprints`/`PC_TIM2_FINGERPRINT_SLOTS`, `PcPs2TextureBindCache`/`pc_ps2_texture_bind_cache` (solo se ponian a cero) en `ps2_dummy.c`, y `pcTextureReleaseRenderTargets` en `pc_texture.c`. `Ps2PcTextureSourceCacheReset` conserva el reset real de `Ps2_tex_cache_*`.
+- Usuario decidio dejar los cuerpos tras `return;` de las pantallas de memory card (documentacion del original).
+- Siguiente (opcional): movie `setImageTag` (requiere prueba de video) y `sceGsTex0/1`.
+
+## 2026-12-02 - Cierre G5
+- Usuario: dejar `setImageTag`/`test_tag` y `sceGsTex0/1` (no afectan ni son mala practica). Registrado en `coord/PLAN_G5_CAPAS.md` s.6. G5 cerrado; sin pendientes de codigo.
+
+## 2026-12-02 - Plan de framerate preparado (sin cambios de codigo)
+- `coord/PLAN_FPS.md`: la logica es 30 Hz y la presentacion tambien (un SwapWindow por `Ps2SwapDBuff`); CPU en hilo unico es el limite en escenas pesadas. 120-240 solo por interpolacion en GPU de listas de dibujo (A/B + `mix` en vertex shader), logica a 30 Hz. Fases F0..F5, todo opt-in. Siguiente: F0 medicion; esperar datos del usuario (Hz monitor, VRR).
+
+## 2026-12-02 - Datos de monitor para el plan FPS
+- Usuario: monitor 60 Hz sin VRR. Objetivo practico 60 fps (1 intermedio). Latencia extra a 60 fps ~16.7 ms (no 33). Registrado en `coord/PLAN_FPS.md` s.5.
+- Usuario: ninguna escena lenta, solo la cadencia de 30 fps. F0 reducido a confirmar margen y medir coste de captura/replay (`coord/PLAN_FPS.md` s.5). Plan FPS listo; no se ha tocado codigo.
+
+## 2026-12-05 - Merge zfight y milestone 0.9.238
+- Usuario valido 0.9.238 (`model_precise=1`). `optimizacion-zfight` incluia un commit del usuario (e2311388, offsets de texel de glifos a 0; tambien toco la rama `#else` no-PC de ps2_NaDraw2D.c). Merge --no-ff a `optimizacion` = cc5792df; `milestone/0.9.238` en cc5792df. Diff neto del merge: 4 archivos (PLAN_ZFIGHT, version.h, pc_renderer.c, ps2_NaDraw2D.c); los experimentos de la rama quedan solo en el historial.
+- Pendientes nuevos del usuario (capturas PC/DC/PS2): niebla en rango limitado, brillo del grid del mapa PRISON 1F, puntos blancos en bordes. Ver coord/PROGRESS.md. Sin cambios de codigo todavia.
+

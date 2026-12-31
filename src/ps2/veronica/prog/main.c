@@ -2,8 +2,7 @@
 //#include <string.h>
 
 // EE library
-#include <PREFIX_PS2_DEBUG.h>
-#include <eeregs.h>
+#include <sce_pc.h>
 
 #include "../../../ps2/veronica/prog/override_katana.h"
 // KATANA library
@@ -28,8 +27,6 @@
 #include "../../../ps2/veronica/prog/sdfunc.h"
 #include "../../../ps2/veronica/prog/sync.h"
 #include "../../../ps2/veronica/prog/system.h"
-
-#include "../../../../pc/src/pc_os.h"
 
 typedef void(*bhSysTaskJumpTab_proc)();
 
@@ -89,7 +86,6 @@ bhSysTaskJumpTab_proc bhSysTaskJumpTab[23] =
 // 100% matching!
 void njUserInit(void)
 {
-    pcOsStartupLog("njUserInit: entered");
     switch (syCblCheck())
     {              
     case 1:
@@ -124,39 +120,39 @@ void njUserInit(void)
     
     hws->vtx_total = bhCalcVtxBuffer(327680, 32768, 0xFFF70000); 
     
-    pcOsStartupLog("njUserInit: before InitFirstSofdec");
     InitFirstSofdec();
-    pcOsStartupLog("njUserInit: after InitFirstSofdec");
 
     njSetBorderColor(0x00000000);
     
-    pcOsStartupLog("njUserInit: before sbInitSystem");
     sbInitSystem(hws->mode, hws->frame, hws->count);
-    pcOsStartupLog("njUserInit: after sbInitSystem");
 
-    pdSetMode(0); 
+    pdSetMode(0);
     
-    npSetMemory((unsigned char*)sys, sizeof(SYS_WORK), 0); 
+    npSetMemory((unsigned char*)sys, sizeof(SYS_WORK), 0);
     
     sys->ss_flg = 0x30000; 
    
-    freemem = syMalloc(12845056); 
+    freemem = syMalloc(12845056);
+    if (freemem == NULL)
+    {
+        return;
+    } 
     
     njpmemp = freemem + (12255232 - hws->vtx_total); 
     
     Ps2_PXLCONV = njpmemp + 4294639616;
     
     vwbmemp = freemem + (12517376 - hws->vtx_total); 
-    vebmemp = freemem + (12845056 - hws->vtx_total); 
+    vebmemp = freemem + (12845056 - hws->vtx_total);
     
     njInitTextureBuffer((signed char*)vwbmemp, 327680);
     
-    njSetVertexBuffer((unsigned int*)vebmemp, hws->vtx_total); 
+    njSetVertexBuffer((unsigned int*)vebmemp, hws->vtx_total);
 
     njInitVertexBuffer(hws->vtx_opq_a, hws->vtx_opq_b, hws->vtx_trs_a, hws->vtx_trs_b, hws->vtx_punch);
-    njInit3D((NJS_VERTEX_BUF*)vwbmemp, 8192); 
+    njInit3D((NJS_VERTEX_BUF*)vwbmemp, 8192);
     njInitMatrix((NJS_MATRIX*)&mbuf, 128, 0);
-    njInitPrint(NULL, 0, 0); 
+    njInitPrint(NULL, 0, 0);
     
     njPolygonCullingMode(0);
     
@@ -164,15 +160,13 @@ void njUserInit(void)
     
     njInitView(&view);
     
-    njSetView(&view); 
+    njSetView(&view);
     
     njGetMatrix(&crmat); 
     
-    npPlusInit(); 
+    npPlusInit();
     
-    pcOsStartupLog("njUserInit: before njInitTexture");
     njInitTexture(tbuf, 256);
-    pcOsStartupLog("njUserInit: after njInitTexture");
 
     njSetPaletteMode(2); 
     
@@ -189,12 +183,8 @@ void njUserInit(void)
 
     BupInit(); 
   
-    pcOsStartupLog("njUserInit: before InitSoundProgram");
     InitSoundProgram(0);
-    pcOsStartupLog("njUserInit: after InitSoundProgram");
-    pcOsStartupLog("njUserInit: before Init_Expand");
     Init_Expand();
-    pcOsStartupLog("njUserInit: completed");
 }
 
 // 100% matching!

@@ -45,8 +45,14 @@ unsigned int InitGdSystem()
     unsigned int i;
     int GdErrorCode;
 
-    pDirWork = syMalloc(5484); 
+    pDirWork = syMalloc(5484);
+
     pDirTbl = syMalloc((MaxDirectoryEntry * 44) + 16);
+
+    if ((pDirWork == NULL) || (pDirTbl == NULL))
+    {
+        return 1;
+    }
 
     RequestReadFlag = 0; 
     RequestReadBufferFlag = 0; 
@@ -56,7 +62,7 @@ unsigned int InitGdSystem()
 
     for (i = 0; i < 128; i++) 
     { 
-        GdErrorCode = gdFsInit(14, (void*)pDirWork, MaxDirectoryEntry, pDirTbl); 
+        GdErrorCode = gdFsInit(14, (void*)pDirWork, MaxDirectoryEntry, pDirTbl);
 
         if ((GdErrorCode == -23) || (GdErrorCode == -33)) 
         {
@@ -67,10 +73,10 @@ unsigned int InitGdSystem()
         {
             GdDirRec = gdFsCreateDirhn((void*)pDirTbl, MaxDirectoryEntry);
             
-            gdFsLoadDir("\\", GdDirRec); 
+            gdFsLoadDir("\\", GdDirRec);
             gdFsSetDir(GdDirRec);
 
-            gdFsEntryErrFuncAll((GDFS_ERRFUNC)CallbackGdErrorFunc, NULL); 
+            gdFsEntryErrFuncAll((GDFS_ERRFUNC)CallbackGdErrorFunc, NULL);
 
             return 0; 
         }

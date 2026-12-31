@@ -27,6 +27,7 @@ typedef struct {
     double frac;                   /* resampler phase */
     int sfreq;
     double sim_clock;              /* simulated playback without a device */
+    char label[24];                /* who opened the voice (only for the log) */
 } Voice;
 
 static Voice voices[MAX_VOICES];
@@ -71,6 +72,7 @@ static void mix_audio(float* out, int frames)
             if (was_full[v] && !full)
             {
                 starved[v]++;
+                if (pcPerfOn()) { char d[32]; snprintf(d, sizeof(d), "voice %d", v); pcPerfEvent("audio_dry", -1.0, d); }
             }
 
             was_full[v] = full;
@@ -190,6 +192,14 @@ void pcAudioInit(void)
 
     init_done = 1;
 
+    /* Audio is optional: initialise it only here, after the video/gamepad startup.
+     * A missing backend or physical output device must not abort the game. */
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
+    {
+        pcLog("audio: SDL audio subsystem unavailable (%s), sound disabled", SDL_GetError());
+        return;
+    }
+
     SDL_zero(want);
     want.freq = OUT_RATE;
     want.format = SDL_AUDIO_F32;
@@ -233,6 +243,7 @@ int pcAudioOpenVoice(void)
             voices[v].frac = 0;
             voices[v].sfreq = 0;
             voices[v].sim_clock = pcOsTime();
+            voices[v].label[0] = 0;
             voices[v].used = 1;
             break;
         }
@@ -371,6 +382,20 @@ int pcAudioQueuedSamples(int voice)
     unlock();
 
     return n;
+}
+
+/* Name the owner of a voice for the "ran dry" log lines. */
+void pcAudioSetVoiceLabel(int v, const char* label)
+{
+    if ((v >= 0) && (v < MAX_VOICES) && (label != NULL))
+    {
+        snprintf(voices[v].label, sizeof(voices[v].label), "%s", label);
+    }
+}
+
+const char* pcAudioVoiceLabel(int v)
+{
+    return ((v >= 0) && (v < MAX_VOICES) && voices[v].label[0]) ? voices[v].label : "?";
 }
 
 /* times voice v ran dry since the start (see the mixer) */

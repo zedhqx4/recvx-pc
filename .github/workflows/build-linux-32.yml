@@ -1,0 +1,263 @@
+name: Linux native Make build (i386)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - linux/build-32
+    paths:
+      - 'src/**'
+      - 'include/**'
+      - 'pc/src/**'
+      - 'pc/include/**'
+      - 'pc/tools/make_include_shim.sh'
+      - 'Makefile'
+      - '.gitmodules'
+      - '.github/workflows/build-linux-32.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-build-32-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Linux native Make / i386 (both backends)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Install toolchain and all i386 Linux development libraries
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install --yes build-essential gcc-multilib g++-multilib libc6-dev-i386 cmake curl unzip patchelf pkg-config \
+            libx11-dev:i386 libxext-dev:i386 libxrandr-dev:i386 libxcursor-dev:i386 libxi-dev:i386 \
+            libxrender-dev:i386 libxfixes-dev:i386 libxss-dev:i386 libxinerama-dev:i386 libxtst-dev:i386 \
+            libgl-dev:i386 libegl-dev:i386 libgles-dev:i386 libvulkan-dev:i386 \
+            libwayland-dev:i386 libxkbcommon-dev:i386 libdecor-0-dev:i386 wayland-protocols libwayland-bin \
+            libdrm-dev:i386 libgbm-dev:i386 \
+            libasound2-dev:i386 libpulse0:i386 libpulse-dev:amd64 libpipewire-0.3-dev:i386 libjack-jackd2-dev:i386 libsndio-dev:i386 \
+            libdbus-1-dev:i386 \
+            libudev-dev:i386 libusb-1.0-0-dev:i386 libfribidi-dev:i386 libthai-dev:i386 \
+            liburing-dev:amd64
+
+      - name: Initialize source submodules
+        run: |
+          git submodule update --init --recursive \
+            include/recvx-decomp-cri \
+            include/recvx-decomp-katana \
+            include/recvx-decomp-mwcc
+
+      - name: Build SDL3 i386 with Linux audio, video, GPU, and input backends
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDL_VERSION=3.4.18
+          ARCHIVE="$RUNNER_TEMP/SDL3-$SDL_VERSION.zip"
+          SOURCE="$RUNNER_TEMP/SDL3-source"
+          BUILD="$RUNNER_TEMP/SDL3-build"
+          curl --fail --location --retry 3 \
+            "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL3-$SDL_VERSION.zip" \
+            --output "$ARCHIVE"
+          mkdir -p "$SOURCE"
+          unzip -q "$ARCHIVE" -d "$SOURCE"
+          SDL_HEADER="$(find "$SOURCE" -type f -path '*/include/SDL3/SDL.h' -print -quit)"
+          test -n "$SDL_HEADER"
+          SDL_SOURCE="${SDL_HEADER%/include/SDL3/SDL.h}"
+          test -f "$SDL_SOURCE/CMakeLists.txt"
+
+          # Ubuntu 24.04's IBus i386 dev package pulls an unavailable GLib i386 dev helper.
+          # Keep D-Bus/Fcitx enabled, but disable IBus for the 32-bit SDL3 build.
+          # i386 .pc files first. PulseAudio's dev headers are architecture-neutral
+          # and shipped from the amd64 package; the runtime library is i386 and loaded
+          # by SDL dynamically.
+          export PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig
+          cmake -S "$SDL_SOURCE" -B "$BUILD" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS=-m32 \
+            -DCMAKE_CXX_FLAGS=-m32 \
+            -DCMAKE_EXE_LINKER_FLAGS=-m32 \
+            -DCMAKE_SHARED_LINKER_FLAGS=-m32 \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DSDL_SHARED=ON \
+            -DSDL_STATIC=OFF \
+            -DSDL_DEPS_SHARED=ON \
+            -DSDL_VIDEO=ON \
+            -DSDL_AUDIO=ON \
+            -DSDL_GPU=ON \
+            -DSDL_RENDER=ON \
+            -DSDL_CAMERA=ON \
+            -DSDL_JOYSTICK=ON \
+            -DSDL_HAPTIC=ON \
+            -DSDL_HIDAPI=ON \
+            -DSDL_POWER=ON \
+            -DSDL_SENSOR=ON \
+            -DSDL_DIALOG=ON \
+            -DSDL_TRAY=ON \
+            -DSDL_TEST_LIBRARY=OFF \
+            -DSDL_TESTS=OFF \
+            -DSDL_EXAMPLES=OFF \
+            -DSDL_INSTALL=OFF \
+            -DSDL_AVX2=OFF \
+            -DSDL_AVX512F=OFF \
+            -DSDL_OPENGL=ON \
+            -DSDL_OPENGLES=ON \
+            -DSDL_VULKAN=ON \
+            -DSDL_RENDER_VULKAN=ON \
+            -DSDL_RENDER_GPU=ON \
+            -DSDL_X11=ON \
+            -DSDL_X11_SHARED=ON \
+            -DSDL_X11_XCURSOR=ON \
+            -DSDL_X11_XDBE=ON \
+            -DSDL_X11_XINPUT=ON \
+            -DSDL_X11_XFIXES=ON \
+            -DSDL_X11_XRANDR=ON \
+            -DSDL_X11_XSCRNSAVER=ON \
+            -DSDL_X11_XSHAPE=ON \
+            -DSDL_X11_XSYNC=ON \
+            -DSDL_X11_XTEST=ON \
+            -DSDL_FRIBIDI=ON \
+            -DSDL_LIBTHAI=ON \
+            -DSDL_WAYLAND=ON \
+            -DSDL_WAYLAND_SHARED=ON \
+            -DSDL_WAYLAND_LIBDECOR=ON \
+            -DSDL_WAYLAND_LIBDECOR_SHARED=ON \
+            -DSDL_KMSDRM=ON \
+            -DSDL_KMSDRM_SHARED=ON \
+            -DSDL_OFFSCREEN=ON \
+            -DSDL_DUMMYVIDEO=ON \
+            -DSDL_ALSA=ON \
+            -DSDL_ALSA_SHARED=ON \
+            -DSDL_PULSEAUDIO=ON \
+            -DSDL_PULSEAUDIO_SHARED=ON \
+            -DSDL_PIPEWIRE=ON \
+            -DSDL_PIPEWIRE_SHARED=ON \
+            -DSDL_JACK=ON \
+            -DSDL_JACK_SHARED=ON \
+            -DSDL_SNDIO=ON \
+            -DSDL_SNDIO_SHARED=ON \
+            -DSDL_OSS=ON \
+            -DSDL_DISKAUDIO=ON \
+            -DSDL_DUMMYAUDIO=ON \
+            -DSDL_HIDAPI_JOYSTICK=ON \
+            -DSDL_HIDAPI_LIBUSB=ON \
+            -DSDL_HIDAPI_LIBUSB_SHARED=ON \
+            -DSDL_VIRTUAL_JOYSTICK=ON \
+            -DSDL_LIBUDEV=ON \
+            -DSDL_DBUS=ON \
+            -DSDL_IBUS=OFF \
+            -DSDL_LIBURING=ON
+
+          SDL_CONFIG="$(find "$BUILD" -name SDL_build_config.h -print -quit)"
+          if [[ -z "$SDL_CONFIG" ]]; then
+            echo "SDL3 generated SDL_build_config.h was not found"
+            find "$BUILD" -maxdepth 5 -type f | head -100
+            exit 1
+          fi
+
+          # Fail closed: a requested backend that silently disappeared during CMake
+          # dependency detection must not produce a misleadingly successful artifact.
+          for feature in \
+            SDL_AUDIO_DRIVER_ALSA \
+            SDL_AUDIO_DRIVER_JACK \
+            SDL_AUDIO_DRIVER_PIPEWIRE \
+            SDL_AUDIO_DRIVER_PULSEAUDIO \
+            SDL_AUDIO_DRIVER_SNDIO \
+            SDL_VIDEO_DRIVER_WAYLAND \
+            SDL_VIDEO_DRIVER_X11 \
+            SDL_VIDEO_DRIVER_KMSDRM \
+            SDL_JOYSTICK_HIDAPI \
+            SDL_LIBUSB_DYNAMIC \
+            SDL_UDEV_DYNAMIC \
+            SDL_GPU_VULKAN \
+            HAVE_DBUS_DBUS_H \
+            HAVE_LIBURING_H
+          do
+            if ! grep -Eq "^#define ${feature}([[:space:]]|$)" "$SDL_CONFIG"; then
+              echo "Required SDL3 feature was not built: ${feature}"
+              grep -E '^#define SDL_(AUDIO_DRIVER_|VIDEO_DRIVER_|JOYSTICK_HIDAPI|LIBUSB_DYNAMIC|UDEV_DYNAMIC|GPU_VULKAN)' "$SDL_CONFIG" || true
+              exit 1
+            fi
+          done
+          grep -E '^#define SDL_(AUDIO_DRIVER_|VIDEO_DRIVER_|JOYSTICK_HIDAPI|LIBUSB_DYNAMIC|UDEV_DYNAMIC|GPU_VULKAN)' "$SDL_CONFIG"
+
+          cmake --build "$BUILD" --parallel 2
+          SDL_LIBRARY="$(find "$BUILD" -name 'libSDL3.so' -print -quit)"
+          if [[ -z "$SDL_LIBRARY" ]]; then
+            echo "SDL3 shared library was not found under $BUILD"
+            find "$BUILD" -name 'libSDL3.so*' -ls
+            exit 1
+          fi
+          SDL_LIBDIR="$(dirname "$SDL_LIBRARY")"
+          readelf -h "$SDL_LIBRARY" | grep -q 'Intel 80386'
+          echo "SDL3_INCLUDE=$SDL_SOURCE/include" >> "$GITHUB_ENV"
+          echo "SDL3_LIBS=-L$SDL_LIBDIR -lSDL3" >> "$GITHUB_ENV"
+          echo "SDL3_LIBRARY=$SDL_LIBRARY" >> "$GITHUB_ENV"
+          echo "SDL3 32-bit library: $SDL_LIBRARY"
+
+      - name: Build OpenGL backend with GNU Make
+        run: make -j2 BACKEND=gl
+
+      - name: Verify OpenGL executable is i386
+        run: |
+          set -euo pipefail
+          test -x build_pc/linux/recvx
+          file build_pc/linux/recvx
+          readelf -h build_pc/linux/recvx | grep -q 'Intel 80386'
+
+      - name: Package OpenGL executable with SDL3 runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/gl
+          cp build_pc/linux/recvx dist/gl/recvx
+          cp -L "$SDL3_LIBRARY" dist/gl/libSDL3.so.0
+          patchelf --set-rpath '$ORIGIN' dist/gl/recvx
+          readelf -d dist/gl/recvx | grep -F '$ORIGIN'
+          readelf -h dist/gl/libSDL3.so.0 | grep -q 'Intel 80386'
+          ldd dist/gl/recvx
+          ! ldd dist/gl/recvx | grep -q 'not found'
+
+      - name: Upload OpenGL artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: recvx-linux-i386-gl
+          path: dist/gl/
+          if-no-files-found: error
+
+      - name: Build SDL_GPU backend with GNU Make
+        run: make -j2 BACKEND=sdlgpu
+
+      - name: Verify SDL_GPU executable is i386
+        run: |
+          set -euo pipefail
+          test -x build_pc/linux/recvx_sdlgpu
+          file build_pc/linux/recvx_sdlgpu
+          readelf -h build_pc/linux/recvx_sdlgpu | grep -q 'Intel 80386'
+
+      - name: Package SDL_GPU executable with SDL3 runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/sdlgpu
+          cp build_pc/linux/recvx_sdlgpu dist/sdlgpu/recvx_sdlgpu
+          cp -L "$SDL3_LIBRARY" dist/sdlgpu/libSDL3.so.0
+          patchelf --set-rpath '$ORIGIN' dist/sdlgpu/recvx_sdlgpu
+          readelf -d dist/sdlgpu/recvx_sdlgpu | grep -F '$ORIGIN'
+          readelf -h dist/sdlgpu/libSDL3.so.0 | grep -q 'Intel 80386'
+          ldd dist/sdlgpu/recvx_sdlgpu
+          ! ldd dist/sdlgpu/recvx_sdlgpu | grep -q 'not found'
+
+      - name: Upload SDL_GPU artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: recvx-linux-i386-sdlgpu
+          path: dist/sdlgpu/
+          if-no-files-found: error

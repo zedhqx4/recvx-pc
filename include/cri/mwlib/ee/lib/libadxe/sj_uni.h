@@ -30,14 +30,10 @@ typedef struct
 } SJUNI_OBJ;
 typedef SJUNI_OBJ *SJUNI;
 
-SJ SJUNI_Create(Sint32 mode, Sint8 *work, Sint32 wksize);
 void SJUNI_Destroy(SJ sj);
 void SJUNI_EntryErrFunc(SJ sj, SJUNI_ERRFN func, void *obj);
-void SJUNI_Error(SJUNI uni, Sint32 errcode);
 void SJUNI_Finish(void);
 void SJUNI_GetChunk(SJ sj, Sint32 id, Sint32 nbyte, SJCK *ck);
-Sint32 SJUNI_GetNumChainPool(SJ sj);
-Sint32 SJUNI_GetNumChunk(SJ sj, Sint32 id);
 Sint32 SJUNI_GetNumData(SJ sj, Sint32 id);
 const UUID* SJUNI_GetUuid(SJ sj);
 void SJUNI_Init(void);

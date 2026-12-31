@@ -1574,10 +1574,10 @@ void FlushPlate()
         ap->FlushSpeed2 = -2.0f; 
     }
 
-    ap->FontBaseColor = (unsigned int)ap->FlushCount2 + 255; 
+    ap->FontBaseColor = (unsigned int)(int)ap->FlushCount2 + 255; 
     
-    ap->FontBaseColor |= ((unsigned int)ap->FlushCount2 + 255) << 16;
-    ap->FontBaseColor |= ((unsigned int)ap->FlushCount2 + 255) << 8;
+    ap->FontBaseColor |= ((unsigned int)(int)ap->FlushCount2 + 255) << 16;
+    ap->FontBaseColor |= ((unsigned int)(int)ap->FlushCount2 + 255) << 8;
 } 
 
 // 98.31% matching
@@ -1659,7 +1659,7 @@ void DisplayGameModePlate(int Cursor, int CursorMax, float FadeRate, int Flag)
         
         if (DivTbl[i] == 1) 
         {
-            Alpha += (unsigned int)ap->FlushCount2;
+            Alpha += (unsigned int)(int)ap->FlushCount2;
             
             Alpha <<= 24;
             
@@ -1719,7 +1719,7 @@ void DisplayNewGamePlate(int Cursor, float FadeRate, int Flag)
         
         if (DivTbl[i] == 1) 
         {
-            Alpha += (unsigned int)ap->FlushCount2;
+            Alpha += (unsigned int)(int)ap->FlushCount2;
                        
             Alpha <<= 24;
             
@@ -1778,7 +1778,7 @@ void DisplayExtraGamePlate(int Cursor, float FadeRate, int Flag)
         
         if (DivTbl[i] == 1) 
         {
-            Alpha += (unsigned int)ap->FlushCount2;
+            Alpha += (unsigned int)(int)ap->FlushCount2;
                        
             Alpha <<= 24;
             
@@ -2673,8 +2673,8 @@ void DisplayOptionBg(int Level, int Flag)
 }
 
 // 99.65% matching
-/* PC: OPTION row not shown: 1 key config (recvx-config.exe sets the buttons) */
-#define PC_OPTION_HIDDEN(i) ((i) == 1)
+/* PC: retain the in-game control-preset selector. Individual key/button bindings are
+ * still configurable through recvx-config.exe. */
 
 int DisplayOptionPlateLevel0(int PortId, int Flag)
 {
@@ -2766,10 +2766,6 @@ int DisplayOptionPlateLevel0(int PortId, int Flag)
                     {
                         ap->OptIndex--;
                     }
-                    while (PC_OPTION_HIDDEN(ap->OptIndex)) /* PC: rows left out, see below */
-                    {
-                        ap->OptIndex--;
-                    }
                     
                 label:
                     CallSystemSe(0, 2);
@@ -2785,10 +2781,6 @@ int DisplayOptionPlateLevel0(int PortId, int Flag)
                         ap->OptIndex++;
                         
                         if ((ap->OptIndex == 4) && (PuruFindFlag == 0))
-                        {
-                            ap->OptIndex++;
-                        }
-                        while (PC_OPTION_HIDDEN(ap->OptIndex)) /* PC: rows left out */
                         {
                             ap->OptIndex++;
                         }
@@ -2900,34 +2892,13 @@ int DisplayOptionPlateLevel0(int PortId, int Flag)
     SetQuadPos(96.0f, 96.0f, 448.0f, 48.0f, &qp[13]);
     SetQuadUv2(0, 320.0f, 448.0f, 48.0f, 2, &qp[13]);
     
-    /* PC: the key config row (recvx-config.exe sets the buttons) is left out; the rows below
-     * it move up, with the vibration row's ON and OFF */
-    while (PC_OPTION_HIDDEN(ap->OptIndex))
-    {
-        ap->OptIndex++;
-    }
-
-    {
-        static const float up[13] = { 0, 0, 32.0f, 32.0f, 32.0f, 32.0f, 32.0f, 0, 0, 0, 0, 32.0f, 32.0f };
-
-        for (i = 0; i < 13; i++)
-        {
-            qp[i].y1 -= up[i];
-            qp[i].y2 -= up[i];
-        }
-    }
-
     for (i = 0; i < 7; i++) 
     {
-        if (PC_OPTION_HIDDEN(i))
-        {
-            continue;
-        }
         Alpha = 255;
         
         if (OptionDef[i].SelectFlag != 0) 
         {
-            Alpha += (unsigned int)ap->FlushCount2;
+            Alpha += (unsigned int)(int)ap->FlushCount2;
             
             Alpha <<= 24;
             
@@ -2968,6 +2939,18 @@ int DisplayOptionPlateLevel0(int PortId, int Flag)
         }
     }
     
+    
+    /* PC: show the selected key configuration preset on the main options menu. */
+    if (ap->OptIndex == 1)
+    {
+        AdvEasyDrawTexture(0, 0xDFFFFFFF, &Qtex[10], 0.05f, 1);
+        AdvEasyDrawTexture(0, 0xDFFFFFFF, &Qtex[11], 0.05f, 1);
+    }
+    else
+    {
+        AdvEasyDrawTexture(0, 0xDFCFCFCF, &Qtex[10], 0.05f, 1);
+        AdvEasyDrawTexture(0, 0xDFCFCFCF, &Qtex[11], 0.05f, 1);
+    }
     
     if (OptionDef[4].Item == 0) 
     {
@@ -3080,12 +3063,12 @@ int DisplayOptionPlateLevel1(int PortId, int Flag)
     SetQuadPos(224.0f, 148.0f, 32.0f, 32.0f, qp);
     SetQuadUv2(224.0f, 288.0f, 32.0f, 32.0f, 0, qp);
     
-    AdvEasyDrawTexture(0, (((unsigned int)ap->FlushCount2 + 255) << 24) | 0xFFFFFF, qp, 0.05f, 1);
+    AdvEasyDrawTexture(0, (((unsigned int)(int)ap->FlushCount2 + 255) << 24) | 0xFFFFFF, qp, 0.05f, 1);
     
     SetQuadPos(392.0f, 148.0f, 32.0f, 32.0f, qp);
     SetQuadUv2(256.0f, 288.0f, 32.0f, 32.0f, 0, qp);
     
-    AdvEasyDrawTexture(0, (((unsigned int)ap->FlushCount2 + 255) << 24) | 0xFFFFFF, qp, 0.05f, 1);
+    AdvEasyDrawTexture(0, (((unsigned int)(int)ap->FlushCount2 + 255) << 24) | 0xFFFFFF, qp, 0.05f, 1);
     
     for (i = 0; i < 3; i++) 
     {
@@ -3384,7 +3367,7 @@ int DisplayOptionPlateLevel3(int PortId, int Flag)
     SetQuadPos(32.0f, 408.0f, 576.0f, 32.0f, qp);
     SetQuadUv2(400.0f, 320.0f, 576.0f, 32.0f, 0, qp);
     
-    AdvEasyDrawTexture(0, (((unsigned int)ap->FlushCount2 + 255) << 24) | 0xBFBFBF, qp, 0.05f, 1);
+    AdvEasyDrawTexture(0, (((unsigned int)(int)ap->FlushCount2 + 255) << 24) | 0xBFBFBF, qp, 0.05f, 1);
     
     SetQuadPos(56.0f, 232.0f, 528.0f, 160.0f, qp);
     SetQuadUv2(400.0f, 0, 528.0f, 160.0f, 0, qp);

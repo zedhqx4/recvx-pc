@@ -16,3 +16,7 @@ void pcAudioQueue(int voice, const short* left, const short* right, int n, int s
 
 /* Frames queued but not yet played (in the voice's source rate). */
 int  pcAudioQueuedSamples(int voice);
+
+/* Label a voice with its owner (log only) and read it back. */
+void pcAudioSetVoiceLabel(int voice, const char* label);
+const char* pcAudioVoiceLabel(int voice);

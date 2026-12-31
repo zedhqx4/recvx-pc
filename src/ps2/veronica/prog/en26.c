@@ -1679,7 +1679,7 @@ void bhEne26_PlayerLink(BH_PWORK* epw, BH_PWORK* pl)
 	NJS_POINT3 pos;
 	NJS_POINT3 ps;
 	NJS_POINT3 pd;   
-    int mtn_no;
+    int mtn_no = 0;  /* no motion matched: first table row */
           
     NJS_POINT2_XZ* ply_pos[16] =
     {

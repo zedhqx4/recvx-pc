@@ -29,22 +29,7 @@ typedef struct
 } ADX_AMP;
 typedef ADX_AMP *ADXAMP;
 
-ADXAMP ADXAMP_Create(Sint32 maxnch, SJ *sji, SJ *sjo);
 void ADXAMP_Destroy(ADXAMP amp);
-void ADXAMP_ExecHndl(ADXAMP amp);
-void ADXAMP_ExecServer(void);
-void adxamp_extract(ADXAMP amp);
-void ADXAMP_Finish(void);
-Sint32 ADXAMP_GetExtractNumSmpl(ADXAMP amp);
-Float32 ADXAMP_GetFrmLen(ADXAMP amp);
-Float32 ADXAMP_GetFrmPrd(ADXAMP amp);
-Sint32 ADXAMP_GetSfreq(ADXAMP amp);
-Sint32 ADXAMP_GetStat(ADXAMP amp);
-void ADXAMP_Init(void);
-void ADXAMP_SetFrmLen(ADXAMP amp, Float32 len_sec);
-void ADXAMP_SetFrmPrd(ADXAMP amp, Float32 prd_sec);
 void ADXAMP_SetSfreq(ADXAMP amp, Sint32 sfreq);
-void ADXAMP_Start(ADXAMP amp);
-void ADXAMP_Stop(ADXAMP amp);
 
 #endif

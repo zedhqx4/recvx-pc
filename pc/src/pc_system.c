@@ -20,23 +20,19 @@ void _builtin_set_imask(int mask)
 void Ps2Init()
 {
     Ps2_tex_buff = &Ps2_tex_mem;
-    pcOsStartupLog("Ps2Init: before pcVideoInit");
     pcVideoInit();
-    pcOsStartupLog("Ps2Init: native renderer ready");
 
-    pcOsStartupLog("Ps2Init: before pcCdOpen");
     pcCdOpen();
-    pcOsStartupLog("Ps2Init: after pcCdOpen");
 
     Ps2SetVSyncCounter();
     Ps2InitFunc();
-    Ps2ClearOT();
+
     pcRendererSetClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+
     pcRendererSetScissor(0, 0, 0, 0, 0);
 
     /* state initialised by the original Ps2Init that the native-renderer rewrite dropped */
     Ps2InitTexCache();
-    Ps2InitPS2_GS_SAVE();
 
     njColorBlendingMode(0, 8);
     njColorBlendingMode(1, 6);
@@ -44,22 +40,6 @@ void Ps2Init()
     njUserClipping(0, NULL);
 
     _Make_SinTable();
-}
-
-void Ps2LoadModule(char* p)
-{
-}
-
-void Snd_init()
-{
-}
-
-void Cd_init()
-{
-}
-
-void Card_init()
-{
 }
 
 void PS2_jikken()
@@ -90,6 +70,39 @@ int pcGameInTitle(void)
     extern SYS_WORK* sys;
 
     return ((sys->tk_flg & ~sys->ts_flg) & (1 << 3)) != 0;
+}
+
+/* Estado de salud del jugador actual, el mismo que muestra el electrocardiograma del HUD
+ * (sub1.c): 0 Fine (hp >= 120), 1 Caution amarillo (>= 60), 2 Caution naranja (>= 30),
+ * 3 Danger, 4 Poison (stflg 0x280000, tiene prioridad). La vida maxima del juego es 160.
+ * -1 si el juego no esta en modo JUGANDO: titulo, menus de arranque, cargas entre salas y
+ * DEMO PLAY. "Jugando" = estan activas todas las tareas de juego (tk_flg 0x73DFC0, lo que pone
+ * system.c al empezar la partida), gm_flg tiene el bit 2 que pone room.c al montar la sala, y
+ * NO es una demostracion. DEMO PLAY usa el mismo tk_flg que una partida real, pero system.c
+ * (bhSysCallFirstmovie, caso 1) activa ss_flg 0x400000 y pad.c lee entonces la tabla de pad
+ * grabada (pdm_pd) en vez del mando, asi que ese bit lo distingue. Lo usa gamepad_led. */
+int pcGamePlayerHudState(void)
+{
+    extern SYS_WORK* sys;
+
+    if ((sys == NULL) || (plp == NULL) || ((sys->tk_flg & 0x73DFC0) != 0x73DFC0) || ((sys->gm_flg & 0x2) == 0) ||
+        ((sys->ss_flg & 0x400000) != 0))
+    {
+        return -1;
+    }
+    if ((plp->stflg & 0x280000) != 0)
+    {
+        return 4;
+    }
+    if (plp->hp >= 120)
+    {
+        return 0;
+    }
+    if (plp->hp >= 60)
+    {
+        return 1;
+    }
+    return (plp->hp >= 30) ? 2 : 3;
 }
 
 /* debug: nonzero while the status screen (item select task) is running */

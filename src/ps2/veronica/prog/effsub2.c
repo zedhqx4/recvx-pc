@@ -1847,7 +1847,7 @@ void bhEff_E06_Rinpun(O_WRK* op)
         0x000A1B07
     };
     int i;
-    float px, py, pz; // not from DWARF
+    float px = 0.0f, py = 0.0f, pz = 0.0f; // not from DWARF  /* centre of the particles; the original summed onto stack garbage */
     
     switch (op->mode0) 
     {                              

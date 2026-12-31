@@ -4,7 +4,6 @@
 #include "../../../ps2/veronica/prog/main.h"
 #include "pc_renderer.h"
 
-
 PS2_NJ_SAVE Ps2_nj_save_current;
 
 // 100% matching!
@@ -69,7 +68,6 @@ void 	njSetEORFunction( void (*func)(void) )
 void Ps2SwapDBuff()
 {
     Ps2DrawOTag();
-    Ps2ClearOT();
     EorFunc();
     /* The emulated EE kernel (VBLANK interrupt, ADX file-server threads, IOP) only runs when the kernel is entered.
      * Without this wait nothing else advances and every file read stays pending forever. */
@@ -102,9 +100,9 @@ int vsync_func(int cause)
 void Ps2SetVSyncCounter()
 {
     DisableIntc(2);
-    
+
     AddIntcHandler(2, vsync_func, 0);
-    
+
     EnableIntc(2);
 }
 
@@ -132,13 +130,7 @@ void	njExitSystem( void )
 // 100% matching!
 void	njSetBackColor( Uint32 col1, Uint32 col2, Uint32 col3 ) 
 {
-    unsigned long tmp; 
-
-    tmp = SCE_GS_SET_RGBAQ((col1 >> 16) & 0xFF, (col1 >> 8) & 0xFF, col1 & 0xFF, (col1 >> 24) & 0xFF, 0); 
-    
-    *(unsigned long*)UNCACHED(&Db.clear0.rgbaq) = tmp; 
-    *(unsigned long*)UNCACHED(&Db.clear1.rgbaq) = tmp; 
-    /* Db.clear0/1 era el sprite con el que la GS limpiaba el frame buffer al cambiar de buffer (PS2_swap): el color de fondo.
+    /* En la PS2 el color de fondo se guardaba en los sprites de limpieza del frame buffer (Db.clear0/1).
      * El renderer limpia el FBO al empezar cada frame con ese mismo color (el logo ADX y otras pantallas usan fondo blanco). */
     {
         float a = (float)((col1 >> 24) & 0xFF) / 128.0f;
@@ -162,192 +154,193 @@ void    njPolygonCullingMode( Int mode )
 // 99.91% matching 
 void njColorBlendingModeSys(int s_mode, int d_mode) // this function is not on this KATANA release
 { 
-    static unsigned long alpha_tbl[13][12] = 
+    #define PC_BLEND_NONE { 0xFF, 0, 0, 0, 0 }   /* combinacion de modos no soportada */
+    static const PcBlendEquation alpha_tbl[13][12] = 
     {
     	{
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
     	},
     	{
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
     	},
     	{
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0x8000000068,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		{ PC_BLEND_CS, PC_BLEND_ZERO, PC_BLEND_FIX, PC_BLEND_CD, 128 },
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
     	},
     	{
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
     	},
     	{
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
     	},
     	{
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0x1000000026,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		{ PC_BLEND_ZERO, PC_BLEND_CD, PC_BLEND_FIX, PC_BLEND_CS, 16 },
     	},
     	{
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
     	},
     	{
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
     	},
     	{
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0x44,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0x44,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0x48,
-    		0xFFFFFFFF,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		{ PC_BLEND_CS, PC_BLEND_CD, PC_BLEND_AS, PC_BLEND_CD, 0 },
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		{ PC_BLEND_CS, PC_BLEND_CD, PC_BLEND_AS, PC_BLEND_CD, 0 },
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		{ PC_BLEND_CS, PC_BLEND_ZERO, PC_BLEND_AS, PC_BLEND_CD, 0 },
+    		PC_BLEND_NONE,
     	},
     	{
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0x44,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0x48,
-    		0xFFFFFFFF,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		{ PC_BLEND_CS, PC_BLEND_CD, PC_BLEND_AS, PC_BLEND_CD, 0 },
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		{ PC_BLEND_CS, PC_BLEND_ZERO, PC_BLEND_AS, PC_BLEND_CD, 0 },
+    		PC_BLEND_NONE,
     	},
     	{
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
     	},
     	{
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0x46,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0x46,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0x46,
-    		0x0,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		{ PC_BLEND_ZERO, PC_BLEND_CD, PC_BLEND_AS, PC_BLEND_CD, 0 },
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		{ PC_BLEND_ZERO, PC_BLEND_CD, PC_BLEND_AS, PC_BLEND_CD, 0 },
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		{ PC_BLEND_ZERO, PC_BLEND_CD, PC_BLEND_AS, PC_BLEND_CD, 0 },
+    		{ PC_BLEND_CS, PC_BLEND_CS, PC_BLEND_AS, PC_BLEND_CS, 0 },
     	},
     	{
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
-    		0xFFFFFFFF,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
+    		PC_BLEND_NONE,
     	},
     };
-    unsigned long alpha_value;
+    PcBlendEquation alpha_value;
     
     Ps2_gs_save.mode_bk[0] = s_mode; 
     Ps2_gs_save.mode_bk[1] = d_mode; 
@@ -360,11 +353,11 @@ void njColorBlendingModeSys(int s_mode, int d_mode) // this function is not on t
     { 
         if (Ps2_gs_save.mode_bk[Ps2_gs_save.set_last] == 0)
         { 
-            alpha_value = 1; 
+            alpha_value.a = PC_BLEND_CD; alpha_value.b = PC_BLEND_CS; alpha_value.c = PC_BLEND_AS; alpha_value.d = PC_BLEND_CS; alpha_value.fix = 0;   /* (Cd - Cs) * As + Cs */
         }
         else
         { 
-            alpha_value = 68; 
+            alpha_value.a = PC_BLEND_CS; alpha_value.b = PC_BLEND_CD; alpha_value.c = PC_BLEND_AS; alpha_value.d = PC_BLEND_CD; alpha_value.fix = 0;   /* (Cs - Cd) * As + Cd */
         }
     } 
     else if ((Ps2_gs_save.mode_bk[0] < 2) || (Ps2_gs_save.mode_bk[1] < 2)) 
@@ -377,36 +370,15 @@ void njColorBlendingModeSys(int s_mode, int d_mode) // this function is not on t
     }
     
 
-
-    if (alpha_value == ULONG_MAX) 
+    if (alpha_value.a == 0xFF) 
     { 
         printf("CALL ISHIKAWA ! ALPHA ERROR !!!!!!! MODE %d %d", Ps2_gs_save.mode_bk[0], Ps2_gs_save.mode_bk[1]); 
         
         while (TRUE); 
     }
     
-    pcRendererSetGsAlpha((uint64_t)alpha_value);   /* mismo registro ALPHA que recibia la GS */
+    pcRendererSetBlend(&alpha_value);
     return;
-    D2_SyncTag(); 
-    
-    ((u_long*)WORKBASE)[0] = DMAend | 0x4; 
-    ((u_long*)WORKBASE)[1] = 0; 
-
-    ((u_long*)WORKBASE)[2] = SCE_GIF_SET_TAG(3, SCE_GS_TRUE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1); 
-    ((u_long*)WORKBASE)[3] = SCE_GIF_PACKED_AD; 
-    
-    ((u_long*)WORKBASE)[4] = Ps2_gs_save.ALPHA = alpha_value; 
-    ((u_long*)WORKBASE)[5] = SCE_GS_ALPHA_1; 
-    
-    ((u_long*)WORKBASE)[6] = 0; 
-    ((u_long*)WORKBASE)[7] = SCE_GS_PABE; 
-    
-    ((u_long*)WORKBASE)[8] = Ps2_gs_save.FBA = 0; 
-    ((u_long*)WORKBASE)[9] = SCE_GS_FBA_1; 
-    
-    loadImage((void*)0xF0000000); 
-    
-    SyncPath(); 
 } 
 
 // 100% matching! 
@@ -456,50 +428,6 @@ void	njUserClipping(Int mode ,NJS_POINT2 *p)
     }
     pcRendererSetScissor(0, 0, 0, 640, 480);
     return;
- 
-    unsigned long* np; // changed the original var name from the debugging symbols 
-    sceVu0FVECTOR posf;
-    sceVu0IVECTOR posi;
-
-    np = (unsigned long*)WORKBASE;
-    
-
-    D2_SyncTag(); 
-    
-    *np++ = DMAend | 0x2; 
-    *np++ = 0; 
-    
-    *np++ = SCE_GIF_SET_TAG(1, SCE_GS_TRUE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1); 
-    *np++ = SCE_GIF_PACKED_AD; 
-
-    if (mode == 2)
-    { 
-        posf[0] = p[0].x * 32.0f; 
-        posf[1] = p[0].y * 32.0f; 
-        
-        posf[2] = p[1].x * 32.0f; 
-        posf[3] = p[1].y * 32.0f; 
-        
-        sceVu0FTOI0Vector(posi, posf); 
-        
-        *np++ = Ps2_gs_save.SCISSOR = SCE_GS_SET_SCISSOR(posi[0], posi[2] + 32, posi[1], posi[3] + 32); 
-    } 
-    else if (mode == 0) 
-    { 
-        *np++ = Ps2_gs_save.SCISSOR = SCE_GS_SET_SCISSOR(0, DISP_WIDTH, 0, DISP_HEIGHT); 
-    } 
-    else
-    { 
-        printf("njUserClipping ERROR!\n"); 
-        
-        exit(0); 
-    }
-    
-    *np++ = SCE_GS_SCISSOR_1; 
-    
-    loadImage((void*)0xF0000000); 
-    
-    D2_SyncTag(); 
 }
 
 // 100% matching!
@@ -517,41 +445,17 @@ void    njSetSystemAttr(NJS_SYS_ATTR *attr)
 // 100% matching! 
 void    njChangeSystem( Int mode, Int frame, Int count )
 {
-    printf("ChangeSystem\n");
+    PC_DEBUG_PRINTF("ChangeSystem\n");
 }
 
 // 100% matching!
 void	njAdjustDisplay(Sint32 xadjust,Sint32 yadjust )
 { 
-    if (xadjust < -100) 
-    {
-        xadjust = -100;
-    }
-    
-    if (xadjust > 640) 
-    {
-        xadjust = 640; 
-    }
-    
-    if (yadjust < -15) 
-    {
-        yadjust = -15; 
-    }
-    
-    if (yadjust > 240) 
-    {
-        yadjust = 240; 
-    }
-    
-    Db.disp[0].display.DX = (xadjust * 3) + 636; 
-    Db.disp[0].display.DY = (yadjust * 2) + 32; 
-    
-    Db.disp[1].display.DX = (xadjust * 3) + 636; 
-    Db.disp[1].display.DY = (yadjust * 2) + 32; 
-    
-    FlushCache(0);
+    /* En la PS2 movia el origen de la pantalla (DISPLAY.DX/DY de la GS). El renderer nativo siempre presenta la imagen completa
+     * centrada en la ventana, asi que el ajuste de pantalla del juego no tiene efecto en PC. */
+    (void)xadjust;
+    (void)yadjust;
 }
-
 // 100% matching!
 void	njSetBorderColor(Uint32 color )
 {
