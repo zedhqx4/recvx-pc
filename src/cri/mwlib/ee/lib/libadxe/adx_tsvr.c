@@ -376,8 +376,9 @@ void adxt_stat_prep(ADXT adxt)
     npoolsmpl = ADXRNA_GetNumData(rna);
     nroomsmpl = ADXRNA_GetNumRoom(rna);
 
-    /* PC: do not open the mixer until at least 100 ms of decoded PCM is ready.
-     * ADXT_OBUF_SIZE is 8192 samples/channel, so this fits even at 48 kHz. */
+    /* PC: target 100 ms of decoded PCM before opening the mixer. Preserve the
+     * native short-stream and output-buffer-full escape paths below. The SJO holds
+     * 8192 samples/channel, so 100 ms fits even at 48 kHz. */
     prep_target = adxt->maxdecsmpl * 2;
     if (prep_target < ADXSJD_GetSfreq(sjd) / 10)
     {
