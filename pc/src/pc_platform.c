@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
+#include <SDL3/SDL_atomic.h>
 
 #ifdef _WIN32
 #include <io.h>
@@ -201,6 +203,441 @@ void pcLogFlush(void)
 
         SDL_Delay(5);
     }
+}
+
+
+/* ------------------------------------------------------------------------------------------- */
+/* Anomaly trace: the game thread only publishes small facts into a bounded SPSC queue.
+ * The consumer keeps a rolling history and opens its own file only after an anomaly.
+ * No timestamps, allocation, formatting, file I/O, mutex or wait on the producer path. */
+
+#define PC_TRACE_QUEUE_SIZE   4096
+#define PC_TRACE_QUEUE_MASK   (PC_TRACE_QUEUE_SIZE - 1)
+#define PC_TRACE_HISTORY_SIZE 8192
+#define PC_TRACE_HISTORY_MASK (PC_TRACE_HISTORY_SIZE - 1)
+#define PC_TRACE_SLOW_FRAME   0x01
+#define PC_TRACE_LATE_TEXTURE 0x02
+
+enum
+{
+    PC_TRACE_FRAME_DELIVERED = 1,
+    PC_TRACE_DOOR_BEGIN,
+    PC_TRACE_TRANSITION_BEGIN,
+    PC_TRACE_ROOM_READ_BEGIN,
+    PC_TRACE_ROOM_READY,
+    PC_TRACE_GAMEPLAY_RESUMED,
+    PC_TRACE_TEXTURE_CREATED,
+    PC_TRACE_DISC_READ
+};
+
+enum
+{
+    PC_TRACE_PHASE_BOOT = 0,
+    PC_TRACE_PHASE_TRANSITION,
+    PC_TRACE_PHASE_ROOM_READY,
+    PC_TRACE_PHASE_GAMEPLAY
+};
+
+typedef struct
+{
+    unsigned int sequence;
+    unsigned int frame;
+    int type;
+    int a, b, c, d;
+} PcTraceEvent;
+
+typedef struct
+{
+    PcTraceEvent event;
+    int phase;
+} PcTraceRecord;
+
+static PcTraceEvent trace_queue[PC_TRACE_QUEUE_SIZE];
+static PcTraceRecord trace_history[PC_TRACE_HISTORY_SIZE];
+static SDL_AtomicInt trace_head;
+static SDL_AtomicInt trace_tail;
+static SDL_AtomicInt trace_stop;
+static SDL_AtomicInt trace_dropped;
+static SDL_Thread* trace_thread;
+static char trace_path[1100];
+static unsigned int trace_frame = 1;
+static unsigned int trace_sequence;
+static int trace_producer_phase = PC_TRACE_PHASE_BOOT;
+static int trace_speed_override;
+static int trace_started;
+
+/* Consumer-only state. */
+static unsigned int trace_history_next;
+static unsigned int trace_history_count;
+static int trace_consumer_phase = PC_TRACE_PHASE_BOOT;
+static int trace_pending_reasons;
+static unsigned int trace_last_vblank;
+static int trace_consumer_have_vblank;
+static int trace_incident_active;
+static unsigned int trace_stable_frames;
+static unsigned int trace_incident_number;
+static FILE* trace_output;
+
+static void trace_emit(int type, int a, int b, int c, int d)
+{
+    int head, next, tail;
+    PcTraceEvent event;
+
+    if (!trace_started)
+        return;
+
+    head = SDL_GetAtomicInt(&trace_head);
+    next = (head + 1) & PC_TRACE_QUEUE_MASK;
+    tail = SDL_GetAtomicInt(&trace_tail);
+
+    /* Drop instead of ever blocking or overwriting unread records. */
+    if (next == tail)
+    {
+        SDL_AddAtomicInt(&trace_dropped, 1);
+        return;
+    }
+
+    event.sequence = ++trace_sequence;
+    event.frame = trace_frame;
+    event.type = type;
+    event.a = a;
+    event.b = b;
+    event.c = c;
+    event.d = d;
+
+    trace_queue[head] = event;
+    SDL_SetAtomicInt(&trace_head, next);
+}
+
+static const char* trace_phase_name(int phase)
+{
+    switch (phase)
+    {
+    case PC_TRACE_PHASE_TRANSITION: return "ROOM_TRANSITION";
+    case PC_TRACE_PHASE_ROOM_READY: return "ROOM_READY";
+    case PC_TRACE_PHASE_GAMEPLAY: return "GAMEPLAY";
+    default: return "BOOT";
+    }
+}
+
+static void trace_remember(const PcTraceEvent* event, int phase)
+{
+    PcTraceRecord* record = &trace_history[trace_history_next];
+
+    record->event = *event;
+    record->phase = phase;
+    trace_history_next = (trace_history_next + 1) & PC_TRACE_HISTORY_MASK;
+
+    if (trace_history_count < PC_TRACE_HISTORY_SIZE)
+        trace_history_count++;
+}
+
+static void trace_write_event(FILE* f, const PcTraceRecord* record)
+{
+    const PcTraceEvent* e = &record->event;
+
+    switch (e->type)
+    {
+    case PC_TRACE_FRAME_DELIVERED:
+        fprintf(f, "  frame %u delivered | vblank=%u delta=%u%s | %s\n",
+                e->frame, (unsigned int)e->a, (unsigned int)e->b,
+                e->c ? " (timing check disabled: fast-forward)" : "",
+                trace_phase_name(record->phase));
+        break;
+    case PC_TRACE_DOOR_BEGIN:
+        fprintf(f, "  DOOR_OPEN / ROOM_TRANSITION_BEGIN | target stage=%d room=%d case=%d\n",
+                e->a, e->b, e->c);
+        break;
+    case PC_TRACE_TRANSITION_BEGIN:
+        fprintf(f, "  ROOM_TRANSITION_BEGIN (room loader without a door marker) | stage=%d room=%d case=%d\n",
+                e->a, e->b, e->c);
+        break;
+    case PC_TRACE_ROOM_READ_BEGIN:
+        fprintf(f, "  ROOM_FILE_READ_BEGIN | stage=%d room=%d case=%d\n",
+                e->a, e->b, e->c);
+        break;
+    case PC_TRACE_ROOM_READY:
+        fprintf(f, "  ROOM_READY | stage=%d room=%d case=%d\n",
+                e->a, e->b, e->c);
+        break;
+    case PC_TRACE_GAMEPLAY_RESUMED:
+        fprintf(f, "  GAMEPLAY_RESUMED / player control available | stage=%d room=%d case=%d\n",
+                e->a, e->b, e->c);
+        break;
+    case PC_TRACE_TEXTURE_CREATED:
+        fprintf(f, "  TEXTURE_CREATED | Gindex=%u bank=%u size=%ux%u bytes=%u\n",
+                (unsigned int)e->a, (unsigned int)e->b,
+                (unsigned int)e->c, (unsigned int)e->d,
+                (unsigned int)((unsigned int)e->c * (unsigned int)e->d * 4u));
+        break;
+    case PC_TRACE_DISC_READ:
+        fprintf(f, "  DISC_READ | LSN=%u sectors=%u\n",
+                (unsigned int)e->a, (unsigned int)e->b);
+        break;
+    default:
+        fprintf(f, "  event %d (sequence %u)\n", e->type, e->sequence);
+        break;
+    }
+}
+
+static FILE* trace_open_output(void)
+{
+    if (trace_output == NULL)
+    {
+        trace_output = fopen(trace_path, "a");
+        if (trace_output != NULL)
+            fprintf(trace_output, "\n=== RECVX ANOMALY TRACE SESSION ===\n");
+    }
+    return trace_output;
+}
+
+static void trace_write_reasons(FILE* f, unsigned int frame, int reasons)
+{
+    if (reasons & PC_TRACE_SLOW_FRAME)
+        fprintf(f, "  ANOMALY: frame %u crossed the expected frame interval (more than 2 game VBLANKs).\n", frame);
+    if (reasons & PC_TRACE_LATE_TEXTURE)
+        fprintf(f, "  ANOMALY: a new texture was created while the player had gameplay control.\n");
+}
+
+static void trace_dump_history(unsigned int frame, int reasons)
+{
+    FILE* f = trace_open_output();
+    unsigned int count, start, i;
+    int dropped;
+
+    if (f == NULL)
+        return;
+
+    fprintf(f, "\n=== PERFORMANCE ANOMALY %u | frame %u | phase %s ===\n",
+            ++trace_incident_number, frame, trace_phase_name(trace_consumer_phase));
+    trace_write_reasons(f, frame, reasons);
+    fprintf(f, "Context: last 120 delivered frames (and task events), oldest first.\n");
+
+    count = trace_history_count;
+    start = (trace_history_next - count) & PC_TRACE_HISTORY_MASK;
+
+    for (i = 0; i < count; i++)
+    {
+        const PcTraceRecord* record = &trace_history[(start + i) & PC_TRACE_HISTORY_MASK];
+        if ((frame - record->event.frame) <= 120u)
+            trace_write_event(f, record);
+    }
+
+    dropped = SDL_GetAtomicInt(&trace_dropped);
+    fprintf(f, "Producer queue overflow drops so far: %d\n", dropped);
+    fprintf(f, "=== END ANOMALY %u ===\n", trace_incident_number);
+    fflush(f);
+}
+
+static void trace_write_current_frame(unsigned int frame, int reasons)
+{
+    FILE* f = trace_open_output();
+    unsigned int count, start, i;
+
+    if (f == NULL)
+        return;
+
+    fprintf(f, "\n--- continuing anomaly: frame %u | phase %s ---\n",
+            frame, trace_phase_name(trace_consumer_phase));
+    trace_write_reasons(f, frame, reasons);
+
+    count = trace_history_count;
+    start = (trace_history_next - count) & PC_TRACE_HISTORY_MASK;
+    for (i = 0; i < count; i++)
+    {
+        const PcTraceRecord* record = &trace_history[(start + i) & PC_TRACE_HISTORY_MASK];
+        if (record->event.frame == frame)
+            trace_write_event(f, record);
+    }
+    fflush(f);
+}
+
+static void trace_process_event(PcTraceEvent* event)
+{
+    switch (event->type)
+    {
+    case PC_TRACE_DOOR_BEGIN:
+    case PC_TRACE_TRANSITION_BEGIN:
+        trace_consumer_phase = PC_TRACE_PHASE_TRANSITION;
+        break;
+    case PC_TRACE_ROOM_READ_BEGIN:
+        if (trace_consumer_phase != PC_TRACE_PHASE_TRANSITION)
+            trace_consumer_phase = PC_TRACE_PHASE_TRANSITION;
+        break;
+    case PC_TRACE_ROOM_READY:
+        trace_consumer_phase = PC_TRACE_PHASE_ROOM_READY;
+        break;
+    case PC_TRACE_GAMEPLAY_RESUMED:
+        trace_consumer_phase = PC_TRACE_PHASE_GAMEPLAY;
+        break;
+    case PC_TRACE_TEXTURE_CREATED:
+        if (trace_consumer_phase == PC_TRACE_PHASE_GAMEPLAY)
+            trace_pending_reasons |= PC_TRACE_LATE_TEXTURE;
+        break;
+    case PC_TRACE_FRAME_DELIVERED:
+    {
+        unsigned int vblank = (unsigned int)event->a;
+        unsigned int delta = 0;
+
+        if (trace_consumer_have_vblank)
+        {
+            delta = vblank - trace_last_vblank;
+            if (!event->c && delta > 2u)
+                trace_pending_reasons |= PC_TRACE_SLOW_FRAME;
+        }
+        trace_last_vblank = vblank;
+        trace_consumer_have_vblank = 1;
+        event->b = (int)delta;
+        break;
+    }
+    default:
+        break;
+    }
+
+    trace_remember(event, trace_consumer_phase);
+
+    if (event->type == PC_TRACE_FRAME_DELIVERED)
+    {
+        if (trace_pending_reasons != 0)
+        {
+            if (!trace_incident_active)
+                trace_dump_history(event->frame, trace_pending_reasons);
+            else
+                trace_write_current_frame(event->frame, trace_pending_reasons);
+
+            trace_incident_active = 1;
+            trace_stable_frames = 0;
+            trace_pending_reasons = 0;
+        }
+        else if (trace_incident_active)
+        {
+            if (++trace_stable_frames >= 30u)
+            {
+                trace_incident_active = 0;
+                trace_stable_frames = 0;
+            }
+        }
+    }
+}
+
+static int SDLCALL trace_thread_main(void* unused)
+{
+    (void)unused;
+
+    for (;;)
+    {
+        int tail = SDL_GetAtomicInt(&trace_tail);
+        int head = SDL_GetAtomicInt(&trace_head);
+
+        if (tail != head)
+        {
+            PcTraceEvent event = trace_queue[tail];
+            SDL_SetAtomicInt(&trace_tail, (tail + 1) & PC_TRACE_QUEUE_MASK);
+            trace_process_event(&event);
+            continue;
+        }
+
+        if (SDL_GetAtomicInt(&trace_stop))
+            break;
+
+        SDL_Delay(5);
+    }
+
+    /* Preserve a final task event if shutdown happens before its frame marker. */
+    if (trace_pending_reasons != 0)
+        trace_dump_history(trace_frame, trace_pending_reasons);
+
+    if (trace_output != NULL)
+    {
+        fflush(trace_output);
+        fclose(trace_output);
+        trace_output = NULL;
+    }
+
+    return 0;
+}
+
+static void trace_shutdown(void)
+{
+    if (trace_thread != NULL)
+    {
+        SDL_SetAtomicInt(&trace_stop, 1);
+        SDL_WaitThread(trace_thread, NULL);
+        trace_thread = NULL;
+    }
+}
+
+static void trace_start(void)
+{
+    if (trace_started)
+        return;
+
+    pcPlatformExeDir(trace_path, (int)sizeof(trace_path) - 40);
+    snprintf(trace_path + strlen(trace_path), sizeof(trace_path) - strlen(trace_path),
+             "/recvx_perf_anomalies.log");
+
+    trace_speed_override = getenv("RECVX_SPEED") != NULL;
+    trace_thread = SDL_CreateThread(trace_thread_main, "recvx anomaly recorder", NULL);
+
+    if (trace_thread != NULL)
+    {
+        trace_started = 1;
+        atexit(trace_shutdown);
+    }
+}
+
+void pcDebugTraceRoomTransitionBegin(int stage, int room, int rcase)
+{
+    if (trace_producer_phase != PC_TRACE_PHASE_TRANSITION)
+    {
+        trace_emit(PC_TRACE_DOOR_BEGIN, stage, room, rcase, 0);
+        trace_producer_phase = PC_TRACE_PHASE_TRANSITION;
+    }
+}
+
+void pcDebugTraceRoomReadBegin(int stage, int room, int rcase)
+{
+    /* Initial loads and non-door warps may enter the room loader without a door animation. */
+    if (trace_producer_phase != PC_TRACE_PHASE_TRANSITION)
+    {
+        trace_emit(PC_TRACE_TRANSITION_BEGIN, stage, room, rcase, 0);
+        trace_producer_phase = PC_TRACE_PHASE_TRANSITION;
+    }
+
+    trace_emit(PC_TRACE_ROOM_READ_BEGIN, stage, room, rcase, 0);
+}
+
+void pcDebugTraceRoomReady(int stage, int room, int rcase)
+{
+    trace_emit(PC_TRACE_ROOM_READY, stage, room, rcase, 0);
+    trace_producer_phase = PC_TRACE_PHASE_ROOM_READY;
+}
+
+void pcDebugTraceGameplayResumed(int stage, int room, int rcase)
+{
+    if (trace_producer_phase != PC_TRACE_PHASE_GAMEPLAY)
+    {
+        trace_emit(PC_TRACE_GAMEPLAY_RESUMED, stage, room, rcase, 0);
+        trace_producer_phase = PC_TRACE_PHASE_GAMEPLAY;
+    }
+}
+
+void pcDebugTraceTextureCreated(unsigned int gindex, unsigned int bank,
+                                unsigned int width, unsigned int height)
+{
+    trace_emit(PC_TRACE_TEXTURE_CREATED, (int)gindex, (int)bank, (int)width, (int)height);
+}
+
+void pcDebugTraceDiscRead(unsigned int lsn, unsigned int sectors)
+{
+    trace_emit(PC_TRACE_DISC_READ, (int)lsn, (int)sectors, 0, 0);
+}
+
+void pcDebugTraceFrameDelivered(unsigned int vblank_count, int timing_ignored)
+{
+    trace_emit(PC_TRACE_FRAME_DELIVERED, (int)vblank_count, 0,
+               (timing_ignored || trace_speed_override) ? 1 : 0, 0);
+    trace_frame++;
 }
 
 /* ------------------------------------------------------------------------------------------- */
@@ -810,6 +1247,8 @@ void pcVideoInit(void)
         pcPlatformFatal("SDL_Init failed: %s", SDL_GetError());
     }
 
+    trace_start();
+
     pcLog("video: SDL video driver '%s'", SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "?");
 
     gfxWindowPrepare();
@@ -1230,6 +1669,12 @@ void pcVideoPresent(void)
         pcRendererBeginFrame();
         frame_time.swap += pcOsTime() - t0;
         perf.swap_ms = (pcOsTime() - t0) * 1000.0;
+    }
+
+    /* This marks completion only; it does not time any individual task. */
+    {
+        extern int pcFastForward;
+        pcDebugTraceFrameDelivered(pcKernelVblankCount(), pcFastForward != 0);
     }
 
     /* frame times for the periodic log line */

@@ -35,6 +35,16 @@ int pcPlatformFindFile(const char* dir, const char* ext, char* out, int size);
 void pcVideoInit(void);
 void pcVideoPresent(void);
 int  pcVideoPumpEvents(void);   /* returns 0 when the window was closed */
+
+/* Anomaly recorder: facts only; producer calls never write files or wait for the consumer. */
+void pcDebugTraceRoomTransitionBegin(int stage, int room, int rcase);
+void pcDebugTraceRoomReadBegin(int stage, int room, int rcase);
+void pcDebugTraceRoomReady(int stage, int room, int rcase);
+void pcDebugTraceGameplayResumed(int stage, int room, int rcase);
+void pcDebugTraceTextureCreated(unsigned int gindex, unsigned int bank,
+                                unsigned int width, unsigned int height);
+void pcDebugTraceDiscRead(unsigned int lsn, unsigned int sectors);
+void pcDebugTraceFrameDelivered(unsigned int vblank_count, int timing_ignored);
 float pcVideoAspect(void);      /* display aspect from recvx.ini (4:3 = 1.333) */
 float pcVideoWideScale(void);   /* (4/3) / aspect: horizontal squeeze of the 640 wide frame */
 

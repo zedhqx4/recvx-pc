@@ -17,6 +17,9 @@
 #include "../../../ps2/veronica/prog/sdfunc.h"
 #include "../../../ps2/veronica/prog/system.h"
 #include "../../../ps2/veronica/prog/main.h"
+#ifdef TARGET_PC
+#include "../../../../pc/include/pc_platform.h"
+#endif
 
 // 100% matching! 
 void bhInitRoom()
@@ -1010,6 +1013,10 @@ void bhStartDoorDemo()
         sys->stg_no = ddp->stg_no;
         sys->rom_no = ddp->rom_no;
         sys->pos_no = ddp->pos_no;
+
+#ifdef TARGET_PC
+        pcDebugTraceRoomTransitionBegin(sys->stg_no, sys->rom_no, sys->rcase);
+#endif
         
         *(int*)&sys->mn_mode0 = 2;
         

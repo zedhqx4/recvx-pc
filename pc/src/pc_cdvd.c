@@ -354,6 +354,8 @@ static DataFile* data_find(const char* path)
 
 static int read_sectors_raw(u_int lsn, u_int count, void* buf);
 
+extern void pcDebugTraceDiscRead(unsigned int lsn, unsigned int sectors);
+
 /* perf_log: lecturas de disco lentas (> 2 ms) a perf_events.txt */
 static int read_sectors(u_int lsn, u_int count, void* buf)
 {
@@ -361,10 +363,16 @@ static int read_sectors(u_int lsn, u_int count, void* buf)
     double t0;
     extern double pcOsTime(void);
 
-    if (!pcPerfOn()) return read_sectors_raw(lsn, count, buf);
+    if (!pcPerfOn())
+    {
+        ok = read_sectors_raw(lsn, count, buf);
+        if (ok) pcDebugTraceDiscRead(lsn, count);
+        return ok;
+    }
     t0 = pcOsTime();
     ok = read_sectors_raw(lsn, count, buf);
     t0 = (pcOsTime() - t0) * 1000.0;
+    if (ok) pcDebugTraceDiscRead(lsn, count);
     if (t0 > 2.0)
     {
         char d[64];

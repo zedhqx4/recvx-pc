@@ -651,6 +651,9 @@ static void debug_dump_texture(const TIM2_PICTUREHEADER_EX* ext, const TIM2_PICT
  * sampler depende de quien la cargo ultima. */
 static int native_texture_load_impl(NJS_TEXMEMLIST* addr);
 
+extern void pcDebugTraceTextureCreated(unsigned int gindex, unsigned int bank,
+                                       unsigned int width, unsigned int height);
+
 /* Texturas nuevas (fallo de cache) repartidas entre la carga de sala (entre "bytes expanded" y "free after setup") y el juego. Solo cuentas: el
  * resumen sale en el log en la siguiente carga de sala. */
 extern double pcOsTime(void);
@@ -947,6 +950,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         entry->pict_format = ph->PictFormat;
         entry->texture = texture;
         entry->last_frame = pcRendererFrameNumber();
+        pcDebugTraceTextureCreated(gindex, bank, ph->ImageWidth, ph->ImageHeight);
         if (tn0 != 0.0) { tex_ms_new += pcGameProfileNowMs() - tn0; tex_calls_new++; }
         {
             double dt = (pcOsTime() - new_t0) * 1000.0;

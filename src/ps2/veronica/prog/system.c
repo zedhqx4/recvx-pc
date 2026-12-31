@@ -35,6 +35,9 @@
 #include "../../../ps2/veronica/prog/sub1.h"
 #include "../../../ps2/veronica/prog/sync.h"
 #include "../../../ps2/veronica/prog/main.h"
+#ifdef TARGET_PC
+#include "../../../../pc/include/pc_platform.h"
+#endif
 
 //#include <string.h>
 
@@ -590,11 +593,17 @@ void bhCheckSubTask()
             extern int pcSaveAnywhereRequested(void);
             extern void pcLog(const char* fmt, ...);
 
-            if ((plp->mode0 == 1) && !(plp->flg & 0x6) && !(sys->st_flg & 0x4) && !(sys->cb_flg & 0x4) &&
-                pcSaveAnywhereRequested())
+            if ((plp->mode0 == 1) && !(plp->flg & 0x6) && !(sys->st_flg & 0x4) && !(sys->cb_flg & 0x4))
             {
-                sys->cb_flg |= 0x200000;
-                pcLog("save anywhere: opening the save screen");
+#ifdef TARGET_PC
+                /* Reuse the game's idle-player gate: status-menu eligibility means gameplay input is available. */
+                pcDebugTraceGameplayResumed(sys->stg_no, sys->rom_no, sys->rcase);
+#endif
+                if (pcSaveAnywhereRequested())
+                {
+                    sys->cb_flg |= 0x200000;
+                    pcLog("save anywhere: opening the save screen");
+                }
             }
         }
         if (((plp->flg & 0x6)) && (!(sys->cb_flg & 0x4))) 
@@ -1673,6 +1682,9 @@ void bhSysCallMonitor()
                         sys->memp = (unsigned char*)ALIGN_UP((int)sys->memp, 64); 
                         sys->rdtp = (unsigned char*)ALIGN_DOWN((int)sys->endp - sz, 64); 
                         
+#ifdef TARGET_PC
+                        pcDebugTraceRoomReadBegin(sys->stg_no, sys->rom_no, sys->rcase);
+#endif
                         RequestReadIsoFile(sys->mes, sys->rdtp);
                         
                         sys->mn_md1 = 1;
@@ -1987,6 +1999,9 @@ void bhSysCallMonitor()
                 }
                 
                 NowLoadDisp = 0;
+#ifdef TARGET_PC
+                pcDebugTraceRoomReady(sys->stg_no, sys->rom_no, sys->rcase);
+#endif
                 
                 SET_SYS_MN_MD(0, 0, 0, 0);
                 break;
