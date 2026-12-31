@@ -77,7 +77,7 @@ int pcScissorClipPlane(int mask1, int mask2, int xyzflg, float sin, int work0, i
                 c[k] = vu_f(cur.q[0][k] - cur.q[0][3] * sin);
             }
             t = fabsf(vu_div(a[xyzflg], vu_f(c[xyzflg] - a[xyzflg])));
-            /* INI scissor_color (defecto 0 = como estaba). 1 = el color y la niebla del vertice nuevo se interpolan con el parametro
+            /* INI scissor_color (defecto 1; 0 = como estaba antes de la 0.9.385). El color y la niebla del vertice nuevo se interpolan con el parametro
              * de PANTALLA (s = t*zc/zv) y no con el de espacio de vista (t). La GS interpola color y niebla linealmente en
              * pantalla: con t, el color en el vertice recortado no coincide con el del triangulo vecino sin recortar (en el
              * borde compartido el poligono da 120 y el vecino 107 en el cuarto de la bocina) y se ve un borde duro. Posicion,
@@ -86,7 +86,7 @@ int pcScissorClipPlane(int mask1, int mask2, int xyzflg, float sin, int work0, i
             {
                 static int screen_col = -1;
                 float sc = t;
-                if (screen_col < 0) screen_col = pcIniGetInt("scissor_color", 0) != 0;
+                if (screen_col < 0) screen_col = pcIniGetInt("scissor_color", 1) != 0;
                 if (screen_col && xyzflg != 2 && prev.q[1][2] > 0.0f && cur.q[1][2] > 0.0f)
                 {
                     const float zv = prev.q[1][2] + (cur.q[1][2] - prev.q[1][2]) * t;

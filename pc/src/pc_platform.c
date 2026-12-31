@@ -956,26 +956,6 @@ static Uint64 last_mouse_move;
 
 /* Prueba (rama RGB_Range): brillo, contraste y gamma de la imagen final con el teclado numerico, solo si image_adjustment_debug=1.
  * 2/3 brillo, 5/6 contraste, 8/9 gamma. Se guardan en recvx.ini. Devuelve 1 si consume el evento (no llega al juego). */
-/* Diagnostico (INI draw_step_debug=1): RePag/AvPag muestran un draw mas/menos del frame (Shift x10, Ctrl x100), Inicio los muestra todos.
- * La barra de titulo dice cual es el ultimo draw dibujado. Con la clave en 0 las teclas llegan al juego como siempre. */
-static int pc_draw_step_handle_event(const SDL_Event* ev)
-{
-    int delta = 0, reset = 0, mult = 1;
-    char notice[160];
-
-    if (!pcRendererDrawStepEnabled() || (ev->type != SDL_EVENT_KEY_DOWN && ev->type != SDL_EVENT_KEY_UP)) return 0;
-    switch (ev->key.scancode) {
-    case SDL_SCANCODE_PAGEUP:   delta =  1; break;
-    case SDL_SCANCODE_PAGEDOWN: delta = -1; break;
-    case SDL_SCANCODE_HOME:     reset = 1; break;
-    default: return 0;
-    }
-    if (ev->type == SDL_EVENT_KEY_UP) return 1;
-    if (ev->key.mod & SDL_KMOD_CTRL) mult = 100; else if (ev->key.mod & SDL_KMOD_SHIFT) mult = 10;
-    if (pcRendererDrawStep(delta * mult, reset, notice, sizeof notice)) title_notice_show(notice);
-    return 1;
-}
-
 static int pc_image_adjustment_handle_event(const SDL_Event* ev)
 {
     static int enabled = -1;
@@ -1076,7 +1056,7 @@ int pcVideoPumpEvents(void)
         }
 
         /* El ajuste de imagen tiene la primera opcion: con ambos modos activos, el 2 del teclado numerico es brillo (el 2 de la fila superior sigue siendo rango RGB). */
-        if (pc_image_adjustment_handle_event(&ev) || pc_rgb_range_handle_event(&ev) || pc_draw_step_handle_event(&ev))
+        if (pc_image_adjustment_handle_event(&ev) || pc_rgb_range_handle_event(&ev))
         {
             continue;
         }

@@ -1172,12 +1172,6 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
     unsigned int i, texture = pcRendererCurrentTexture();
     float tex_width = 1.0f, tex_height = 1.0f, zsum = 0.0f;
     unsigned int clip_hist = 0;
-    /* INI adc_filter (diagnostico, defecto 1): 1 = este filtro completo; 2 = solo la ventana x/y (sin el rango Z); 0 = sin filtro, solo valen
-     * los descartes que hace el propio juego (ulKick). Con 0 vuelve el triangulo original ademas del recortado (0.9.123). */
-    static int adc_mode = -1;
-    unsigned int adc_mask;
-    if (adc_mode < 0) { adc_mode = pcIniGetInt("adc_filter", 1); if (adc_mode < 0 || adc_mode > 2) adc_mode = 1; }
-    adc_mask = adc_mode == 1 ? 0x3Fu : adc_mode == 2 ? 0x0Fu : 0u;
     /* Sprite (topologia 6): la GS usa Z/color/niebla del SEGUNDO vertice y la Q del primero para dos esquinas; el vertex shader
      * saca Z de la Q del vertice, asi que no puede expresar eso. Ese caso sigue por la conversion de la CPU (mismo resultado). */
     const int gpu = PC_PRIM_TOPOLOGY(prim) != 6u;
@@ -1222,7 +1216,7 @@ static void pcSubmitStrip3D(unsigned long prim, const void* data, unsigned int c
             if (cy < -2047.0f) f |= 0x08;
             if (cz > 2047.0f) f |= 0x10;
             if (cz < -2047.0f) f |= 0x20;
-            clip_hist = ((clip_hist << 6) | (f & adc_mask)) & 0xFFFFFFu;
+            clip_hist = ((clip_hist << 6) | f) & 0xFFFFFFu;
             if (clip_hist & 0x3FFFFu)
                 flags |= 0x8000u;
             if (f) {   /* diagnostico: por que lados se sale el vertice (ver "tiras ADC" en la rafaga) */

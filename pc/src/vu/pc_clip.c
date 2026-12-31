@@ -173,7 +173,6 @@ void pcClipSetColorMode(int mode) { mat.mode = mode; }
 
 static float cmin(float a, float b) { return vu_f((a < b) ? a : b); }   /* MINI/MAX de la VU: max(-0,+0) = +0 */
 static float cmax(float a, float b) { return vu_f((a > b) ? a : b); }
-extern int pcIniGetInt(const char* key, int def);
 static void clamp01(float* c) { int k; for (k = 0; k < 3; k++) c[k] = cmin(c[k], 1.0f); for (k = 0; k < 3; k++) c[k] = cmax(c[k], 0.0f); }
 
 /* Las rutinas vu0GetVertexColor* de los micros 237/394 (no las vu1GetVertexColor* de pc_vu1_color.h: otro juego de
@@ -223,15 +222,7 @@ static void color_mode(int mode, float* c, const float* h18)
         for (k = 0; k < 3; k++) s[k] = vu_f(c[k] - 1.0f);
         for (k = 0; k < 3; k++) s[k] = cmin(s[k], 1.0f);
         for (k = 0; k < 3; k++) s[k] = cmax(s[k], 0.0f);
-        /* INI cnk_mode8_ambient (defecto 0 = el historial de clip h18, como estaba transcrito). 1 = suma el ambiente, igual que la ruta
-         * "Single" (pcvc_8 en pc_vu1_color.h) y que work/cnk-geometry-b13. h18 son coordenadas de clip del vertice anterior: valen casi 0
-         * en el centro de la pantalla y saturan el color hacia 1 o 0 cerca de sus bordes, que es donde aparecen los triangulos con
-         * color distinto (esquina del pasillo, borde inferior de la consola). */
-        {
-            static int use_ambient = -1;
-            if (use_ambient < 0) use_ambient = pcIniGetInt("cnk_mode8_ambient", 0) != 0;
-            for (k = 0; k < 3; k++) c[k] = vu_f(c[k] + (use_ambient ? a[k] : h18[k]));
-        }
+        for (k = 0; k < 3; k++) c[k] = vu_f(c[k] + h18[k]);
         clamp01(c);
         goto mulsum;
     case 9:
