@@ -252,6 +252,10 @@ i386 objects without linking; the default `make` target performs the final link 
 The Linux build currently produces the game executable; the Win32 `recvx-config.exe` setup UI
 has not yet been ported.
 
+## Development notes
+
+The experimental CNK geometry work on branch `work/cnk-geometry-b13` is documented in [DEVLOG.md](DEVLOG.md), including its implementation, diagnostic options, current limitations and validation status.
+
 ## How it works
 
 The upstream decompiled sources are kept as they are; every PC change is wrapped in
