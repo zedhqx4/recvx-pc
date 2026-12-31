@@ -16,6 +16,7 @@
 #include "pc_clip.h"
 #include "pc_scissor.h"
 #include "pc_tri_scissor.h"
+extern void pcScissorTint(VU1_PRIM_BUF* prim, int count);   /* ps2_Vu1Scissor2.c, INI scissor_tint */
 static struct { double total, submit; unsigned int strips, verts; } pcsp_acc[4];
 static unsigned int pcsp_count;
 static void pcStripProfRecord(int kind, double t0, double t1, double t2, unsigned int verts)
@@ -278,6 +279,7 @@ void DrawScissorPolygonOpaque(SCISSOR* scissor, unsigned long ulType)
 
     pcScissorProject(vu1ScessorBuf, sizeof(VU1_PRIM_BUF), (int)in->nodeNum, in->node, sizeof(NODE),
                      offsetof(NODE, vertex), offsetof(NODE, texUV), offsetof(NODE, color), 1);
+    pcScissorTint(vu1ScessorBuf, (int)in->nodeNum);
     ulType = (ulType & 0xFFFDFFFFFFFFFFFF) | 0x6800000000000;
     Ps2AddPrim3DEx(ulType, vu1ScessorBuf, in->nodeNum);
 }
@@ -875,6 +877,7 @@ void DrawScissorPolygonTrans1P(SCISSOR* scissor, unsigned long ulType)
 
     pcScissorProject(vu1ScessorBuf, sizeof(VU1_PRIM_BUF), (int)in->nodeNum, in->node, sizeof(NODE),
                      offsetof(NODE, vertex), offsetof(NODE, texUV), offsetof(NODE, color), 1);
+    pcScissorTint(vu1ScessorBuf, (int)in->nodeNum);
     ulType = (ulType & 0xFFFDFFFFFFFFFFFF) | 0x6800000000000;
     Ps2AddPrim3DEx1P(ulType, vu1ScessorBuf, in->nodeNum);
 }

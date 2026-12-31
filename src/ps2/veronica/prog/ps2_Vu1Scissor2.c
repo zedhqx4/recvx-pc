@@ -12,12 +12,29 @@ extern void VU0_LOAD_SCISSOR_WORKb() __attribute__((section(".vutext")));
 extern void VU0_SET_NODE_ARRAY() __attribute__((section(".vutext")));
 extern void VU0_STORE_SCISSOR_WORK() __attribute__((section(".vutext")));
 
+extern int pcIniGetInt(const char* key, int def);
+
+/* INI scissor_tint (diagnostico, defecto 0): 1 = los poligonos recortados por el scissor (los que tocan el borde de la pantalla) se
+ * pintan de magenta, para ver de un vistazo si los triangulos con color distinto son poligonos recortados. No cambia nada mas. */
+void pcScissorTint(VU1_PRIM_BUF* prim, int count)
+{
+    static int tint = -1;
+    int i;
+    if (tint < 0) tint = pcIniGetInt("scissor_tint", 0) != 0;
+    if (!tint) return;
+    for (i = 0; i < count; i++)
+    {
+        prim[i].fR = 128.0f; prim[i].fG = 0.0f; prim[i].fB = 128.0f;
+    }
+}
+
 // 98.80% matching
 void DrawScissorPolygonOpaque2(int count, unsigned long ulType)
 {
     VU1_PRIM_BUF* pPrim; 
 
     pcScissorEmit(vu1ScessorBuf, sizeof(VU1_PRIM_BUF), count);
+    pcScissorTint(vu1ScessorBuf, count);
 
     ulType = (ulType & ~0x2000000000000) | 0x6800000000000;
     

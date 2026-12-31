@@ -947,3 +947,9 @@ esto deja localizar el draw que la produce.
 - Lo que cuadra con los dos casos marcados por el usuario: ambos triangulos tocan el borde de la pantalla (esquina superior izquierda del pasillo, borde inferior de la consola), donde las coordenadas de clip son mayores y saturan el color. En el centro valen casi cero y no se nota.
 - INI `cnk_mode8_ambient` (defecto 0, comportamiento anterior): 1 = el modo 8 de la ruta Double suma el ambiente.
 - Sin probar: compila en GL y SDL_GPU; no se ha ejecutado. Si funciona, el interruptor pasa a ser el comportamiento por defecto. Lo que no se sabe es si el microcodigo original hacia esto a proposito.
+
+### 0.9.383 - scissor_tint: diagnostico para saber si los triangulos con color distinto son poligonos recortados
+- `cnk_mode8_ambient` (0.9.382) no cambio nada, asi que el modo 8 no era la causa de esos triangulos.
+- Los casos marcados por el usuario (esquina superior izquierda del pasillo, borde inferior de la consola, triangulo claro a la izquierda del cuarto de la bocina) tocan el borde de la pantalla, que es donde el juego recorta con el scissor y dibuja el poligono resultante como abanico con `IIP` forzado (`ulType = (ulType & ~bit49) | 0x6800000000000`). Hipotesis sin comprobar: el abanico recortado se sombrea distinto que la tira original.
+- INI `scissor_tint` (defecto 0): 1 = los poligonos recortados (`DrawScissorPolygonOpaque2`, `DrawScissorPolygonOpaque`, `DrawScissorPolygonTrans1P`) salen en magenta. No cambia nada mas. Si los triangulos raros salen magenta son poligonos recortados; si no, esa hipotesis queda descartada.
+- El `recvx_cnk_trace.log` de B13 recibido no sirve para esto: tiene 4000 entradas de `CoP3` (poligonos de sombra, todas con `sign_diff=0`) y ninguna de `Cs`.
