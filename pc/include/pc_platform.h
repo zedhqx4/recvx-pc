@@ -44,6 +44,7 @@ void pcDebugTraceGameplayResumed(int stage, int room, int rcase);
 void pcDebugTraceTextureCreated(unsigned int gindex, unsigned int bank,
                                 unsigned int width, unsigned int height);
 void pcDebugTraceDiscRead(unsigned int lsn, unsigned int sectors);
+void pcDebugTraceFocusPause(int paused); /* 1 when window pause begins, 0 after focus returns */
 void pcDebugTraceFrameDelivered(unsigned int vblank_count, int timing_ignored);
 float pcVideoAspect(void);      /* display aspect from recvx.ini (4:3 = 1.333) */
 float pcVideoWideScale(void);   /* (4/3) / aspect: horizontal squeeze of the 640 wide frame */

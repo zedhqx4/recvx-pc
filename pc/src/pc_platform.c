@@ -215,8 +215,10 @@ void pcLogFlush(void)
 #define PC_TRACE_QUEUE_MASK   (PC_TRACE_QUEUE_SIZE - 1)
 #define PC_TRACE_HISTORY_SIZE 8192
 #define PC_TRACE_HISTORY_MASK (PC_TRACE_HISTORY_SIZE - 1)
-#define PC_TRACE_SLOW_FRAME   0x01
-#define PC_TRACE_LATE_TEXTURE 0x02
+#define PC_TRACE_SLOW_FRAME          0x01
+#define PC_TRACE_LATE_TEXTURE        0x02
+#define PC_TRACE_FRAME_FAST_FORWARD  0x01
+#define PC_TRACE_FRAME_FOCUS_GAP     0x02
 
 enum
 {
@@ -227,7 +229,9 @@ enum
     PC_TRACE_ROOM_READY,
     PC_TRACE_GAMEPLAY_RESUMED,
     PC_TRACE_TEXTURE_CREATED,
-    PC_TRACE_DISC_READ
+    PC_TRACE_DISC_READ,
+    PC_TRACE_FOCUS_PAUSE_BEGIN,
+    PC_TRACE_FOCUS_PAUSE_END
 };
 
 enum
@@ -273,6 +277,7 @@ static int trace_consumer_phase = PC_TRACE_PHASE_BOOT;
 static int trace_pending_reasons;
 static unsigned int trace_last_vblank;
 static int trace_consumer_have_vblank;
+static int trace_ignore_next_frame;
 static int trace_incident_active;
 static unsigned int trace_stable_frames;
 static unsigned int trace_incident_number;
@@ -339,9 +344,10 @@ static void trace_write_event(FILE* f, const PcTraceRecord* record)
     switch (e->type)
     {
     case PC_TRACE_FRAME_DELIVERED:
-        fprintf(f, "  frame %u delivered | vblank=%u delta=%u%s | %s\n",
+        fprintf(f, "  frame %u delivered | vblank=%u delta=%u%s%s | %s\n",
                 e->frame, (unsigned int)e->a, (unsigned int)e->b,
-                e->c ? " (timing check disabled: fast-forward)" : "",
+                (e->c & PC_TRACE_FRAME_FAST_FORWARD) ? " (fast-forward)" : "",
+                (e->c & PC_TRACE_FRAME_FOCUS_GAP) ? " (interval includes focus pause; excluded)" : "",
                 trace_phase_name(record->phase));
         break;
     case PC_TRACE_DOOR_BEGIN:
@@ -373,6 +379,12 @@ static void trace_write_event(FILE* f, const PcTraceRecord* record)
     case PC_TRACE_DISC_READ:
         fprintf(f, "  frame %u | DISC_READ | LSN=%u sectors=%u\n",
                 e->frame, (unsigned int)e->a, (unsigned int)e->b);
+        break;
+    case PC_TRACE_FOCUS_PAUSE_BEGIN:
+        fprintf(f, "  frame %u | FOCUS_LOST / GAME_PAUSED_BY_WINDOW\n", e->frame);
+        break;
+    case PC_TRACE_FOCUS_PAUSE_END:
+        fprintf(f, "  frame %u | FOCUS_GAINED / GAME_RESUMED\n", e->frame);
         break;
     default:
         fprintf(f, "  event %d (sequence %u)\n", e->type, e->sequence);
@@ -474,15 +486,25 @@ static void trace_process_event(PcTraceEvent* event)
         if (trace_consumer_phase == PC_TRACE_PHASE_GAMEPLAY)
             trace_pending_reasons |= PC_TRACE_LATE_TEXTURE;
         break;
+    case PC_TRACE_FOCUS_PAUSE_END:
+        /* The next delivered frame spans the period during which the game was intentionally paused. */
+        trace_ignore_next_frame = 1;
+        break;
     case PC_TRACE_FRAME_DELIVERED:
     {
         unsigned int vblank = (unsigned int)event->a;
         unsigned int delta = 0;
 
+        if (trace_ignore_next_frame)
+        {
+            event->c |= PC_TRACE_FRAME_FOCUS_GAP;
+            trace_ignore_next_frame = 0;
+        }
+
         if (trace_consumer_have_vblank)
         {
             delta = vblank - trace_last_vblank;
-            if (!event->c && delta > 2u)
+            if (!(event->c & (PC_TRACE_FRAME_FAST_FORWARD | PC_TRACE_FRAME_FOCUS_GAP)) && delta > 2u)
                 trace_pending_reasons |= PC_TRACE_SLOW_FRAME;
         }
         trace_last_vblank = vblank;
@@ -633,10 +655,15 @@ void pcDebugTraceDiscRead(unsigned int lsn, unsigned int sectors)
     trace_emit(PC_TRACE_DISC_READ, (int)lsn, (int)sectors, 0, 0);
 }
 
+void pcDebugTraceFocusPause(int paused)
+{
+    trace_emit(paused ? PC_TRACE_FOCUS_PAUSE_BEGIN : PC_TRACE_FOCUS_PAUSE_END, 0, 0, 0, 0);
+}
+
 void pcDebugTraceFrameDelivered(unsigned int vblank_count, int timing_ignored)
 {
     trace_emit(PC_TRACE_FRAME_DELIVERED, (int)vblank_count, 0,
-               (timing_ignored || trace_speed_override) ? 1 : 0, 0);
+               (timing_ignored || trace_speed_override) ? PC_TRACE_FRAME_FAST_FORWARD : 0, 0);
     trace_frame++;
 }
 
@@ -1487,10 +1514,14 @@ int pcVideoPumpEvents(void)
                 track_window();
             }
 
-            if ((pc_window_event(ev.type) == PC_WINDOW_EVENT_FOCUS_LOST) && video_cfg.pause_unfocused && !scripted_run() &&
-                !pause_until_active())
+            if ((pc_window_event(ev.type) == PC_WINDOW_EVENT_FOCUS_LOST) && video_cfg.pause_unfocused && !scripted_run())
             {
-                return 0;
+                pcDebugTraceFocusPause(1);
+                if (!pause_until_active())
+                {
+                    return 0;
+                }
+                pcDebugTraceFocusPause(0);
             }
         }
 
