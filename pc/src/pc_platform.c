@@ -345,34 +345,34 @@ static void trace_write_event(FILE* f, const PcTraceRecord* record)
                 trace_phase_name(record->phase));
         break;
     case PC_TRACE_DOOR_BEGIN:
-        fprintf(f, "  DOOR_OPEN / ROOM_TRANSITION_BEGIN | target stage=%d room=%d case=%d\n",
-                e->a, e->b, e->c);
+        fprintf(f, "  frame %u | DOOR_OPEN / ROOM_TRANSITION_BEGIN | target stage=%d room=%d case=%d\n",
+                e->frame, e->a, e->b, e->c);
         break;
     case PC_TRACE_TRANSITION_BEGIN:
-        fprintf(f, "  ROOM_TRANSITION_BEGIN (room loader without a door marker) | stage=%d room=%d case=%d\n",
-                e->a, e->b, e->c);
+        fprintf(f, "  frame %u | ROOM_TRANSITION_BEGIN (room loader without a door marker) | stage=%d room=%d case=%d\n",
+                e->frame, e->a, e->b, e->c);
         break;
     case PC_TRACE_ROOM_READ_BEGIN:
-        fprintf(f, "  ROOM_FILE_READ_BEGIN | stage=%d room=%d case=%d\n",
-                e->a, e->b, e->c);
+        fprintf(f, "  frame %u | ROOM_FILE_READ_BEGIN | stage=%d room=%d case=%d\n",
+                e->frame, e->a, e->b, e->c);
         break;
     case PC_TRACE_ROOM_READY:
-        fprintf(f, "  ROOM_READY | stage=%d room=%d case=%d\n",
-                e->a, e->b, e->c);
+        fprintf(f, "  frame %u | ROOM_READY | stage=%d room=%d case=%d\n",
+                e->frame, e->a, e->b, e->c);
         break;
     case PC_TRACE_GAMEPLAY_RESUMED:
-        fprintf(f, "  GAMEPLAY_RESUMED / player control available | stage=%d room=%d case=%d\n",
-                e->a, e->b, e->c);
+        fprintf(f, "  frame %u | GAMEPLAY_RESUMED / player control available | stage=%d room=%d case=%d\n",
+                e->frame, e->a, e->b, e->c);
         break;
     case PC_TRACE_TEXTURE_CREATED:
-        fprintf(f, "  TEXTURE_CREATED | Gindex=%u bank=%u size=%ux%u bytes=%u\n",
-                (unsigned int)e->a, (unsigned int)e->b,
+        fprintf(f, "  frame %u | TEXTURE_CREATED | Gindex=%u bank=%u size=%ux%u bytes=%u\n",
+                e->frame, (unsigned int)e->a, (unsigned int)e->b,
                 (unsigned int)e->c, (unsigned int)e->d,
                 (unsigned int)((unsigned int)e->c * (unsigned int)e->d * 4u));
         break;
     case PC_TRACE_DISC_READ:
-        fprintf(f, "  DISC_READ | LSN=%u sectors=%u\n",
-                (unsigned int)e->a, (unsigned int)e->b);
+        fprintf(f, "  frame %u | DISC_READ | LSN=%u sectors=%u\n",
+                e->frame, (unsigned int)e->a, (unsigned int)e->b);
         break;
     default:
         fprintf(f, "  event %d (sequence %u)\n", e->type, e->sequence);
