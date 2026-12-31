@@ -935,3 +935,9 @@ esto deja localizar el draw que la produce.
 - El draw en el que la cuña aparece o desaparece al subir o bajar el limite es el culpable. Los indices pueden correrse unos pocos puestos entre
   frames si el juego cambia el numero de draws (en esta escena pasa de 762 a 758 entre el frame 3 y el 4).
 
+
+### 0.9.381 - cull_persp: descarte de caras traseras con perspectiva (opt-in)
+- Origen: revision de `work/cnk-geometry-b13` (ChatGPT). Su pipeline nativo de CNK (`geometry_opt=1`) corrige la geometria pero regresa tres cosas: la sombra (`njCnkCoP3` deja de usar `Ps2AddPrim3DMod` y su mezcla de contexto 2), el orden de las transparencias (el estado va a cero, sin `ot_z`, y el OT se ordena por el ultimo vertice de una tira entera) y la niebla/profundidad (la geometria usa la proyeccion generica de `screen_space=0` y el resto del juego la Z de la GS). Por eso no se integra esa rama.
+- Se trae solo su idea util: la prueba de cara trasera de las tiras "Single" por orientacion con perspectiva, `-((b-a) x (c-a)) . a` en espacio de vista, en lugar de la prueba ortografica `fNz`. Se aplica dentro de `pcNzCulled` (`ps2_Vu1Strip.c`), asi que sombras, OT, profundidad y niebla no cambian.
+- INI `cull_persp` (defecto 0, comportamiento anterior): 1 = orientacion con perspectiva; 2 = signo invertido, solo para comprobar la convencion. Si un vertice esta en o detras del plano cercano (`fVz <= 1`) se usa la regla original. Los triangulos impares de la tira se evaluan como (v1, v0, v2).
+- Sin probar: compila en GL y SDL_GPU; no se ha ejecutado. No se sabe si arregla la cuna clara de rm_3230. La convencion de signo viene de B13 y no esta verificada.

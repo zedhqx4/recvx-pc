@@ -284,20 +284,41 @@ void DrawScissorPolygonOpaque(SCISSOR* scissor, unsigned long ulType)
 
 extern int pcIniGetInt(const char* key, int def);
 
+/* Orientacion de la cara con perspectiva (idea tomada de work/cnk-geometry-b13): producto vectorial de las aristas en espacio de vista
+ * proyectado sobre la direccion real al primer vertice, -((b-a) x (c-a)) . a. Positivo = cara hacia la camara. En una tira el orden
+ * alterna: los triangulos impares se evaluan como (v1, v0, v2). */
+static float pcFaceOrientation(const VU1_STRIP_BUF* a, const VU1_STRIP_BUF* b, const VU1_STRIP_BUF* c)
+{
+    const float ax = b->fVx - a->fVx, ay = b->fVy - a->fVy, az = b->fVz - a->fVz;
+    const float bx = c->fVx - a->fVx, by = c->fVy - a->fVy, bz = c->fVz - a->fVz;
+    return -((ay * bz - az * by) * a->fVx + (az * bx - ax * bz) * a->fVy + (ax * by - ay * bx) * a->fVz);
+}
+
 /* Caras traseras de las tiras "Single": el juego descarta el triangulo si las tres normales de vertice miran hacia atras (fNz > 0, la Z de la
  * normal en espacio de vista). La prueba es ortografica: compara con el eje de la camara y no con la direccion real al vertice, asi que en
  * paredes casi paralelas al eje (se ven por la perspectiva en el borde de la pantalla) fNz queda cerca de 0 y cambia de signo con un giro
  * minimo de camara: el triangulo desaparece aunque se vea. INI nz_cull (diagnostico, defecto 1): 1 = la regla original; 0 = sin descarte
  * (las caras traseras se dibujan); 2 = solo se descarta si fNz supera nz_cull_eps_pct/100 (defecto 25), para rozantes dudosos. */
-static int pcNzCulled(const VU1_STRIP_BUF* a, const VU1_STRIP_BUF* b, const VU1_STRIP_BUF* c)
+/* INI cull_persp (defecto 0 = regla original de fNz, comportamiento sin cambios): 1 = descarte por orientacion con perspectiva;
+ * 2 = igual pero con el signo invertido (solo para comprobar la convencion). Si algun vertice esta en o detras del plano cercano
+ * (fVz <= 1) la orientacion no es fiable y se usa la regla original. odd = 1 en los triangulos impares de la tira. */
+static int pcNzCulled(const VU1_STRIP_BUF* a, const VU1_STRIP_BUF* b, const VU1_STRIP_BUF* c, int odd)
 {
     static int mode = -1;
+    static int persp = 0;
     static float thr;
     if (mode < 0)
     {
         mode = pcIniGetInt("nz_cull", 1);
         if (mode < 0 || mode > 2) mode = 1;
         thr = mode == 2 ? (float)pcIniGetInt("nz_cull_eps_pct", 25) / 100.0f : 0.0f;
+        persp = pcIniGetInt("cull_persp", 0);
+        if (persp < 0 || persp > 2) persp = 0;
+    }
+    if (persp != 0 && a->fVz > 1.0f && b->fVz > 1.0f && c->fVz > 1.0f)
+    {
+        const float o = odd ? pcFaceOrientation(b, a, c) : pcFaceOrientation(a, b, c);
+        return persp == 1 ? !(o > 0.0f) : !(o < 0.0f);
     }
     if (mode == 0) return 0;
     return thr < a->fNz && thr < b->fNz && thr < c->fNz;
@@ -398,7 +419,7 @@ void vu1DrawTriangleStripOpaqueSingle(unsigned long ulType, VU1_STRIP_BUF* pStri
         
         clipflag = _Get_ClipViewVolume2();
         
-        if (pcNzCulled(pS0, pS1, pS2))
+        if (pcNzCulled(pS0, pS1, pS2, usStripCnt & 1))
         {
             pP->ulKick = 32768;
         }
@@ -635,7 +656,7 @@ void vu1DrawTriangleStripTransSingle(unsigned long ulType, VU1_STRIP_BUF* pStrip
         
         clipflag = _Get_ClipViewVolume2();
         
-        if (pcNzCulled(pS0, pS1, pS2))
+        if (pcNzCulled(pS0, pS1, pS2, usStripCnt & 1))
         {
             pP->ulKick = 32768;
         }
