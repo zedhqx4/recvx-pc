@@ -485,10 +485,13 @@ void ADXT_SetAutoRcvr(ADXT adxt, Sint32 rmode)
 /* PC diagnostic, INI adx_diag=1: once per 30 server passes (about 0.5 s) one line per playing stream with the state of each
  * stage: status, bytes waiting in the file joint (input of the decoder), samples the decoder has produced in total and samples
  * queued in the output. Tells whether a voice that runs dry is short of file data, short of decoding, or short of both.
- * Only a starving stream is logged (output queue under 50 ms or fewer than 4 KB of file data), at most 300 lines; healthy
+ * Any stream in PREP, PLAYING or DECEND is covered (0.9.392; before it only PLAYING, and a voice that the feeder reported empty for whole seconds never showed up). Only a starving stream is logged (output queue under 50 ms or fewer than 4 KB of file data), at most 300 lines; healthy
  * streams get 10 lines in all, so a long music stream cannot use up the budget before the voice appears. */
 extern int pcIniGetInt(const char* key, int def);
 extern void pcLog(const char* fmt, ...);
+
+extern int pcAdxRnaVoice(ADXRNA rna);
+extern int pcAdxRnaPlaySw(ADXRNA rna);
 
 static void PcAdxDiag(void)
 {
@@ -507,7 +510,7 @@ static void PcAdxDiag(void)
     {
         ADXT adxt = &adxt_obj[no];
 
-        if ((adxt->used == TRUE) && (ADXT_GetStat(adxt) == ADXT_STAT_PLAYING))
+        if ((adxt->used == TRUE) && (ADXT_GetStat(adxt) >= ADXT_STAT_PREP) && (ADXT_GetStat(adxt) <= ADXT_STAT_DECEND))
         {
             int bytes = (int)SJ_GetNumData(adxt->sjf, 1);
             int queued = (int)ADXRNA_GetNumData(adxt->rna);
@@ -519,8 +522,9 @@ static void PcAdxDiag(void)
             }
             healthy += !starving;
             lines++;
-            pcLog("adx_diag: stream %d stat %d file joint %d bytes, decoded %d samples, queued in the output %d samples%s",
-                  no, (int)ADXT_GetStat(adxt), bytes, (int)ADXSJD_GetDecNumSmpl(adxt->sjd), queued, starving ? " STARVING" : "");
+            pcLog("adx_diag: stream %d stat %d voice %d playsw %d decoder %d file joint %d bytes, decoded %d samples, queued in the output %d samples%s",
+                  no, (int)ADXT_GetStat(adxt), pcAdxRnaVoice(adxt->rna), pcAdxRnaPlaySw(adxt->rna), (int)ADXSJD_GetStat(adxt->sjd), bytes,
+                  (int)ADXSJD_GetDecNumSmpl(adxt->sjd), queued, starving ? " STARVING" : "");
         }
     }
 }

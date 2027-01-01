@@ -231,6 +231,7 @@ static int adx_queue_ms(void)
         ms = pcIniGetInt("adx_queue_ms", 100);
         if (ms < 50) ms = 50;
         if (ms > 1000) ms = 1000;
+        pcLog("adx: colchon de audio por voz %d ms (adx_queue_ms)", ms);
     }
     return ms;
 }
@@ -371,3 +372,7 @@ Sint32 ADXRNA_SetStmHdInfo(ADXRNA rna, void* snddat)
     (void)rna; (void)snddat;
     return 0;
 }
+
+/* PC diagnostic helpers for adx_diag (adx_tlk.c): which mixer voice an RNA feeds and whether its output is switched on. */
+int pcAdxRnaVoice(ADXRNA rna) { return ((PcRna*)rna)->voice; }
+int pcAdxRnaPlaySw(ADXRNA rna) { return ((PcRna*)rna)->plysw; }

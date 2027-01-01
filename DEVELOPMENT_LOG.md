@@ -1005,3 +1005,10 @@ esto deja localizar el draw que la produce.
 - `adx_queue_ms` (defecto 100, rango 50..1000): colchon por delante del dispositivo de cada voz ADX. Con el defecto el comportamiento es el mismo. Para probar la hipotesis: `adx_queue_ms=250`.
 - Nueva linea cada 5 s si hubo despertares perdidos: `adx: el servidor no fue despertado en N vblank(s) ...`. Si aparece junto a los cortes, la causa es el servidor ocupado; el colchon los tapa pero no los quita.
 - Compila en GL y SDL_GPU; no se ejecuto.
+
+### 0.9.392 - adx_diag cubre cualquier flujo corto y el log dice el colchon de audio
+- Los logs 0.9.391 descartan dos causas: 0 despertares perdidos del servidor ADX y el limitador actua solo 2..16 muestras por resumen. `adx_queue_ms` no arreglo los cortes: hay ventanas de 5 s con el servidor llamando cada 17 ms y 300 de 300 llamadas sin muestras, asi que el decodificador no entrega datos.
+- Contradiccion: `plysw` solo lo enciende `ADXRNA_SetPlaySw` (al pasar a PLAYING), y `adx_diag` marcaria STARVING cualquier flujo en PLAYING con poca cola; no marco ninguno. El diagnostico no estaba viendo el flujo de la voz 2 (mono), que reporta `entrego 0 ms` durante segundos.
+- `adx_diag=1` ahora cubre flujos en PREP, PLAYING y DECEND, e imprime la voz del mezclador, `playsw` y el estado del decodificador (`decoder`). Con esa linea se sabe en que etapa se queda la voz 2: sin datos de archivo, sin decodificar, o en un estado donde no deberia sonar.
+- El log imprime el colchon efectivo: `adx: colchon de audio por voz N ms (adx_queue_ms)`.
+- Compila en GL y SDL_GPU; no se ejecuto.
