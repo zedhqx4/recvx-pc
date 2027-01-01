@@ -14,9 +14,9 @@ Cuatro corridas con `perf_log=1` (columna `interval_ms` = tiempo entre presentac
 | 0.9.336 GL (c5bf2b21) | 3 914 | 99.2 % | 15 | 9 (60 %) | 96 ms |
 | 0.9.384 Vulkan, `profile_game=1` (44947836) | 20 150 | 97.3 % | 546 | 38 (7 %) | 135 ms (+ una pausa de 24 s en la ventana) |
 
-- **En las tres corridas GL, los tirones grandes son rafagas de subidas de textura.** Los peores frames (94-131 ms) suben entre 31 y 74 texturas, 6-26 MB, en un solo frame. Las subidas totales son ~1 600-1 900 por corrida (~360-400 MB) repartidas en ~1 000 frames.
+- **En las tres corridas GL, los tirones grandes son rafagas de subidas de textura.** Los peores frames (94-131 ms) suben entre 31 y 74 texturas, 6-26 MB, en un solo frame. En las dos corridas largas las subidas suman ~1 600-1 900 (~360-400 MB) repartidas en ~900-1 200 frames; en la corta, 602 (108 MB).
 - **La columna `faults` del CSV es un contador acumulado, no por frame.** No se usa como evidencia.
-- **Corrida Vulkan:** 508 frames lentos (41-100 ms) no tienen subidas. `tick_to_present_ms` mediano 2.8 ms (p90 5.6): el trabajo del juego es pequeno, el frame pierde un vblank. Se concentran en ciertos bloques de frames (hasta 86 por cada 1 000). Esta corrida **no es comparable** con las anteriores: usa el ritmo por `vsync_lock` (`vwaits=2`) en lugar de dormir, otro backend, `profile_game=1`, `log=1` y rafagas de 16 frames. Causa sin determinar (ver secccion 5).
+- **Corrida Vulkan:** 508 frames lentos (41-100 ms) no tienen subidas. `tick_to_present_ms` mediano 2.8 ms (p90 5.6): el trabajo del juego es pequeno, el frame pierde un vblank. Se concentran en ciertos bloques de frames (hasta 86 por cada 1 000). Esta corrida **no es comparable** con las anteriores: usa el ritmo por `vsync_lock` (`vwaits=2`) en lugar de dormir, otro backend, `profile_game=1`, `log=1` y rafagas de 16 frames. Causa sin determinar (ver seccion 5).
 - **El backend SDL_GPU no mide tiempo de GPU** (los temporizadores son stubs), asi que un frame limitado por GPU no se distingue de uno limitado por vblank.
 
 ## 2. Ciclo de vida de una textura (pc_texture.c, `native_texture_load_impl`)
