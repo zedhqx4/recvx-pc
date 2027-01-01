@@ -1663,33 +1663,6 @@ CHUNK_HEAD* njCnkCvVMod(CHUNK_HEAD* pCnk)
     return (CHUNK_HEAD*)fpCnk;
 }
 
-/* Experimental CoP3 face orientation: evaluate the original triangle winding against the
- * actual camera-to-vertex direction, using view-space positions. This has the same sign as
- * the legacy negative projected-XY area while all vertices are in front of the near plane,
- * but it does not depend on projected coordinates or screen clipping. */
-static int pcCnkCoP3PerspectiveEnabled(void)
-{
-    static int enabled = -1;
-    if (enabled < 0) enabled = pcIniGetInt("cnk_cop3_perspective", 0) != 0;
-    return enabled;
-}
-
-static float pcCnkCoP3ViewOrientation(const VU1_STRIP_BUF* a,
-                                      const VU1_STRIP_BUF* b,
-                                      const VU1_STRIP_BUF* c)
-{
-    const float ax = b->fVx - a->fVx;
-    const float ay = b->fVy - a->fVy;
-    const float az = b->fVz - a->fVz;
-    const float bx = c->fVx - a->fVx;
-    const float by = c->fVy - a->fVy;
-    const float bz = c->fVz - a->fVz;
-
-    return -((ay * bz - az * by) * a->fVx +
-             (az * bx - ax * bz) * a->fVy +
-             (ax * by - ay * bx) * a->fVz);
-}
-
 // 100% matching! 
 CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
 {
@@ -1826,14 +1799,6 @@ CHUNK_HEAD* njCnkCoP3(CHUNK_HEAD* pCnk)
             }
             
             fNormal = ((pV1->fSx - pV2->fSx) * (pV0->fSy - pV2->fSy)) - ((pV0->fSx - pV2->fSx) * (pV1->fSy - pV2->fSy));
-
-            /* Opt-in only. Keep the legacy projected test for triangles touching/crossing
-             * the near plane, where a perspective facing test is not well-defined. */
-            if (pcCnkCoP3PerspectiveEnabled() &&
-                pV0->fVz > 1.0f && pV1->fVz > 1.0f && pV2->fVz > 1.0f)
-            {
-                fNormal = pcCnkCoP3ViewOrientation(pV0, pV1, pV2);
-            }
 
             if (lCnkModClipFace != 0)
             {
