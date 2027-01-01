@@ -1797,7 +1797,9 @@ void bhSysCallMonitor()
                         pcLog("room %s: %d KB free after setup", sys->mes, (int)(sys->endp - sys->memp) >> 10);
                         {
                             extern void pcTextureRoomPhase(int loading);
+                            extern void pcTexturePrewarmRoom(void);
 
+                            pcTexturePrewarmRoom();   /* INI tex_prewarm: crear ahora las texturas de la sala, no en el primer dibujo */
                             pcTextureRoomPhase(0);
                         }
                     }
