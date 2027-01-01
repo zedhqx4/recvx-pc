@@ -973,3 +973,9 @@ esto deja localizar el draw que la produce.
 - La profundidad del triangulo es correcta (la Z de la GS es afin en q = 1/z; se comprobo que `z*q = 1.000` en todos los vertices).
 - `near_scissor=1` sube el limite inferior de z a `_fNaViwClipNear`, de modo que un vertice por delante del plano cercano cuenta como fuera del area y el triangulo pasa por el recorte, como sus vecinos. Defecto 0 (regla original, sin cambios).
 - Es una prueba, no un arreglo confirmado: no se sabe aun si el original recortaba este triangulo ni si esto cambia lo que el usuario ve. Compila en GL y SDL_GPU sin errores; no se ha ejecutado.
+
+### 0.9.388 - near_scissor limitado al cuarto 3230
+- `near_scissor` pasa a tener tres modos: 0 = regla original, 1 = recorte en el plano cercano en todos los cuartos (diagnostico), 2 = solo en los cuartos de la tabla `s_near_scissor_rooms` (defecto). La tabla lleva solo rm_3230 (`stg_no=3, rom_no=23, rcase=0`).
+- Motivo: con el modo 1 aparecio un fallo cerca del inicio del juego, y la GS original nunca recortaba el plano cercano, asi que el juego dibuja geometria por delante de el a proposito. El arreglo de 0.9.387 se comprobo en 3230 y se queda ahi.
+- Pendiente de fondo: calcular la perspectiva con la posicion de camara (fVx/fVy/fVz) en lugar de la de pantalla, que es lo que hace `work/cnk-geometry-b13`.
+- Compila en GL y SDL_GPU (i386). No se ejecuto: pendiente de prueba en 3230 y en el cuarto del fallo del inicio.

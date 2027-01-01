@@ -263,19 +263,45 @@ void ScissorTriangle(SCISSOR* scissor, SCISSOR_PLANE* plane_set)
 
 extern int pcIniGetInt(const char* key, int def);
 
-/* INI near_scissor (diagnostico, defecto 0 = regla original). La regla original solo pide z >= 1.0, asi que un triangulo que cruza el plano
- * cercano (_fNaViwClipNear, en el cuarto 3230 vale 2.0) pero cuyos vertices estan todos dentro del rango 1..4095 de la GS no se recorta: se
- * dibuja crudo con un vertice por delante del plano cercano (en rm_3230 el triangulo #37 de la consola tiene un vertice en z=1.3 y otro
- * en (712,1011), mientras sus vecinos #25 y #36 si se recortaron y terminan con vertices en z=2.000 exactos). Con near_scissor=1 un vertice
- * por delante del plano cercano cuenta como fuera del area de dibujo y el triangulo pasa por el recorte, como sus vecinos. */
+/* INI near_scissor: 0 = regla original en todos los cuartos, 1 = recorte en el plano cercano en todos (diagnostico), 2 = solo en los cuartos
+ * de la tabla de abajo (defecto).
+ *
+ * La regla original solo pide z >= 1.0, asi que un triangulo que cruza el plano cercano (_fNaViwClipNear, en el cuarto 3230 vale 2.0) pero
+ * cuyos vertices estan todos dentro del rango 1..4095 de la GS no se recorta: se dibuja crudo con un vertice por delante del plano cercano
+ * (en rm_3230 el triangulo #37 de la consola tiene un vertice en z=1.3 y otro en (712,1011), mientras sus vecinos #25 y #36 si se recortaron
+ * y terminan con vertices en z=2.000 exactos). Con el recorte activo un vertice por delante del plano cercano cuenta como fuera del area de
+ * dibujo y el triangulo pasa por el recorte, como sus vecinos.
+ *
+ * Por que solo en una tabla de cuartos: en todos los cuartos (modo 1) se comprobo un fallo cerca del inicio del juego, y la GS original nunca
+ * recortaba el plano cercano, asi que hay geometria que el juego dibuja a proposito por delante de el. El arreglo correcto es calcular la
+ * perspectiva con la posicion de camara (fVx/fVy/fVz) y no con la de pantalla; hasta entonces el parche queda limitado a lo comprobado. */
+typedef struct { char stg_no, rom_no, rcase; } NearScissorRoom;
+static const NearScissorRoom s_near_scissor_rooms[] = {
+    { 3, 23, 0 },   /* rm_3230 */
+};
+
+static int near_scissor_applies(void)
+{
+    static int mode = -1;
+    size_t i;
+
+    if (mode < 0) mode = pcIniGetInt("near_scissor", 2);
+    if (mode == 0) return 0;
+    if (mode == 1) return 1;
+    if (sys == NULL) return 0;
+    for (i = 0; i < sizeof(s_near_scissor_rooms) / sizeof(s_near_scissor_rooms[0]); i++)
+    {
+        if (sys->stg_no == s_near_scissor_rooms[i].stg_no && sys->rom_no == s_near_scissor_rooms[i].rom_no && sys->rcase == s_near_scissor_rooms[i].rcase) return 1;
+    }
+    return 0;
+}
+
 // 100% matching!
 int _Check_DisplayAreaPoint(NJS_VECTOR* vec)
 {
-    static int near_scissor = -1;
     float zmin = 1.0f;
 
-    if (near_scissor < 0) near_scissor = pcIniGetInt("near_scissor", 0) != 0;
-    if (near_scissor && _fNaViwClipNear > zmin) zmin = _fNaViwClipNear;
+    if (_fNaViwClipNear > zmin && near_scissor_applies()) zmin = _fNaViwClipNear;
 
     if (((vec->x >= 1.0f) && (vec->x < 4095.0f)) && ((vec->y >= 1.0f) && (vec->y < 4095.0f)) && ((vec->z >= zmin) && (vec->z < 65535.0f))) 
     {
