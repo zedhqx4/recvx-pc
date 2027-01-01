@@ -992,3 +992,9 @@ esto deja localizar el draw que la produce.
 - Se fusiona `feat/tex-prewarm` (0.9.386) sobre 0.9.388 sin tocar su codigo: `tex_prewarm` sigue en 0, asi que por defecto no cambia nada. Queda disponible para activarlo con `tex_prewarm=1` y probarlo.
 - No se activa por defecto porque falta comprobar en juego que no rompe la asignacion de texturas a Gindex (el cache viejo `experiment/ps2-tex-cache` si lo hacia).
 - Conflictos resueltos solo en `version.h` y en este log. Compila en GL y SDL_GPU (i386); no se ejecuto.
+
+### 0.9.390 - telemetria del limitador de audio
+- Motivo: en un run de GL (0.9.389, Linux) el sonido se satura y distorsiona cerca de los frames 8962 (rm_5000) y 9692 (rm_5001). El log de esas zonas solo prueba cortes: la cola de la voz ADX llega a 0 ms y hay llamadas sin muestras (10 de 295 y 26 de 296), con frames normales de 33.4 ms. No prueba saturacion, porque el limitador del mezclador (0.95 de pico, ataque instantaneo) no dejaba rastro.
+- El mezclador y el alimentador ADX son el mismo codigo en GL y SDL_GPU, asi que nada en el audio depende del render; que solo pase en GL puede ser la escena, la sesion o x11 frente a wayland, sin comprobar.
+- Nueva linea en el resumen de cada 150 frames, solo si el limitador actuo: `audio: limitador activo en N muestras (X ms) ..., pico maximo de la mezcla P`. Si aparece cerca del problema, es saturacion; si no aparece y si hay `ran dry` o cola 0, son cortes.
+- Sin cambios de comportamiento. Compila en GL y SDL_GPU; no se ejecuto.

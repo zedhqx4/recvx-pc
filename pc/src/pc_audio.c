@@ -46,6 +46,24 @@ static void unlock(void)
     if (audio_stream != NULL) SDL_UnlockAudioStream(audio_stream);
 }
 
+/* Limiter telemetry (read and cleared by pcAudioLimiterTake from the main thread; a lost update only blurs a diagnostic figure). */
+static volatile long lim_samples;
+static volatile float lim_peak;
+
+/* Returns 1 and the figures since the last call if the limiter had to turn the mix down, else 0. */
+int pcAudioLimiterTake(long* samples, float* peak)
+{
+    long n = lim_samples;
+    float p = lim_peak;
+
+    if (n == 0) return 0;
+    lim_samples = 0;
+    lim_peak = 0.0f;
+    *samples = n;
+    *peak = p;
+    return 1;
+}
+
 static void mix_audio(float* out, int frames)
 {
     int v, i;
@@ -122,6 +140,8 @@ static void mix_audio(float* out, int frames)
             if (peak * gain > LIMIT)
             {
                 gain = LIMIT / peak;
+                lim_samples++;                      /* diagnostico: cuantas muestras tuvo que bajar el limitador */
+                if (peak > lim_peak) lim_peak = peak;
             }
 
             out[i * 2 + 0] = l * gain;

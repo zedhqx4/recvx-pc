@@ -1333,6 +1333,17 @@ void pcVideoPresent(void)
             }
         }
         {
+            extern int pcAudioLimiterTake(long* samples, float* peak);
+            long lim_n;
+            float lim_pk;
+
+            /* si la mezcla pasa de 0.95 el limitador la baja; esta linea distingue "satura" de "se corta" */
+            if (pcAudioLimiterTake(&lim_n, &lim_pk))
+            {
+                pcLog("audio: limitador activo en %ld muestras (%.0f ms) desde el ultimo resumen, pico maximo de la mezcla %.2f (1.00 = fondo de escala)", lim_n, lim_n / 48.0, lim_pk);
+            }
+        }
+        {
             extern void pcGameStateLog(void);
             if (pcLogDebug()) pcGameStateLog();
             }
