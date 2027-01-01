@@ -966,6 +966,14 @@ esto deja localizar el draw que la produce.
 - `scissor_color` pasa a ser el comportamiento por defecto (`scissor_color=0` en el INI devuelve el anterior). Probado por el usuario en el cuarto de la bocina y en el pasillo: corrige los triangulos con color distinto. No corrige el cuadro del borde inferior de la consola, que sigue abierto.
 - Compila en GL y SDL_GPU sin errores; no se ha ejecutado aqui.
 
+### 0.9.386 - `tex_prewarm=1`: crear las texturas de la sala al final de la carga
+- Motivo (`coord/AUDITORIA_RENDERER.md`): el resumen por sala del log 0.9.384 marcaba 869 texturas nuevas en 19 salas, todas "ya en juego" y ninguna durante la carga. `pcNativeTextureLoad` crea la textura nativa en el primer dibujo que la usa, con la sala en pantalla; los peores frames de las corridas GL (94-131 ms) eran rafagas de 31-74 subidas de textura.
+- `pcTexturePrewarmRoom` (`pc_texture.c`) se llama en `system.c` justo antes de `pcTextureRoomPhase(0)` (fin de `bhFinishRoom`). Recorre `Ps2_tex_info` y, para cada entrada en uso con superficie TIM2 valida que aun no este en la cache, ejecuta el mismo camino que un enlace (hash, decodificacion, subida) sin tocar el estado de enlace del renderer (`prewarm_mode`). Las ya cacheadas se saltan sin hashear; el enlace normal sigue validandolas.
+- Defecto 0 (`tex_prewarm=1` para activarlo): hasta comprobar en juego que no rompe nada. No cambia el resultado visual, solo cuando se crean las texturas.
+- Limite conocido: las texturas de paleta en la VRAM (PictFormat 5..8) se precalientan con el banco y la CLUT que haya en ese momento (`njSetPaletteBankNum` lo fija el juego al dibujar). Si cambian despues, el enlace normal recrea la textura. Los nuevos contadores del resumen por sala lo miden: precalentadas, usadas despues en juego y recreadas por cambio de paleta o banco.
+- El log muestra al final de la carga `texturas precalentadas al final de la carga: N de M entradas (X ms)` y, en la carga siguiente, `texturas precalentadas: ... usadas despues en juego ... recreadas ... sin usar ...`. El resumen existente `texturas nuevas desde la carga anterior` pasa a repartir las creadas durante la carga.
+- Compila en GL y SDL_GPU sin errores; no se ha ejecutado aqui.
+
 ### 0.9.387 - `near_scissor=1`: recortar en el plano cercano los triangulos que lo cruzan sin salir del rango de la GS (diagnostico, defecto 0)
 - Cuarto 3230, cinematica de la consola: la zona que el usuario marca como mal es la parte visible del draw #37 (`tex=189`, una sola tri, lista de 3 vertices, sin recorte). Sus vertices: (322,331,z 7.1), (99,252,z 6.2) y (712,1011,z 1.3). Los dos primeros estan en pantalla; el tercero esta muy por debajo de ella y casi pegado a la camara. Color y niebla son iguales en los tres (35.74 y 59 000-64 000), asi que no es un problema de interpolacion de color.
 - El plano cercano de esa escena es 2.0: los vertices recortados de los draws vecinos #25 y #36 (mismas caras de la consola) quedan con z = 2.000 y 2.012 exactos. El tercer vertice de #37 esta en 1.3, por delante del plano, y el triangulo no se recorto.
@@ -979,3 +987,8 @@ esto deja localizar el draw que la produce.
 - Motivo: con el modo 1 aparecio un fallo cerca del inicio del juego, y la GS original nunca recortaba el plano cercano, asi que el juego dibuja geometria por delante de el a proposito. El arreglo de 0.9.387 se comprobo en 3230 y se queda ahi.
 - Pendiente de fondo: calcular la perspectiva con la posicion de camara (fVx/fVy/fVz) en lugar de la de pantalla, que es lo que hace `work/cnk-geometry-b13`.
 - Compila en GL y SDL_GPU (i386). No se ejecuto: pendiente de prueba en 3230 y en el cuarto del fallo del inicio.
+
+### 0.9.389 - `tex_prewarm` entra a optimizacion (defecto 0)
+- Se fusiona `feat/tex-prewarm` (0.9.386) sobre 0.9.388 sin tocar su codigo: `tex_prewarm` sigue en 0, asi que por defecto no cambia nada. Queda disponible para activarlo con `tex_prewarm=1` y probarlo.
+- No se activa por defecto porque falta comprobar en juego que no rompe la asignacion de texturas a Gindex (el cache viejo `experiment/ps2-tex-cache` si lo hacia).
+- Conflictos resueltos solo en `version.h` y en este log. Compila en GL y SDL_GPU (i386); no se ejecuto.

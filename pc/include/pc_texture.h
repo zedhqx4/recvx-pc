@@ -14,6 +14,11 @@ void pcTextureCaptureScreen(void* image);
 
 /* Drop cached decoded sources / the captured state of one render texture. */
 void pcTextureInvalidateSources(void);
+
+/* Al final de la carga de una sala: crea las texturas nativas de la sala (INI tex_prewarm, defecto 0). */
+void pcTexturePrewarmRoom(void);
+void pcTextureRoomPhase(int loading);
+void pcTextureRoomSummary(void);
 void pcTextureInvalidateRenderTarget(const void* image);
 
 #ifdef __cplusplus
