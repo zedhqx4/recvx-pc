@@ -50,12 +50,19 @@ void adxps2_safe_thrd_func(void)
     }
 }
 
+/* PC: cuenta los vblank en los que el hilo ADX seguia ocupado y no se le desperto (diagnostico de cortes de audio, ver pc_adx_rna.c) */
+volatile long adxps2_vsync_skipped = 0;
+
 // 100% matching!
 int ADXPS2_VsyncCallback(int arg)
 {
     if ((adxps2_exec_svr == 0) && (adxps2_id_adx != 0)) 
     {
         iWakeupThread(adxps2_id_adx);
+    }
+    else if (adxps2_id_adx != 0)
+    {
+        adxps2_vsync_skipped++;
     }
     
     adxps2_vcnt++;

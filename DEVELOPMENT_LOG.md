@@ -998,3 +998,10 @@ esto deja localizar el draw que la produce.
 - El mezclador y el alimentador ADX son el mismo codigo en GL y SDL_GPU, asi que nada en el audio depende del render; que solo pase en GL puede ser la escena, la sesion o x11 frente a wayland, sin comprobar.
 - Nueva linea en el resumen de cada 150 frames, solo si el limitador actuo: `audio: limitador activo en N muestras (X ms) ..., pico maximo de la mezcla P`. Si aparece cerca del problema, es saturacion; si no aparece y si hay `ran dry` o cola 0, son cortes.
 - Sin cambios de comportamiento. Compila en GL y SDL_GPU; no se ejecuto.
+
+### 0.9.391 - `adx_queue_ms` y contador de despertares perdidos del servidor ADX
+- Motivo: cortes de audio ADX en GL (Linux) al entrar a rm_5000 (frame ~8962) y rm_5001 (~9692): cola de la voz a 0 ms, llamadas sin muestras (10 de 295 y 26 de 296), `hueco maximo entre llamadas` de exactamente 100 ms (6 vblanks) en siete ventanas, con frames normales de 33.4 ms. No es el anillo del mezclador (65536 frames, 1.36 s, descarta lo nuevo si se llena, nunca pisa audio sin reproducir).
+- Hipotesis (sin confirmar): el servidor ADX se despierta en cada vblank (`ADXPS2_VsyncCallback`) pero solo si no sigue ocupado con el pase anterior; si un pase se alarga (lectura de archivo del stream, ~256 KB por lectura) se pierden despertares, la cola de 100 ms se vacia y al recuperarse entra de golpe lo atrasado.
+- `adx_queue_ms` (defecto 100, rango 50..1000): colchon por delante del dispositivo de cada voz ADX. Con el defecto el comportamiento es el mismo. Para probar la hipotesis: `adx_queue_ms=250`.
+- Nueva linea cada 5 s si hubo despertares perdidos: `adx: el servidor no fue despertado en N vblank(s) ...`. Si aparece junto a los cortes, la causa es el servidor ocupado; el colchon los tapa pero no los quita.
+- Compila en GL y SDL_GPU; no se ejecuto.

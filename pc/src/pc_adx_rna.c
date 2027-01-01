@@ -215,9 +215,44 @@ static int consume(PcRna* r, int n)
     return n;
 }
 
+extern int pcIniGetInt(const char* key, int def);
+extern volatile long adxps2_vsync_skipped;   /* vblanks in which the ADX thread was still busy (adx_mps2.c) */
+
+/* INI adx_queue_ms (defecto 100): cuanto audio por delante del dispositivo mantiene cada voz ADX. Si el servidor ADX tarda mas que eso en volver
+ * (se le despierta en cada vblank, pero no si sigue ocupado con el pase anterior) la cola se vacia y se oye un corte; luego entra de golpe lo
+ * atrasado. El anillo del mezclador guarda 1.36 s, asi que hasta 1000 ms caben. Solo afecta a las voces ADX (musica, voces, ambientes), no a los
+ * efectos del SPU, y ADXRNA_GetNumData suma la cola, asi que el resto del reproductor ve lo mismo. */
+static int adx_queue_ms(void)
+{
+    static int ms = -1;
+
+    if (ms < 0)
+    {
+        ms = pcIniGetInt("adx_queue_ms", 100);
+        if (ms < 50) ms = 50;
+        if (ms > 1000) ms = 1000;
+    }
+    return ms;
+}
+
 void ADXRNA_ExecServer(void)
 {
     int i;
+    static double skip_t0;
+    static long skip_seen;
+    {
+        double tnow = pcOsTime();
+
+        if (skip_t0 == 0.0) skip_t0 = tnow;
+        if (tnow - skip_t0 >= 5.0)
+        {
+            long sk = adxps2_vsync_skipped;
+
+            if (sk != skip_seen) pcLog("adx: el servidor no fue despertado en %ld vblank(s) en los ultimos %.0f s (seguia ocupado con el pase anterior)", sk - skip_seen, tnow - skip_t0);
+            skip_seen = sk;
+            skip_t0 = tnow;
+        }
+    }
 
     for (i = 0; i < MAX_RNA; i++)
     {
@@ -240,7 +275,7 @@ void ADXRNA_ExecServer(void)
         r->d_calls++;
         if (qms < r->d_minq_ms) r->d_minq_ms = qms;
 
-        n = r->sfreq / 10 - queued;
+        n = (int)((double)r->sfreq * adx_queue_ms() / 1000.0) - queued;
 
         if (n > 0)
         {
