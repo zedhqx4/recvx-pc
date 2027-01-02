@@ -163,9 +163,8 @@ unsigned char* pcTexReplaceLoadForWorker(unsigned int gindex, unsigned int pict_
     char used[1100];
     unsigned char* px = NULL;
 
-    pcTexReplaceInit();
-
-    if (!orig_rgba || orig_w <= 0 || orig_h <= 0 || out_w == NULL || out_h == NULL)
+    /* Initialization is a main-thread prerequisite performed before job submission. */
+    if (!initialized || !orig_rgba || orig_w <= 0 || orig_h <= 0 || out_w == NULL || out_h == NULL)
         return NULL;
 
     if (si_enabled && gindex == SI_GINDEX && pict_format == SI_FORMAT && image_hash == SI_HASH)
