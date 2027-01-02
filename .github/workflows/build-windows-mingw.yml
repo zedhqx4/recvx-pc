@@ -1,0 +1,70 @@
+name: Cross-build recvx-pc for Windows (MinGW)
+
+on:
+  workflow_dispatch:
+    inputs:
+      cpu:
+        description: CPU profile
+        type: choice
+        options:
+          - bdver2
+          - generic
+        default: bdver2
+      backend:
+        description: Graphics backend
+        type: choice
+        options:
+          - gl
+        default: gl
+  push:
+    branches:
+      - experimental/mingw-bdver2
+    paths:
+      - 'pc/**'
+      - 'src/**'
+      - 'include/**'
+      - 'Makefile'
+      - '.github/workflows/build-windows-mingw.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install the MinGW cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build git python3 gcc-mingw-w64-i686 g++-mingw-w64-i686 binutils-mingw-w64-i686
+
+      - name: Build Windows x86 executable
+        env:
+          CPU_PROFILE: ${ github.event.inputs.cpu || 'bdver2' }
+          GRAPHICS_BACKEND: ${ github.event.inputs.backend || 'gl' }
+        run: |
+          python3 pc/tools/build_mingw.py --cpu "$CPU_PROFILE" --backend "$GRAPHICS_BACKEND" --jobs 2
+
+      - name: Verify Windows executables and runtime
+        env:
+          CPU_PROFILE: ${ github.event.inputs.cpu || 'bdver2' }
+          GRAPHICS_BACKEND: ${ github.event.inputs.backend || 'gl' }
+        run: |
+          DIR="build_pc/mingw-$CPU_PROFILE/$GRAPHICS_BACKEND"
+          file "$DIR/recvx.exe"
+          i686-w64-mingw32-objdump -f "$DIR/recvx.exe" | grep -q 'pei-i386'
+          test -f "$DIR/recvx-config.exe"
+          test -f "$DIR/SDL3.dll"
+          test -f "$DIR/libusb-1.0.dll"
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: recvx-pc-windows-${ github.event.inputs.cpu || 'bdver2' }-${ github.event.inputs.backend || 'gl' }
+          path: build_pc/mingw-${ github.event.inputs.cpu || 'bdver2' }/${ github.event.inputs.backend || 'gl' }/*
+          if-no-files-found: error

@@ -254,6 +254,35 @@ i386 objects without linking; the default `make` target performs the final link 
 The Linux build currently produces the game executable; the Win32 `recvx-config.exe` setup UI
 has not yet been ported.
 
+## Cross-compiling Windows on Arch Linux (MinGW)
+
+The Windows game can also be cross-compiled from Linux with MinGW-w64 GCC. The `bdver2`
+profile targets AMD Piledriver (including the FX-8350): it enables the ISA supported by that CPU
+without enabling AVX2 or BMI2. This build is 32-bit Windows PE and is intentionally CPU-specific;
+it is not the compatibility build for older processors.
+
+Install the official Arch packages:
+
+```bash
+sudo pacman -S --needed mingw-w64-gcc cmake ninja git python
+```
+
+From the repository root, build the OpenGL version:
+
+```bash
+python3 pc/tools/build_mingw.py --cpu bdver2 --backend gl
+```
+
+The first run downloads vcpkg and SDL 3.4.18, builds the x86 MinGW libusb dependency and SDL3
+with HIDAPI/libusb enabled, then compiles the game and settings program. The Windows files are
+written to `build_pc/mingw-bdver2/gl`, including `recvx.exe`, `recvx-config.exe`,
+`SDL3.dll` and `libusb-1.0.dll`.
+
+Use `--cpu generic` for the separate i686+SSE2 compatibility profile. Use `--clean` to
+recompile the game from scratch. The MinGW build has its own object and dependency directories;
+it does not overwrite the MSVC Windows build or the native Linux build. A `bdver2` executable
+must only be distributed to machines whose CPUs support the Piledriver instruction set.
+
 ## How it works
 
 The upstream decompiled sources are kept as they are; every PC change is wrapped in
