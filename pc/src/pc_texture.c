@@ -981,6 +981,8 @@ static void texture_decode_job_run(void* userdata)
                     }
                     else
                     {
+                        if (px != NULL)
+                            job->hd_lookup_done = 0;  /* preserve the synchronous fallback if the bounded cache is full */
                         free(px);
                     }
                 }
