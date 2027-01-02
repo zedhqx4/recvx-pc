@@ -714,7 +714,6 @@ typedef struct PcTextureDecodeJob
     size_t external_alloc_bytes;
     int hd_width, hd_height;
     int replace_width, replace_height;
-    int hd_lookup_done;
     double external_ms;
     uint64_t image_hash;
     uint64_t clut_hash;
@@ -976,7 +975,6 @@ static void texture_decode_job_run(void* userdata)
                         job->hd_rgba = px;
                         job->hd_width = w;
                         job->hd_height = h;
-                        job->hd_lookup_done = 1;
                     }
                     else
                     {
@@ -1296,7 +1294,6 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
     unsigned char* predecoded_replace = NULL;
     int predecoded_hd_w = 0, predecoded_hd_h = 0;
     int predecoded_replace_w = 0, predecoded_replace_h = 0;
-    int predecoded_hd_lookup_done = 0;
     size_t predecoded_external_bytes = 0;
     PcTextureDecodeJob* decode_job;
 
@@ -1417,7 +1414,6 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
             predecoded_hd_h = decode_job->hd_height;
             predecoded_replace_w = decode_job->replace_width;
             predecoded_replace_h = decode_job->replace_height;
-            predecoded_hd_lookup_done = decode_job->hd_lookup_done;
             predecoded_external_bytes = decode_job->external_alloc_bytes;
             decode_job->rgba = NULL;
             decode_job->hd_idx = NULL;
@@ -1448,7 +1444,6 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
                 predecoded_hd = NULL;
                 predecoded_replace = NULL;
                 predecoded_external_bytes = 0;
-                predecoded_hd_lookup_done = 0;
                 decoded_ok = 0;
                 prewarm_stale++;
             }
@@ -1535,7 +1530,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
                         hdh = predecoded_hd_h;
                         pcLog("hd_textures: Gindex=%u bank=%u -> reemplazo HD preparado en segundo plano (%dx%d)",
                               gindex, bank, hdw, hdh);
-                    } else if (!predecoded_hd_lookup_done) {
+                    } else {
                         hd = pcHdTexLookup(th, chh, bits, &hdw, &hdh);
                     }
                     if (pcHdTexLogKeys()) {
