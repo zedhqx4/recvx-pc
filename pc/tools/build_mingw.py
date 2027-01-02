@@ -90,6 +90,9 @@ def compile_one(args):
     if native_long(src):
         command.append("-DPC_NATIVE_LONG")
     command += [
+        "-include", "emmintrin.h",
+        "-include", "xmmintrin.h",
+        "-include", "mmintrin.h",
         "-include", ROOT / "pc" / "include" / "pc_prefix.h",
         "-MMD", "-MP", "-MF", obj.with_suffix(".d"),
         "-c", src, "-o", obj,
@@ -167,6 +170,26 @@ def main():
         raise SystemExit("Fetching the required decompilation submodules failed.")
     common.sync_katana()
 
+    out_dir = BUILD_ROOT / f"mingw-{opts.cpu}" / opts.backend
+    obj_dir = out_dir / "obj"
+    include_shim = out_dir / "include-shim"
+    if opts.clean:
+        shutil.rmtree(out_dir, ignore_errors=True)
+    obj_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Mirror the native Linux Makefile: build case-insensitive aliases for the
+    # Katana/CRI headers as Windows filesystems resolve include spelling.
+    shim = run([
+        "bash",
+        ROOT / "pc" / "tools" / "make_include_shim.sh",
+        ROOT,
+        CC,
+        include_shim,
+    ])
+    if shim.returncode:
+        raise SystemExit("Building the Windows include-case shim failed.")
+
     deps = fetch_deps_mingw.fetch(CPU_FLAGS[opts.cpu], opts.cpu)
     sdl_include = deps / "include"
     sdl_lib = deps / "lib"
@@ -175,16 +198,10 @@ def main():
     flags = [
         *BASE_FLAGS,
         *CPU_FLAGS[opts.cpu],
+        f"-I{include_shim}",
         *include_flags(),
         f"-I{sdl_include}",
     ]
-
-    out_dir = BUILD_ROOT / f"mingw-{opts.cpu}" / opts.backend
-    obj_dir = out_dir / "obj"
-    if opts.clean:
-        shutil.rmtree(out_dir, ignore_errors=True)
-    obj_dir.mkdir(parents=True, exist_ok=True)
-    out_dir.mkdir(parents=True, exist_ok=True)
 
     sources = [Path(p) for p in common.game_sources() + common.pc_sources(opts.backend)]
     newest_header = 0.0
