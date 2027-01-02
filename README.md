@@ -264,7 +264,7 @@ it is not the compatibility build for older processors.
 Install the official Arch packages:
 
 ```bash
-sudo pacman -S --needed mingw-w64-gcc cmake ninja git python
+sudo pacman -S --needed mingw-w64-gcc cmake ninja git python autoconf autoconf-archive automake libtool
 ```
 
 From the repository root, build the OpenGL version:
