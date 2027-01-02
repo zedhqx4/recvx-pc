@@ -1517,6 +1517,8 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
             const unsigned char* hd = NULL;
             int hdw = 0, hdh = 0;
             unsigned char* rep = NULL;
+            int rep_is_predecoded = 0;
+
             if (hd_idx) {
                 /* Packs en formato PCSX2: <hash textura>-<hash paleta>-<bits>. */
                 int is8 = ph->ImageType == TIM2_IDTEX8;
@@ -1526,7 +1528,13 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
                 if (hd_pal_n && hd_block_hash(hd_idx, ph->ImageWidth, ph->ImageHeight, is8, &th)) {
                     unsigned long long chh = XXH3_64bits(hd_pal, (size_t)hd_pal_n * 4u);
                     unsigned int bits = (is8 ? 0x13u : 0x14u) | (log2_pow2(ph->ImageWidth) << 6) | (log2_pow2(ph->ImageHeight) << 10);
-                    hd = pcHdTexLookup(th, chh, bits, &hdw, &hdh);
+                    if (predecoded_hd != NULL) {
+                        hd = predecoded_hd;
+                        hdw = predecoded_hd_w;
+                        hdh = predecoded_hd_h;
+                    } else if (!predecoded_hd_lookup_done) {
+                        hd = pcHdTexLookup(th, chh, bits, &hdw, &hdh);
+                    }
                     if (pcHdTexLogKeys()) {
                         if (hd_logged_lines < 3000u) {
                             hd_logged_lines++;
@@ -1541,19 +1549,39 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
                           hd_pal_n ? "ancho y alto deben ser potencia de dos y multiplo de un bloque (32x16 en 4 bits, 16x16 en 8)" : "paleta incompleta o no RGB32");
                 }
             }
-            if (hd) rep = NULL;
-            else rep = pcTexReplaceLoad(gindex, (unsigned)ph->PictFormat, bank, rgba, (int)ph->ImageWidth, (int)ph->ImageHeight, (unsigned long long)ih, &rw, &rh);
+
+            if (hd) {
+                rep = NULL;
+            } else if (predecoded_replace != NULL) {
+                rep = predecoded_replace;
+                rw = predecoded_replace_w;
+                rh = predecoded_replace_h;
+                rep_is_predecoded = 1;
+            } else {
+                rep = pcTexReplaceLoad(gindex, (unsigned)ph->PictFormat, bank, rgba,
+                                       (int)ph->ImageWidth, (int)ph->ImageHeight,
+                                       (unsigned long long)ih, &rw, &rh);
+            }
+
             if (hd) {
                 texture = pcRendererLoadTextureRGBA(hd, hdw, hdh, linear);
                 if (texture) pcRendererSetTextureLogicalSize(texture, (int)ph->ImageWidth, (int)ph->ImageHeight);
             } else if (rep) {
                 texture = pcRendererLoadTextureRGBA(rep, rw, rh, linear);
                 if (texture) pcRendererSetTextureLogicalSize(texture, (int)ph->ImageWidth, (int)ph->ImageHeight);
-                pcTexReplaceFree(rep);
+                if (!rep_is_predecoded) pcTexReplaceFree(rep);
             } else {
                 texture = pcRendererLoadTextureRGBA(rgba, ph->ImageWidth, ph->ImageHeight, linear);
             }
         }
+
+        free(predecoded_hd);
+        predecoded_hd = NULL;
+        pcTexReplaceFree(predecoded_replace);
+        predecoded_replace = NULL;
+        texture_external_release(predecoded_external_bytes);
+        predecoded_external_bytes = 0;
+
         free(rgba);
         free(hd_idx);
         hd_idx = NULL;
