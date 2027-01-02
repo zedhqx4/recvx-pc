@@ -594,6 +594,12 @@ static Sint32 adx_mem_get_size(const Sint8* path)
     return result;
 }
 
+static Sint32 adx_mem_get_file_size_ex(const Sint8* path, Sint32 unused)
+{
+    (void)unused;
+    return adx_mem_get_size(path);
+}
+
 static Sint32 adx_mem_is_exist_file(const Sint8* path)
 {
     return adx_mem_get_size(path) > 0;
@@ -624,7 +630,7 @@ static CVS_FS_IF adx_mem_vtbl =
     .GetSctLen = adx_mem_get_sct_len,
     .GetNumTr = adx_mem_get_num_tr,
     .IsExistFile = adx_mem_is_exist_file,
-    .GetFileSizeEx = adx_mem_get_size
+    .GetFileSizeEx = adx_mem_get_file_size_ex
 };
 
 static CVFS_IF adx_mem_get_interface(void)
@@ -666,7 +672,6 @@ void pcAdxCacheInit(int enabled)
 void pcAdxCachePrewarmPartition(int partition_id)
 {
     ADXF_PTINFO* info;
-    ADXF_PTINFO* unused;
     Sint8 container[ADXF_FNAME_MAX + 1];
     Sint8 current_name[ADXF_FNAME_MAX + 1];
     void* container_dir = NULL;
@@ -678,8 +683,6 @@ void pcAdxCachePrewarmPartition(int partition_id)
     int file_id;
     int queued = 0;
     int visited = 0;
-
-    (void)unused;
 
     if (!cache_enabled || !pcJobsEnabled() ||
         partition_id < 0 || partition_id >= ADXF_PART_MAX)
@@ -755,9 +758,16 @@ void pcAdxCachePrewarmPartition(int partition_id)
         }
     }
 
-    pcLog("adx_cache: partition %d queued %d compressed-file candidates (checked %d, RAM budget %zu MiB used)",
-          partition_id, queued, visited,
-          cache_reserved_bytes / (1024u * 1024u));
+    {
+        size_t reserved;
+
+        cache_lock();
+        reserved = cache_reserved_bytes;
+        cache_unlock();
+
+        pcLog("adx_cache: partition %d queued %d compressed-file candidates (checked %d, RAM budget %zu MiB reserved)",
+              partition_id, queued, visited, reserved / (1024u * 1024u));
+    }
 }
 
 int pcAdxCacheIsReady(int partition_id, int file_id)
