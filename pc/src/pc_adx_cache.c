@@ -21,7 +21,7 @@
 #include "../../include/cri/mwlib/ee/lib/libadxe/cri_cvfs.h"
 
 #define PC_ADX_SECTOR_SIZE          2048u
-#define PC_ADX_CACHE_MAX_ENTRIES    512
+#define PC_ADX_CACHE_MAX_ENTRIES    2048
 #define PC_ADX_CACHE_TOTAL_BYTES    (64u * 1024u * 1024u)
 #define PC_ADX_CACHE_MAX_FILE_BYTES (8u * 1024u * 1024u)
 #define PC_ADX_CACHE_MAX_QUEUE      96
