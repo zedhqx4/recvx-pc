@@ -183,14 +183,14 @@ def verify_entrypoint(objdump, binary, expected_symbol):
     symbols = check_command([objdump, "-t", binary], f"Could not inspect symbols for {binary.name}.")
     sections = check_command([objdump, "-h", binary], f"Could not inspect sections for {binary.name}.")
 
-    entry_match = re.search(r"(?m)^AddressOfEntryPoint\\s+([0-9a-fA-F]+)", headers)
-    image_match = re.search(r"(?m)^ImageBase\\s+([0-9a-fA-F]+)", headers)
+    entry_match = re.search(r"(?m)^AddressOfEntryPoint\s+([0-9a-fA-F]+)", headers)
+    image_match = re.search(r"(?m)^ImageBase\s+([0-9a-fA-F]+)", headers)
     text_match = re.search(
-        r"(?m)^\\s*(\\d+)\\s+\\.text\\s+[0-9a-fA-F]+\\s+([0-9a-fA-F]+)\\s+",
+        r"(?m)^\s*(\d+)\s+\.text\s+[0-9a-fA-F]+\s+([0-9a-fA-F]+)\s+",
         sections,
     )
     symbol_match = re.search(
-        rf"(?m)^\\[.*?\\]\\(sec\\s+(\\d+)\\).*?0x([0-9a-fA-F]+)\\s+{re.escape(expected_symbol)}\\s*$",
+        rf"(?m)^\[.*?\]\(sec\s+(\d+)\).*?0x([0-9a-fA-F]+)\s+{re.escape(expected_symbol)}\s*$",
         symbols,
     )
     if not all((entry_match, image_match, text_match, symbol_match)):
