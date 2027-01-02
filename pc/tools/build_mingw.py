@@ -163,6 +163,7 @@ def main():
         if match is None or match.group(1) != "disabled":
             raise SystemExit(f"Unsafe CPU profile: {option} is not explicitly disabled.")
     print("CPU feature check: AVX2 and BMI2 disabled.", flush=True)
+    print("Target x86 intrinsic headers are preloaded before pc_prefix.h.", flush=True)
 
     submodules = run([
         "git", "submodule", "update", "--init", "--recursive",
