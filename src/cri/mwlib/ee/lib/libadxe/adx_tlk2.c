@@ -5,6 +5,7 @@
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_stmc.h"
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_tlk.h"
 #include "../../../cri/mwlib/ee/lib/libadxe/lsc.h"
+#include "pc_adx_cache.h"
 
 // 100% matching! 
 void ADXT_StartAfs(ADXT adxt, Sint32 patid, Sint32 fid)
@@ -25,7 +26,21 @@ void ADXT_StartAfs(ADXT adxt, Sint32 patid, Sint32 fid)
     
     if (ADXF_GetFnameRangeEx(patid, fid, (Char8*)fname, &dir, &ofst, &nsct) == 0) 
     {
-        adxt->stm = ADXSTM_OpenFileRangeExRt(fname, dir, ofst, nsct, adxt->sjf);
+        /* A cached entry is a read-only sector file. ADXSTM still owns the stream,
+         * performs the same seeks for loops, and feeds the unchanged CRI decoder. */
+        if (pcAdxCacheIsReady(patid, fid))
+        {
+            Sint8 memname[48];
+
+            snprintf((char*)memname, sizeof(memname), "ADXMEM:%d/%d", patid, fid);
+            adxt->stm = ADXSTM_OpenFileRangeExRt(memname, NULL, 0, nsct, adxt->sjf);
+        }
+
+        /* A late/missing prewarm is never a reason to wait: use the original CDVD path. */
+        if (adxt->stm == NULL)
+        {
+            adxt->stm = ADXSTM_OpenFileRangeExRt(fname, dir, ofst, nsct, adxt->sjf);
+        }
         
         if (adxt->stm == NULL) 
         {
