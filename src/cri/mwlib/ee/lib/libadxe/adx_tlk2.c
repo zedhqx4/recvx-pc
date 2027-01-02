@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_tlk2.h"
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_crs.h"
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_errs.h"
