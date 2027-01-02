@@ -75,6 +75,7 @@ static int cache_enabled;
 static unsigned int cache_prepared;
 static unsigned int cache_not_adx;
 static unsigned int cache_read_failed;
+static unsigned int cache_alloc_failed;
 static unsigned int cache_play_hits;
 static unsigned int cache_play_misses;
 
@@ -195,7 +196,7 @@ static void cache_release(const unsigned char* data)
 }
 
 static void cache_job_finish(PcAdxCacheJob* job, unsigned char* data,
-                             int result, int was_adx)
+                             int result, int read_failed, int alloc_failed)
 {
     PcAdxCacheEntry* entry;
     int keep = 0;
@@ -228,9 +229,13 @@ static void cache_job_finish(PcAdxCacheJob* job, unsigned char* data,
             entry->bytes = 0;
             entry->state = PC_ADX_ENTRY_SKIPPED;
 
-            if (was_adx)
+            if (read_failed)
             {
                 cache_read_failed++;
+            }
+            else if (alloc_failed)
+            {
+                cache_alloc_failed++;
             }
             else
             {
@@ -255,6 +260,8 @@ static void cache_worker_job(void* userdata)
     int valid = 0;
     int is_adx = 0;
     int result = 0;
+    int read_failed = 0;
+    int alloc_failed = 0;
 
     cache_lock();
 
@@ -272,20 +279,34 @@ static void cache_worker_job(void* userdata)
     {
         data = (unsigned char*)malloc(job->bytes);
 
-        if (data != NULL &&
-            pcCdReadSectorsBackground(job->lsn, 1, data))
+        if (data == NULL)
+        {
+            alloc_failed = 1;
+        }
+        else if (!pcCdReadSectorsBackground(job->lsn, 1, data))
+        {
+            read_failed = 1;
+        }
+        else
         {
             /* CRI ADX streams start with the 0x8000 ADX header marker. */
             is_adx = (data[0] == 0x80 && data[1] == 0x00);
 
             if (is_adx)
             {
-                if (job->sectors == 1 ||
-                    pcCdReadSectorsBackground(job->lsn + 1,
-                                              job->sectors - 1,
-                                              data + PC_ADX_SECTOR_SIZE))
+                if (job->sectors == 1)
                 {
                     result = 1;
+                }
+                else if (pcCdReadSectorsBackground(job->lsn + 1,
+                                                   job->sectors - 1,
+                                                   data + PC_ADX_SECTOR_SIZE))
+                {
+                    result = 1;
+                }
+                else
+                {
+                    read_failed = 1;
                 }
             }
         }
@@ -293,7 +314,7 @@ static void cache_worker_job(void* userdata)
 
     if (valid)
     {
-        cache_job_finish(job, data, result, is_adx);
+        cache_job_finish(job, data, result, read_failed, alloc_failed);
     }
     else
     {
@@ -885,8 +906,8 @@ void pcAdxCacheFinish(void)
             memset(&cache_entries[i], 0, sizeof(cache_entries[i]));
         }
 
-        pcLog("adx_cache: prepared=%u non_adx=%u read_errors=%u playback_hits=%u playback_misses=%u",
-              cache_prepared, cache_not_adx, cache_read_failed,
+        pcLog("adx_cache: prepared=%u non_adx=%u read_errors=%u alloc_errors=%u playback_hits=%u playback_misses=%u",
+              cache_prepared, cache_not_adx, cache_read_failed, cache_alloc_failed,
               cache_play_hits, cache_play_misses);
 
         cache_reserved_bytes = 0;
