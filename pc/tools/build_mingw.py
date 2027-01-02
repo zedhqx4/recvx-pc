@@ -94,9 +94,9 @@ def compile_one(args):
         "-include", "xmmintrin.h",
         "-include", "mmintrin.h",
         # pc_prefix.h neutralizes GCC attributes for the decompiled game ABI.
-        # Load target-enabled vector intrinsic typedefs (including XOP on bdver2)
-        # before that macro so __vector_size__ declarations remain intact.
-        "-include", "immintrin.h",
+        # x86intrin.h loads AVX and XOP typedefs before that macro, keeping
+        # GCC's __vector_size__ declarations intact on the bdver2 target.
+        "-include", "x86intrin.h",
         "-include", ROOT / "pc" / "include" / "pc_prefix.h",
         "-MMD", "-MP", "-MF", obj.with_suffix(".d"),
         "-c", src, "-o", obj,
