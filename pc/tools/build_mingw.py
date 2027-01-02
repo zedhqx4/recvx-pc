@@ -132,6 +132,54 @@ def check_command(command, message):
     return result.stdout or ""
 
 
+def patch_mingw_i686_cri_types():
+    """Keep CRI's legacy 128-bit aliases compatible with the existing 32-bit PC ABI.
+
+    GCC's i686 target cannot represent TImode. The MSVC PC build already strips
+    these CRI mode attributes through pc_prefix.h; limit this equivalent fallback
+    to 32-bit MinGW so all other GCC attributes (including XOP vector attributes)
+    remain enabled.
+    """
+    header = ROOT / "include" / "recvx-decomp-cri" / "cri" / "mwlib" / "include" / "cri_xpts.h"
+    if not header.is_file():
+        raise SystemExit(f"CRI type header not found: {header}")
+
+    text = header.read_text(encoding="utf-8", errors="replace")
+    marker = "RECVX_MINGW_I686_COMPAT"
+    if marker in text:
+        print("CRI i686 compatibility already applied.", flush=True)
+        return
+
+    replacements = (
+        (
+            re.compile(r"(?m)^typedef unsigned int\\s+Uint128\\s+__attribute__ \\(\\(mode \\(TI\\)\\)\\);$"),
+            "#if defined(__MINGW32__) && defined(__i386__)\\n"
+            "typedef unsigned int Uint128; /* RECVX_MINGW_I686_COMPAT */\\n"
+            "#else\\n"
+            "typedef unsigned int Uint128 __attribute__ ((mode (TI)));\\n"
+            "#endif",
+        ),
+        (
+            re.compile(r"(?m)^typedef int\\s+Sint128\\s+__attribute__ \\(\\(mode \\(TI\\)\\)\\);$"),
+            "#if defined(__MINGW32__) && defined(__i386__)\\n"
+            "typedef int Sint128; /* RECVX_MINGW_I686_COMPAT */\\n"
+            "#else\\n"
+            "typedef int Sint128 __attribute__ ((mode (TI)));\\n"
+            "#endif",
+        ),
+    )
+    for pattern, replacement in replacements:
+        text, count = pattern.subn(replacement, text, count=1)
+        if count != 1:
+            raise SystemExit(
+                "CRI header layout changed: expected exactly one legacy 128-bit "
+                "typedef; refusing an unsafe MinGW compatibility patch."
+            )
+
+    header.write_text(text, encoding="utf-8")
+    print("Applied i686 MinGW compatibility to CRI Uint128/Sint128 only.", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--cpu", choices=sorted(CPU_FLAGS), default="bdver2")
@@ -174,6 +222,7 @@ def main():
     if submodules.returncode:
         raise SystemExit("Fetching the required decompilation submodules failed.")
     common.sync_katana()
+    patch_mingw_i686_cri_types()
 
     out_dir = BUILD_ROOT / f"mingw-{opts.cpu}" / opts.backend
     obj_dir = out_dir / "obj"
