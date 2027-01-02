@@ -1449,6 +1449,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
                 predecoded_hd = NULL;
                 predecoded_replace = NULL;
                 predecoded_external_bytes = 0;
+                predecoded_hd_lookup_done = 0;
                 decoded_ok = 0;
                 prewarm_stale++;
             }
