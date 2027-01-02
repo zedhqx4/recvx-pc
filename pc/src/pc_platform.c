@@ -518,6 +518,7 @@ static struct {
     int maximized;               /* window_max= */
     int fullscreen;          /* 0 window, 1 exclusive, 2 desktop */
     int vsync;               /* vsync= (default 1) */
+    int fps_unlock;           /* 60fps=1: present at each VBLANK; game update cadence stays unchanged */
     int pause_unfocused;     /* pause_unfocused= (default 1) */
     float aspect;            /* display aspect, 4:3 = 1.333 */
     int render_w, render_h;   /* internal render size at scale=1; game coordinates remain 640x480 */
@@ -591,6 +592,9 @@ static void video_settings(void)
 
     video_cfg.maximized = pcIniGetInt("window_max", 0) != 0;
     video_cfg.vsync = pcIniGetInt("vsync", 1) != 0;
+    video_cfg.fps_unlock = pcIniGetInt("60fps", 0) != 0;
+    if (video_cfg.fps_unlock)
+        pcLog("video: 60fps=1, presenting on both VBLANKs; game tick remains unchanged");
     perf.on = pcIniGetInt("perf_log", 0) != 0;
     if (perf.on)
     {
@@ -611,6 +615,12 @@ static void video_settings(void)
     pcRenderScaleX = (float)((int)(pcRenderScale * video_cfg.aspect / (4.0f / 3.0f) + 0.5f)) *
                  ((float)video_cfg.render_w / PS2_WIDTH);
     pcRenderScaleY = (float)pcRenderScale * ((float)video_cfg.render_h / PS2_HEIGHT);
+}
+
+int pcVideo60FpsEnabled(void)
+{
+    video_settings();
+    return video_cfg.fps_unlock;
 }
 
 float pcVideoAspect(void)
@@ -1196,7 +1206,7 @@ static void perf_write_env(void)
     fclose(f);
 }
 
-void pcVideoPresent(void)
+static void pcVideoPresentInternal(int repeat_frame, int begin_next_frame)
 {
     static double last_report;
     double present_start = pcOsTime();
@@ -1221,10 +1231,18 @@ void pcVideoPresent(void)
     perf.misc_ms = (pcOsTime() - tp) * 1000.0;
 
     tp = pcOsTime();
-    pcRendererFlushTransparent();
-    perf.flush_ms = (pcOsTime() - tp) * 1000.0;
-    tp = pcOsTime();
+    if (repeat_frame)
+    {
+        pcRendererPresentRepeat();
+        perf.flush_ms = 0.0;
+    }
+    else
+    {
+        pcRendererFlushTransparent();
+        perf.flush_ms = (pcOsTime() - tp) * 1000.0;
+        tp = pcOsTime();
         pcRendererPresent();
+    }
     perf.rpresent_ms = (pcOsTime() - tp) * 1000.0;
 
     frame_time.present += pcOsTime() - present_start;
@@ -1234,7 +1252,7 @@ void pcVideoPresent(void)
         double t0 = pcOsTime();
 
         gfxSwap();
-        pcRendererBeginFrame();
+        if (begin_next_frame) pcRendererBeginFrame();
         frame_time.swap += pcOsTime() - t0;
         perf.swap_ms = (pcOsTime() - t0) * 1000.0;
     }
@@ -1345,6 +1363,26 @@ void pcVideoPresent(void)
             }
         last_report = SDL_GetTicks();
     }
+}
+
+void pcVideoPresent(void)
+{
+    pcVideoPresentInternal(0, 1);
+}
+
+void pcVideoPresentHold(void)
+{
+    pcVideoPresentInternal(0, 0);
+}
+
+void pcVideoPresentRepeat(void)
+{
+    pcVideoPresentInternal(1, 0);
+}
+
+void pcVideoBeginFrame(void)
+{
+    pcRendererBeginFrame();
 }
 
 /* ------------------------------------------------------------------------------------------- */

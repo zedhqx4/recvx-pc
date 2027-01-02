@@ -59,6 +59,7 @@ int pcRendererInit(int width, int height);
 void pcRendererShutdown(void);
 void pcRendererBeginFrame(void);
 void pcRendererPresent(void);
+void pcRendererPresentRepeat(void);
 /* Runtime presentation: RGB range 0 = unchanged, 1 = limited-to-full, 2 = full-to-limited; brightness/contrast/gamma applied in the final pass. */
 int pcRendererGetRgbRange(void);
 int pcRendererSetRgbRange(int mode);

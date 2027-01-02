@@ -34,6 +34,10 @@ int pcPlatformFindFile(const char* dir, const char* ext, char* out, int size);
 /* Window / frame */
 void pcVideoInit(void);
 void pcVideoPresent(void);
+int  pcVideo60FpsEnabled(void);
+void pcVideoPresentHold(void);    /* present the rendered frame without clearing its source */
+void pcVideoPresentRepeat(void);  /* present the already-composed frame again */
+void pcVideoBeginFrame(void);     /* clear/start the next game-rendered frame */
 int  pcVideoPumpEvents(void);   /* returns 0 when the window was closed */
 float pcVideoAspect(void);      /* display aspect from recvx.ini (4:3 = 1.333) */
 float pcVideoWideScale(void);   /* (4/3) / aspect: horizontal squeeze of the 640 wide frame */

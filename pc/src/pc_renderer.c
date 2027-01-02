@@ -458,8 +458,14 @@ static void gpu_timer_end(void)
     }
 }
 
+static unsigned int repeat_present_source;
+static int repeat_present_valid;
+static int repeat_present_post;
+static float repeat_present_black;
+
 void pcRendererBeginFrame(void)
 {
+    repeat_present_valid = 0;
     batch_flush();
     gl_shadow_invalidate();
     gfxDrawFrameStart();
@@ -1965,6 +1971,7 @@ static int present_post(int x, int y, int vw, int vh)
 
 void pcRendererPresent(void)
 {
+    repeat_present_valid = 0;
     batch_flush();
     gl_shadow_invalidate();
     /* Native GDI overlays are composed into the same framebuffer before the final blit. */
@@ -2063,7 +2070,9 @@ void pcRendererPresent(void)
     batch_flush();
     gpu_timer_end();   /* fin de la medicion de la escena: lo diferido y lo agrupado ya se enviaron */
     present_source = blur_apply();
-    gfxPresentBegin(present_source, (RGBRange == 2) ? (16.0f / 255.0f) : 0.0f);
+    repeat_present_source = present_source;
+    repeat_present_black = (RGBRange == 2) ? (16.0f / 255.0f) : 0.0f;
+    gfxPresentBegin(present_source, repeat_present_black);
 
     aspect = pcVideoAspect();
     vw = ww;
@@ -2074,7 +2083,37 @@ void pcRendererPresent(void)
     }
     x = (ww - vw) / 2;
     y = (wh - vh) / 2;
-    if (!(post_needed() && present_source == framebuffer && present_post(x, y, vw, vh)))
+    repeat_present_post = post_needed() && present_source == framebuffer && present_post(x, y, vw, vh);
+    if (!repeat_present_post)
+        gfxPresentBlit(render_width, render_height, x, y, vw, vh);
+    repeat_present_valid = 1;
+    gfxPresentEnd();
+}
+
+/* Re-present the previous composed source without drawing overlays or running the scene/post source again. */
+void pcRendererPresentRepeat(void)
+{
+    SDL_Window* window;
+    int ww = 0, wh = 0;
+    int vw, vh, x, y;
+    float aspect;
+
+    if (!ready || !repeat_present_valid) return;
+    window = (SDL_Window*)gfxWindow();
+    if (window) SDL_GetWindowSizeInPixels(window, &ww, &wh);
+    if (ww <= 0 || wh <= 0) return;
+
+    gfxPresentBegin(repeat_present_source, repeat_present_black);
+    aspect = pcVideoAspect();
+    vw = ww;
+    vh = (int)(ww / aspect + 0.5f);
+    if (vh > wh) {
+        vh = wh;
+        vw = (int)(wh * aspect + 0.5f);
+    }
+    x = (ww - vw) / 2;
+    y = (wh - vh) / 2;
+    if (!(repeat_present_post && repeat_present_source == framebuffer && present_post(x, y, vw, vh)))
         gfxPresentBlit(render_width, render_height, x, y, vw, vh);
     gfxPresentEnd();
 }

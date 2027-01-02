@@ -3,6 +3,7 @@
 #include "../../../ps2/veronica/prog/ps2_loadtim2.h"
 #include "../../../ps2/veronica/prog/main.h"
 #include "pc_renderer.h"
+#include "pc_platform.h"
 
 PS2_NJ_SAVE Ps2_nj_save_current;
 
@@ -71,11 +72,35 @@ void Ps2SwapDBuff()
     EorFunc();
     /* The emulated EE kernel (VBLANK interrupt, ADX file-server threads, IOP) only runs when the kernel is entered.
      * Without this wait nothing else advances and every file read stays pending forever. */
-    while (Ps2_vcount < 2)
+    if (pcVideo60FpsEnabled())
     {
-        pcKernelBusyWait();
+        unsigned int presented = 0;
+
+        /* Keep the original two-VBLANK game cadence. Present the composed scene on each
+         * observed VBLANK, re-blitting the same image on the second one. No game task,
+         * animation callback or VsyncFunc is run an extra time. */
+        while (Ps2_vcount < 2)
+        {
+            unsigned int before = Ps2_vcount;
+            pcKernelBusyWait();
+            if (Ps2_vcount > before)
+            {
+                if (presented == 0) pcVideoPresentHold();
+                else pcVideoPresentRepeat();
+                presented++;
+            }
+        }
+        if (presented == 0) pcVideoPresentHold();
+        pcVideoBeginFrame();
     }
-    pcVideoPresent();
+    else
+    {
+        while (Ps2_vcount < 2)
+        {
+            pcKernelBusyWait();
+        }
+        pcVideoPresent();
+    }
     Ps2_vcount = 0;
     VsyncFunc();
 }
