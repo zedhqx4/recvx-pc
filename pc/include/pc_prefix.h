@@ -27,8 +27,12 @@
 #include "pc_compat.h"   /* MSVC CRT names (_stricmp, _mkdir, _stat, _findfirst...) over POSIX; before the macros below */
 #endif
 
-/* GCC/MWCC attributes (alignment, VU sections) are not needed on PC. */
+/* MSVC and the native Linux compatibility build do not need the decompiler's GCC attributes.
+ * MinGW is GCC: keep its attributes intact because Windows calling conventions and SDL/CRT
+ * inline definitions depend on them. */
+#if !defined(__MINGW32__)
 #define __attribute__(x)
+#endif
 
 /* MWCC treats "inline" in C; MSVC spells it __inline in C mode before C11 headers. */
 #ifndef inline
