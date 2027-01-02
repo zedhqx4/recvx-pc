@@ -714,6 +714,7 @@ typedef struct PcTextureDecodeJob
     int hd_width, hd_height;
     int replace_width, replace_height;
     int hd_lookup_done;
+    double external_ms;
     uint64_t image_hash;
     uint64_t clut_hash;
     unsigned int gindex;
@@ -937,6 +938,70 @@ static void texture_decode_job_run(void* userdata)
         job->decoded_ok = decode_tim2(&job->ext, &job->ph, job->image, job->clut,
                                       job->clut_in_vram, job->rgba, job->hd_idx);
         job->decode_ms = (pcOsTime() - t0) * 1000.0;
+
+        /* Continue preparing the texture off-thread. Only immutable TIM2 snapshots
+         * and private output buffers are touched here; renderer/cache state stays main-thread. */
+        if (job->decoded_ok && !SDL_GetAtomicInt(&job->discard))
+        {
+            t0 = pcOsTime();
+
+            if (job->hd_idx != NULL && pcHdTexWorkerEnabled())
+            {
+                unsigned long long tex_hash = 0;
+                unsigned char hd_pal[1024];
+                unsigned int pal_count = hd_raw_palette(&job->ph, job->clut,
+                                                         job->clut_in_vram, hd_pal);
+                job->hd_lookup_done = 1;
+
+                if (pal_count != 0 &&
+                    hd_block_hash(job->hd_idx, job->ph.ImageWidth, job->ph.ImageHeight,
+                                  job->ph.ImageType == TIM2_IDTEX8, &tex_hash))
+                {
+                    unsigned long long clut_hash = XXH3_64bits(hd_pal, (size_t)pal_count * 4u);
+                    unsigned int bits =
+                        ((job->ph.ImageType == TIM2_IDTEX8) ? 0x13u : 0x14u) |
+                        (log2_pow2(job->ph.ImageWidth) << 6) |
+                        (log2_pow2(job->ph.ImageHeight) << 10);
+                    int w = 0, h = 0;
+                    unsigned char* px = pcHdTexLoadForWorker(tex_hash, clut_hash, bits, &w, &h);
+                    size_t bytes = texture_rgba_bytes(w, h);
+
+                    if (px != NULL && texture_external_reserve(job, bytes))
+                    {
+                        job->hd_rgba = px;
+                        job->hd_width = w;
+                        job->hd_height = h;
+                    }
+                    else
+                    {
+                        free(px);
+                    }
+                }
+            }
+
+            if (job->hd_rgba == NULL && !SDL_GetAtomicInt(&job->discard))
+            {
+                int w = 0, h = 0;
+                unsigned char* px = pcTexReplaceLoadForWorker(
+                    job->gindex, job->ext.PictFormat, job->bank, job->rgba,
+                    job->ph.ImageWidth, job->ph.ImageHeight, (unsigned long long)job->image_hash,
+                    &w, &h);
+                size_t bytes = texture_rgba_bytes(w, h);
+
+                if (px != NULL && texture_external_reserve(job, bytes))
+                {
+                    job->replace_rgba = px;
+                    job->replace_width = w;
+                    job->replace_height = h;
+                }
+                else
+                {
+                    pcTexReplaceFree(px);
+                }
+            }
+
+            job->external_ms = (pcOsTime() - t0) * 1000.0;
+        }
     }
 
     SDL_SetAtomicInt(&job->state, PC_TEX_JOB_DONE);
@@ -993,6 +1058,8 @@ static PcTextureDecodeJob* texture_decode_job_create(NJS_TEXMEMLIST* addr)
         (ph->ImageType == TIM2_IDTEX4 || ph->ImageType == TIM2_IDTEX8) &&
         (clut_in_vram || (ph->ClutType & 0x7Fu) == (unsigned)TIM2_RGB32))
         want_hd_idx = 1;
+    /* Capture replacement settings and the executable-relative texture path on the main thread. */
+    pcTexReplaceInit();
 
     bytes = sizeof(*job);
     if (image_size > SIZE_MAX - bytes) return NULL;
