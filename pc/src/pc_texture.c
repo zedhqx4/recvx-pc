@@ -1,7 +1,7 @@
 /* Native TIM2 asset loader. Decodes source image/CLUT data directly into linear RGBA
  * and uploads a standalone OpenGL texture; it has no GS VRAM, TEX0 packet or GIF dependency. */
 #include <stdint.h>
-#include <stdatomic.h>
+#include <SDL3/SDL_atomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -703,8 +703,8 @@ typedef struct PcTextureDecodeJob
     int clut_in_vram;
     int decoded_ok;
     double decode_ms;
-    _Atomic int state;
-    _Atomic int discard;
+    SDL_AtomicInt state;
+    SDL_AtomicInt discard;
 } PcTextureDecodeJob;
 
 extern double pcOsTime(void);
@@ -744,8 +744,8 @@ static void texture_pending_cleanup_done(void)
     while (*link != NULL)
     {
         PcTextureDecodeJob* job = *link;
-        if (atomic_load_explicit(&job->state, memory_order_acquire) == PC_TEX_JOB_DONE &&
-            atomic_load_explicit(&job->discard, memory_order_relaxed))
+        if (SDL_GetAtomicInt(&job->state) == PC_TEX_JOB_DONE &&
+            SDL_GetAtomicInt(&job->discard))
         {
             texture_pending_unlink(link);
             texture_decode_job_free(job);
@@ -796,7 +796,7 @@ static void texture_pending_discard(unsigned int gindex, unsigned int bank)
     {
         if (job->gindex == gindex && job->bank == bank)
         {
-            atomic_store_explicit(&job->discard, 1, memory_order_relaxed);
+            SDL_SetAtomicInt(&job->discard, 1);
             break;
         }
     }
@@ -820,17 +820,17 @@ static PcTextureDecodeJob* texture_pending_take(
             continue;
         }
 
-        state = atomic_load_explicit(&job->state, memory_order_acquire);
+        state = SDL_GetAtomicInt(&job->state);
         if (state != PC_TEX_JOB_DONE)
         {
-            atomic_store_explicit(&job->discard, 1, memory_order_relaxed);
+            SDL_SetAtomicInt(&job->discard, 1);
             prewarm_late++;
             return NULL;
         }
 
         texture_pending_unlink(link);
 
-        if (atomic_load_explicit(&job->discard, memory_order_relaxed) ||
+        if (SDL_GetAtomicInt(&job->discard) ||
             !job->decoded_ok ||
             job->image_hash != image_hash || job->clut_hash != clut_hash ||
             job->image_size != ph->ImageSize ||
@@ -862,9 +862,9 @@ static void texture_decode_job_run(void* userdata)
     PcTextureDecodeJob* job = (PcTextureDecodeJob*)userdata;
     double t0;
 
-    atomic_store_explicit(&job->state, PC_TEX_JOB_RUNNING, memory_order_release);
+    SDL_SetAtomicInt(&job->state, PC_TEX_JOB_RUNNING);
 
-    if (!atomic_load_explicit(&job->discard, memory_order_relaxed))
+    if (!SDL_GetAtomicInt(&job->discard))
     {
         t0 = pcOsTime();
         job->image_hash = hash_bytes(job->image, job->image_size);
@@ -874,7 +874,7 @@ static void texture_decode_job_run(void* userdata)
         job->decode_ms = (pcOsTime() - t0) * 1000.0;
     }
 
-    atomic_store_explicit(&job->state, PC_TEX_JOB_DONE, memory_order_release);
+    SDL_SetAtomicInt(&job->state, PC_TEX_JOB_DONE);
 }
 
 static PcTextureDecodeJob* texture_decode_job_create(NJS_TEXMEMLIST* addr)
@@ -977,8 +977,8 @@ static PcTextureDecodeJob* texture_decode_job_create(NJS_TEXMEMLIST* addr)
     job->alloc_bytes = sizeof(*job) + image_size + clut_size + pixels * 4u +
         (job->hd_idx != NULL ? pixels : 0u);
 
-    atomic_init(&job->state, PC_TEX_JOB_QUEUED);
-    atomic_init(&job->discard, 0);
+    SDL_SetAtomicInt(&job->state, PC_TEX_JOB_QUEUED);
+    SDL_SetAtomicInt(&job->discard, 0);
     return job;
 }
 
