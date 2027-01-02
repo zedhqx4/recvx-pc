@@ -389,6 +389,110 @@ static int read_sectors_raw(u_int lsn, u_int count, void* buf)
     return fread(buf, SECTOR, count, iso) == count;
 }
 
+/* The ADX worker must not share iso or DataFile.f: both are seek-based handles used
+ * by the foreground CDVD path. Open an independent handle for each prewarm read. */
+static int data_read_sectors_background(u_int lsn, u_int count, unsigned char* buf)
+{
+    while (count > 0)
+    {
+        DataFile* d = data_file_at(lsn);
+        u_int n, off, avail;
+        char path[1300];
+        FILE* f;
+
+        if (d == NULL)
+        {
+            memset(buf, 0, SECTOR);
+            lsn++;
+            count--;
+            buf += SECTOR;
+            continue;
+        }
+
+        n = d->lsn + d->sectors - lsn;
+        if (n > count)
+        {
+            n = count;
+        }
+
+        off = (lsn - d->lsn) * SECTOR;
+        avail = (off < d->size) ? d->size - off : 0;
+        if (avail > n * SECTOR)
+        {
+            avail = n * SECTOR;
+        }
+
+        memset(buf, 0, n * SECTOR - avail);
+
+        if (d->mod_path != NULL)
+        {
+            snprintf(path, sizeof(path), "%s", d->mod_path);
+        }
+        else
+        {
+            snprintf(path, sizeof(path), "%s/%s", data_dir, d->path);
+        }
+
+        if (avail > 0)
+        {
+            f = fopen(path, "rb");
+            if (f == NULL)
+            {
+                return 0;
+            }
+
+            if (_fseeki64(f, off, SEEK_SET) != 0 ||
+                fread(buf, 1, avail, f) != avail)
+            {
+                fclose(f);
+                return 0;
+            }
+
+            fclose(f);
+        }
+
+        lsn += n;
+        count -= n;
+        buf += n * SECTOR;
+    }
+
+    return 1;
+}
+
+/* Independent worker read: only immutable disc metadata is shared. */
+int pcCdReadSectorsBackground(unsigned int lsn, unsigned int sectors, void* buffer)
+{
+    FILE* f;
+    int ok;
+
+    if (buffer == NULL || sectors == 0 || sectors > (size_t)-1 / SECTOR)
+    {
+        return 0;
+    }
+
+    if (data_count > 0)
+    {
+        return data_read_sectors_background(lsn, sectors, (unsigned char*)buffer);
+    }
+
+    if (iso_path[0] == '\0')
+    {
+        return 0;
+    }
+
+    f = fopen(iso_path, "rb");
+    if (f == NULL)
+    {
+        return 0;
+    }
+
+    ok = (_fseeki64(f, (long long)lsn * SECTOR, SEEK_SET) == 0) &&
+         (fread(buffer, SECTOR, sectors, f) == sectors);
+
+    fclose(f);
+    return ok;
+}
+
 static int find_iso(void)
 {
     const char* env = getenv("RECVX_ISO");
