@@ -28,9 +28,13 @@ static const Override overrides[] = {
     { 1, 455, "Save data cannot be accessed. " },
     { 1, 456, "Save data cannot be accessed. " },
     { 1, 460, "Now loading. " },
+    /* 463..465 = "MEMORY CARD" / "slot 1" / "slot 2". They were blanked while the port had a single
+     * card; with memory_cards=2 (default) the slot screens need them, so the original text is used.
+     * Kept commented (not deleted) in case a single-card wording is wanted again.
     { 1, 463, "" },
     { 1, 464, "" },
     { 1, 465, "" },
+    */
     { 1, 471, "Checking save data. " },
     { 1, 474, "Save data cannot be accessed. " },
     { 1, 475, "Save data cannot be accessed. " },
