@@ -177,6 +177,51 @@ def patch_mingw_i686_cri_types():
     print("Applied i686 MinGW compatibility to CRI Uint128/Sint128 only.", flush=True)
 
 
+def verify_entrypoint(objdump, binary, expected_symbol):
+    """Verify the PE entry RVA resolves to the expected MinGW CRT startup symbol."""
+    headers = check_command([objdump, "-p", binary], f"Could not inspect headers for {binary.name}.")
+    symbols = check_command([objdump, "-t", binary], f"Could not inspect symbols for {binary.name}.")
+    sections = check_command([objdump, "-h", binary], f"Could not inspect sections for {binary.name}.")
+
+    entry_match = re.search(r"(?m)^AddressOfEntryPoint\\s+([0-9a-fA-F]+)", headers)
+    image_match = re.search(r"(?m)^ImageBase\\s+([0-9a-fA-F]+)", headers)
+    text_match = re.search(
+        r"(?m)^\\s*(\\d+)\\s+\\.text\\s+[0-9a-fA-F]+\\s+([0-9a-fA-F]+)\\s+",
+        sections,
+    )
+    symbol_match = re.search(
+        rf"(?m)^\\[.*?\\]\\(sec\\s+(\\d+)\\).*?0x([0-9a-fA-F]+)\\s+{re.escape(expected_symbol)}\\s*$",
+        symbols,
+    )
+    if not all((entry_match, image_match, text_match, symbol_match)):
+        raise SystemExit(
+            f"Could not resolve {expected_symbol} as the CRT entry point in {binary.name}."
+        )
+
+    entry_rva = int(entry_match.group(1), 16)
+    image_base = int(image_match.group(1), 16)
+    text_index = int(text_match.group(1))
+    text_vma = int(text_match.group(2), 16)
+    symbol_section = int(symbol_match.group(1))
+    symbol_offset = int(symbol_match.group(2), 16)
+
+    if symbol_section != text_index + 1:
+        raise SystemExit(f"{expected_symbol} is not in .text in {binary.name}.")
+
+    expected_rva = (text_vma - image_base) + symbol_offset
+    if entry_rva != expected_rva:
+        raise SystemExit(
+            f"Wrong PE entry point in {binary.name}: RVA=0x{entry_rva:x}, "
+            f"but {expected_symbol} is at RVA=0x{expected_rva:x}."
+        )
+
+    print(
+        f"CRT entry point OK: {binary.name} -> {expected_symbol} "
+        f"(RVA 0x{entry_rva:x}).",
+        flush=True,
+    )
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--cpu", choices=sorted(CPU_FLAGS), default="bdver2")
@@ -304,7 +349,7 @@ def main():
     link = [
         CC,
         "-Wl,--subsystem,windows",
-        "-Wl,-e,mainCRTStartup",
+        "-Wl,-e,_mainCRTStartup",
         "-o", exe,
         *objects,
         recvx_res,
@@ -356,10 +401,14 @@ def main():
                 shutil.copy2(candidate, out_dir / runtime)
 
     # Fail early if the resulting files are not 32-bit PE Windows executables.
-    for binary in (exe, config_exe):
+    for binary, entry_symbol in (
+        (exe, "_mainCRTStartup"),
+        (config_exe, "_WinMainCRTStartup"),
+    ):
         check = check_command([objdump, "-f", binary], f"Could not inspect {binary.name}.")
         if "pei-i386" not in check.lower():
             raise SystemExit(f"Unexpected executable format for {binary}: {check}")
+        verify_entrypoint(objdump, binary, entry_symbol)
         print(f"Built {binary} ({opts.cpu}, 32-bit Windows PE).", flush=True)
 
     print(f"Runtime files: {out_dir}", flush=True)
