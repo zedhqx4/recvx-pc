@@ -9,16 +9,21 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* These CRI declarations must see the game's 64-bit-long compatibility layer
+ * from pc_prefix.h before SDL's fixed-width typedefs are introduced. */
+#include "../../include/cri/mwlib/ee/lib/libadxe/adx_fini.h"
+#include "../../include/cri/mwlib/ee/lib/libadxe/adx_fs.h"
+#include "../../include/cri/mwlib/ee/lib/libadxe/cri_cvfs.h"
+
+/* The cache implementation below is PC-side code and must use the host ABI. */
+#undef long
+
 #include <SDL3/SDL.h>
 
 #include "pc_adx_cache.h"
 #include "pc_jobs.h"
 #include "pc_platform.h"
 #include "sce_pc.h"
-
-#include "../../include/cri/mwlib/ee/lib/libadxe/adx_fini.h"
-#include "../../include/cri/mwlib/ee/lib/libadxe/adx_fs.h"
-#include "../../include/cri/mwlib/ee/lib/libadxe/cri_cvfs.h"
 
 #define PC_ADX_SECTOR_SIZE          2048u
 #define PC_ADX_CACHE_MAX_ENTRIES    2048
