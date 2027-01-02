@@ -258,7 +258,8 @@ has not yet been ported.
 
 The Windows game can also be cross-compiled from Linux with MinGW-w64 GCC. The `bdver2`
 profile targets AMD Piledriver (including the FX-8350): it enables the ISA supported by that CPU
-without enabling AVX2 or BMI2. This build is 32-bit Windows PE and is intentionally CPU-specific;
+without enabling AVX2 or BMI2 in the game, and disables SDL3's optional AVX2/AVX-512 assembly
+paths as well. This build is 32-bit Windows PE and is intentionally CPU-specific;
 it is not the compatibility build for older processors.
 
 Install the official Arch packages:
