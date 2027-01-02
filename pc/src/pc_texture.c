@@ -844,6 +844,12 @@ static void texture_pending_clear(void)
 static void texture_pending_shutdown(void)
 {
     texture_pending_clear();
+    if (texture_external_mutex != NULL)
+    {
+        SDL_DestroyMutex(texture_external_mutex);
+        texture_external_mutex = NULL;
+        texture_external_bytes = 0;
+    }
 }
 
 static int texture_pending_contains(unsigned int gindex, unsigned int bank)
@@ -1175,6 +1181,13 @@ void pcTexturePrewarmRoom(void)
         {
             if (atexit(texture_pending_shutdown) == 0)
                 texture_pending_atexit_registered = 1;
+        }
+
+        if (texture_external_mutex == NULL)
+        {
+            texture_external_mutex = SDL_CreateMutex();
+            if (texture_external_mutex == NULL)
+                pcLog("texturas: no se pudo crear el mutex de memoria auxiliar; solo se precalentara TIM2");
         }
 
         for (i = 0; i < Ps2_texmemlist_num; i++)
