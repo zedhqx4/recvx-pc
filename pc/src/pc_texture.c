@@ -1,13 +1,21 @@
 /* Native TIM2 asset loader. Decodes source image/CLUT data directly into linear RGBA
  * and uploads a standalone OpenGL texture; it has no GS VRAM, TEX0 packet or GIF dependency. */
 #include <stdint.h>
+
+/* Parse the legacy EE/CRI declarations with pc_prefix.h's 64-bit long
+ * emulation. Their Uint64/Sint64 typedefs must match SDL's fixed-width types. */
+#include "../../include/ps2/veronica/prog/ps2_dummy.h"
+#include "../../include/ps2/veronica/prog/ps2_loadtim2.h"
+
+/* The decoder implementation below is host-side code: restore native Linux
+ * types before including SDL and the PC platform headers. */
+#undef long
+
 #include <SDL3/SDL_atomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "../../include/ps2/veronica/prog/ps2_dummy.h"
-#include "../../include/ps2/veronica/prog/ps2_loadtim2.h"
 #include "pc_renderer.h"
 #include "pc_platform.h"
 #include "../include/pc_texture.h"
