@@ -3,6 +3,9 @@
 #include "../../../ps2/veronica/prog/ps2_sg_maloc.h"
 #include "../../../ps2/veronica/prog/main.h"
 #include "pc_kernel.h"
+#include "pc_adx_cache.h"
+#include "pc_jobs.h"
+#include "pc_platform.h"
 
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_fs.h"
 #include "../../../cri/mwlib/ee/lib/libadxe/adx_sudv.h"
@@ -42,6 +45,8 @@ void InitAdx()
 
     ADXT_SetupDvdFs(&cf_prm);
 
+    pcAdxCacheInit(pcJobsEnabled() && pcIniGetInt("adx_prewarm", 1) != 0);
+
     ADXPS2_SetupThrd(NULL);
 
     ADXT_Init();
@@ -77,13 +82,16 @@ void InitAdx()
 
 // 100% matching! 
 void ExitAdx()
-{ 
+{
     ADXT_Finish();
+    pcAdxCacheFinish();
 }
 
 // 100% matching!
 void DeletePartition(unsigned int PartitionId)
 {
+    pcAdxCacheDropPartition((int)PartitionId);
+
     if (AfsInfo[PartitionId].Flag != 0)
     {
         syFree(AfsInfo[PartitionId].pInfoPart);
@@ -137,6 +145,7 @@ int CreatePartitionEx(AFS_PATINFO* ap)
                 AfsInfo[ap->PartitionId].Flag = 1; 
             }
 
+            pcAdxCachePrewarmPartition(ap->PartitionId);
             ap++; 
         } 
         else 
@@ -145,6 +154,8 @@ int CreatePartitionEx(AFS_PATINFO* ap)
         }
     }
     
+    pcAdxCacheDropPartition(17);
+
     ADXPS2_Lock(); 
     
     ADXF_LoadPartitionNw(17, "\\RDX_LNK.AFS", NULL, RDX_FILE_PARTISION); 
@@ -172,6 +183,8 @@ int CreatePartitionEx(AFS_PATINFO* ap)
 
         pcKernelWaitVblank(); 
     } 
+
+    pcAdxCachePrewarmPartition(17);
     
     return 0; 
 } 
@@ -186,6 +199,7 @@ void DeletePartitionEx(AFS_PATINFO* ap)
             break;
         }
         
+        pcAdxCacheDropPartition(ap->PartitionId);
         AfsInfo[ap->PartitionId].Flag = 0; 
     } 
 } 
