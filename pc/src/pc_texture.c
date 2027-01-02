@@ -1533,6 +1533,8 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
                         hd = predecoded_hd;
                         hdw = predecoded_hd_w;
                         hdh = predecoded_hd_h;
+                        pcLog("hd_textures: Gindex=%u bank=%u -> reemplazo HD preparado en segundo plano (%dx%d)",
+                              gindex, bank, hdw, hdh);
                     } else if (!predecoded_hd_lookup_done) {
                         hd = pcHdTexLookup(th, chh, bits, &hdw, &hdh);
                     }
@@ -1558,6 +1560,9 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
                 rw = predecoded_replace_w;
                 rh = predecoded_replace_h;
                 rep_is_predecoded = 1;
+                pcLog("tex_replace: Gindex=%u formato=%u banco=%u -> reemplazo preparado en segundo plano (%dx%d, original %ux%u)",
+                      gindex, (unsigned)ph->PictFormat, bank, rw, rh,
+                      (unsigned)ph->ImageWidth, (unsigned)ph->ImageHeight);
             } else {
                 rep = pcTexReplaceLoad(gindex, (unsigned)ph->PictFormat, bank, rgba,
                                        (int)ph->ImageWidth, (int)ph->ImageHeight,
