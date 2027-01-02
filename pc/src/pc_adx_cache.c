@@ -875,6 +875,7 @@ void pcAdxCacheDropPartition(int partition_id)
 void pcAdxCacheFinish(void)
 {
     int i;
+    int pinned = 0;
 
     if (!cache_initialized)
     {
@@ -883,32 +884,43 @@ void pcAdxCacheFinish(void)
 
     if (cache_enabled)
     {
-        /* ADXT_Finish() must be called first, so all memory-CVFS leases are closed. */
+        /* Stop new cache hits and let every queued/active worker job publish or discard. */
         pcJobsWaitIdle();
 
         cache_lock();
 
         for (i = 0; i < PC_ADX_CACHE_MAX_ENTRIES; i++)
         {
-            if (cache_entries[i].refs != 0)
-            {
-                pcLog("adx_cache: warning: entry %d still has %u playback reference(s)",
-                      i, cache_entries[i].refs);
-            }
+            PcAdxCacheEntry* entry = &cache_entries[i];
 
-            free(cache_entries[i].data);
-            memset(&cache_entries[i], 0, sizeof(cache_entries[i]));
+            if (entry->refs != 0)
+            {
+                /* A surviving ADXSTM handle still points into this allocation.
+                 * Retire it and let its eventual CVFS Close release the final lease. */
+                pcLog("adx_cache: retaining entry %d for %u open playback reference(s)",
+                      i, entry->refs);
+                entry->state = PC_ADX_ENTRY_RETIRED;
+                pinned = 1;
+            }
+            else
+            {
+                cache_reset_entry_locked(entry);
+            }
         }
 
         pcLog("adx_cache: prepared=%u non_adx=%u read_errors=%u alloc_errors=%u playback_hits=%u playback_misses=%u",
               cache_prepared, cache_not_adx, cache_read_failed, cache_alloc_failed,
               cache_play_hits, cache_play_misses);
 
-        cache_reserved_bytes = 0;
+        cache_enabled = 0;
         cache_unlock();
 
-        SDL_DestroyMutex(cache_mutex);
-        cache_mutex = NULL;
-        cache_enabled = 0;
+        /* Keep the small mutex alive while a retired CVFS handle may still call Close.
+         * It will free its buffer through cache_release; the process owns the mutex thereafter. */
+        if (!pinned)
+        {
+            SDL_DestroyMutex(cache_mutex);
+            cache_mutex = NULL;
+        }
     }
 }
