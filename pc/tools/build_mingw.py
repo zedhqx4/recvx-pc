@@ -150,33 +150,30 @@ def patch_mingw_i686_cri_types():
         print("CRI i686 compatibility already applied.", flush=True)
         return
 
-    replacements = (
-        (
-            re.compile(r"(?m)^typedef unsigned int\\s+Uint128\\s+__attribute__ \\(\\(mode \\(TI\\)\\)\\);$"),
-            "#if defined(__MINGW32__) && defined(__i386__)\\n"
-            "typedef unsigned int Uint128; /* RECVX_MINGW_I686_COMPAT */\\n"
-            "#else\\n"
-            "typedef unsigned int Uint128 __attribute__ ((mode (TI)));\\n"
-            "#endif",
-        ),
-        (
-            re.compile(r"(?m)^typedef int\\s+Sint128\\s+__attribute__ \\(\\(mode \\(TI\\)\\)\\);$"),
-            "#if defined(__MINGW32__) && defined(__i386__)\\n"
-            "typedef int Sint128; /* RECVX_MINGW_I686_COMPAT */\\n"
-            "#else\\n"
-            "typedef int Sint128 __attribute__ ((mode (TI)));\\n"
-            "#endif",
-        ),
-    )
-    for pattern, replacement in replacements:
-        text, count = pattern.subn(replacement, text, count=1)
-        if count != 1:
+    lines = text.splitlines(keepends=True)
+    for type_name, base_type in (("Uint128", "unsigned int"), ("Sint128", "int")):
+        matches = [
+            index for index, line in enumerate(lines)
+            if type_name in line and "__attribute__" in line and "mode (TI)" in line
+        ]
+        if len(matches) != 1:
             raise SystemExit(
-                "CRI header layout changed: expected exactly one legacy 128-bit "
-                "typedef; refusing an unsafe MinGW compatibility patch."
+                f"CRI header layout changed: expected one {type_name} TImode typedef; "
+                "refusing an unsafe MinGW compatibility patch."
             )
 
-    header.write_text(text, encoding="utf-8")
+        index = matches[0]
+        original = lines[index]
+        newline = chr(10)
+        lines[index:index + 1] = [
+            "#if defined(__MINGW32__) && defined(__i386__)" + newline,
+            f"typedef {base_type} {type_name}; /* {marker} */" + newline,
+            "#else" + newline,
+            original,
+            "#endif" + newline,
+        ]
+
+    header.write_text("".join(lines), encoding="utf-8")
     print("Applied i686 MinGW compatibility to CRI Uint128/Sint128 only.", flush=True)
 
 
