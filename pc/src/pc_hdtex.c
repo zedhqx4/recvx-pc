@@ -196,6 +196,8 @@ int pcHdTexLogKeys(void)
 /* The background worker may only inspect the immutable index built by hdtex_init().
  * It deliberately does not touch HdRep cache fields (px/failed/logged), transient, or
  * controller glyph selection; those remain owned by the game thread. */
+static unsigned char* load_file(const char* path, int* w, int* h);
+
 int pcHdTexWorkerEnabled(void)
 {
     return state == 1 && !glyphs_on;
