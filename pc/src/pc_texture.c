@@ -12,6 +12,7 @@
 #undef long
 
 #include <SDL3/SDL_atomic.h>
+#include <SDL3/SDL_mutex.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -951,7 +952,7 @@ static void texture_decode_job_run(void* userdata)
         {
             t0 = pcOsTime();
 
-            if (job->hd_idx != NULL && pcHdTexWorkerEnabled())
+            if (texture_external_mutex != NULL && job->hd_idx != NULL && pcHdTexWorkerEnabled())
             {
                 unsigned long long tex_hash = 0;
                 unsigned char hd_pal[1024];
@@ -985,7 +986,7 @@ static void texture_decode_job_run(void* userdata)
                 }
             }
 
-            if (job->hd_rgba == NULL && !SDL_GetAtomicInt(&job->discard))
+            if (texture_external_mutex != NULL && job->hd_rgba == NULL && !SDL_GetAtomicInt(&job->discard))
             {
                 int w = 0, h = 0;
                 unsigned char* px = pcTexReplaceLoadForWorker(
