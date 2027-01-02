@@ -958,8 +958,6 @@ static void texture_decode_job_run(void* userdata)
                 unsigned char hd_pal[1024];
                 unsigned int pal_count = hd_raw_palette(&job->ph, job->clut,
                                                          job->clut_in_vram, hd_pal);
-                job->hd_lookup_done = 1;
-
                 if (pal_count != 0 &&
                     hd_block_hash(job->hd_idx, job->ph.ImageWidth, job->ph.ImageHeight,
                                   job->ph.ImageType == TIM2_IDTEX8, &tex_hash))
@@ -978,12 +976,11 @@ static void texture_decode_job_run(void* userdata)
                         job->hd_rgba = px;
                         job->hd_width = w;
                         job->hd_height = h;
+                        job->hd_lookup_done = 1;
                     }
                     else
                     {
-                        if (px != NULL)
-                            job->hd_lookup_done = 0;  /* preserve the synchronous fallback if the bounded cache is full */
-                        free(px);
+                        free(px);  /* main thread retries lookup if the worker could not retain the image */
                     }
                 }
             }
