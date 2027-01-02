@@ -661,17 +661,6 @@ static int room_phase;
 static unsigned int new_load_n, new_play_n;
 static double new_load_ms, new_play_ms, new_play_max_ms;
 
-void pcTextureRoomPhase(int loading)
-{
-    if (loading && pcJobsEnabled())
-    {
-        /* Finish/free the previous room's private decode snapshots while the
-         * game is already in its room-transition path. */
-        texture_pending_clear();
-    }
-    room_phase = loading ? 1 : 0;
-}
-
 /* Precalentado de la sala (INI tex_prewarm, defecto 0): las texturas nativas se creaban de forma perezosa en el primer dibujo que las
  * usaba, ya con la sala en pantalla (el resumen por sala marcaba 0 durante la carga y decenas ya en juego, con tirones de hasta 100 ms).
  * pcTexturePrewarmRoom las crea al final de la carga. prewarm_mode hace que native_texture_load_impl cree y cachee la textura pero no
@@ -680,98 +669,7 @@ void pcTextureRoomPhase(int loading)
 static int prewarm_mode;
 static unsigned int prewarm_made, prewarm_hit, prewarm_stale;
 static double prewarm_ms;
-
-void pcTextureRoomSummary(void)
-{
-    if (new_load_n + new_play_n != 0u)
-        pcLog("texturas nuevas desde la carga anterior: %u durante la carga (%.1f ms), %u ya en juego (%.1f ms, la peor %.1f ms)",
-              new_load_n, new_load_ms, new_play_n, new_play_ms, new_play_max_ms);
-    if (prewarm_queued != 0u)
-        pcLog("texturas en segundo plano: encoladas %u; llegadas tarde al primer uso %u; obsoletas %u",
-              prewarm_queued, prewarm_late, prewarm_stale);
-    if (prewarm_made != 0u)
-        pcLog("texturas precalentadas: %u decodificadas y subidas (%.1f ms CPU); usadas por el juego: %u",
-              prewarm_made, prewarm_ms, prewarm_hit);
-    new_load_n = new_play_n = 0u;
-    new_load_ms = new_play_ms = new_play_max_ms = 0.0;
-    prewarm_made = prewarm_hit = prewarm_stale = prewarm_queued = prewarm_late = 0u;
-    prewarm_ms = 0.0;
-}
-
-/* Crea, al final de la carga de una sala, las texturas nativas de todas las entradas registradas por njLoadTexture que aun no estan en la
- * cache (decodifica y sube a la GPU, sin enlazar nada). Las entradas ya cacheadas se saltan sin hashear: el enlace normal las valida. Las de
- * paleta en la VRAM usan el banco y la CLUT que haya ahora; si despues cambian, el enlace normal recrea la textura (cuenta como obsoleta). */
-extern NJS_TEXMEMLIST* Ps2_tex_info;
-extern unsigned int Ps2_texmemlist_num;
-
-void pcTexturePrewarmRoom(void)
-{
-    static int enabled = -1;
-    unsigned int i, made = 0;
-    double t0;
-
-    if (enabled < 0) enabled = pcIniGetInt("tex_prewarm", pcIniGetInt("multithread", 0)) != 0;
-    if (!enabled || Ps2_tex_info == NULL) return;
-
-    t0 = pcOsTime();
-
-    if (pcJobsEnabled())
-    {
-        init_tables();
-        if (!texture_pending_atexit_registered)
-        {
-            if (atexit(texture_pending_shutdown) == 0)
-                texture_pending_atexit_registered = 1;
-        }
-
-        for (i = 0; i < Ps2_texmemlist_num; i++)
-        {
-            NJS_TEXMEMLIST* addr = &Ps2_tex_info[i];
-            const TIM2_PICTUREHEADER_EX* ext;
-            PcTextureDecodeJob* job;
-
-            if (addr->count == 0 || addr->texinfo.texsurface.pSurface == NULL) continue;
-            ext = (const TIM2_PICTUREHEADER_EX*)addr->texinfo.texsurface.pSurface;
-            if (memcmp(ext->FileId, "TIM2", 4) != 0 || ext->FormatId > 1) continue;
-            if (find_entry(ext->Gindex, addr->bank) != NULL) continue;
-            if (texture_pending_contains(ext->Gindex, addr->bank)) continue;
-
-            job = texture_decode_job_create(addr);
-            if (job == NULL) continue;
-
-            if (pcJobsSubmit(texture_decode_job_run, job))
-            {
-                texture_pending_add(job);
-                made++;
-            }
-            else
-            {
-                texture_decode_job_free(job);
-            }
-        }
-
-        prewarm_queued += made;
-        pcLog("texturas: %u decodificaciones TIM2 en segundo plano encoladas de %u entradas (%.1f ms de preparacion)",
-              made, Ps2_texmemlist_num, (pcOsTime() - t0) * 1000.0);
-        return;
-    }
-
-    prewarm_mode = 1;
-    for (i = 0; i < Ps2_texmemlist_num; i++) {
-        NJS_TEXMEMLIST* addr = &Ps2_tex_info[i];
-        const TIM2_PICTUREHEADER_EX* ext;
-        if (addr->count == 0 || addr->texinfo.texsurface.pSurface == NULL) continue;
-        ext = (const TIM2_PICTUREHEADER_EX*)addr->texinfo.texsurface.pSurface;
-        if (memcmp(ext->FileId, "TIM2", 4) != 0 || ext->FormatId > 1) continue;
-        if (find_entry(ext->Gindex, addr->bank) != NULL) continue;
-        if (native_texture_load_impl(addr)) made++;
-    }
-    prewarm_mode = 0;
-    prewarm_made += made;
-    prewarm_ms += (pcOsTime() - t0) * 1000.0;
-    pcLog("texturas precalentadas al final de la carga: %u de %u entradas (%.1f ms)", made, Ps2_texmemlist_num, (pcOsTime() - t0) * 1000.0);
-}
-
+static unsigned int prewarm_queued, prewarm_late;
 
 /* Asynchronous TIM2 decode jobs. The worker receives private snapshots only:
  * it never reads game-owned texture memory and never touches the renderer/cache. */
@@ -814,8 +712,6 @@ extern double pcOsTime(void);
 static PcTextureDecodeJob* texture_pending_jobs;
 static size_t texture_pending_bytes;
 static unsigned int texture_pending_count;
-static unsigned int prewarm_queued;
-static unsigned int prewarm_late;
 static int texture_pending_atexit_registered;
 
 static void texture_decode_job_free(PcTextureDecodeJob* job)
@@ -1047,6 +943,7 @@ static PcTextureDecodeJob* texture_decode_job_create(NJS_TEXMEMLIST* addr)
     }
 
     if (texture_pending_count >= PC_TEX_PREWARM_MAX_JOBS ||
+        texture_pending_bytes > PC_TEX_PREWARM_MAX_BYTES ||
         bytes > PC_TEX_PREWARM_MAX_BYTES - texture_pending_bytes)
         return NULL;
 
@@ -1092,6 +989,110 @@ static void texture_pending_add(PcTextureDecodeJob* job)
     texture_pending_bytes += job->alloc_bytes;
     texture_pending_count++;
 }
+
+void pcTextureRoomPhase(int loading)
+{
+    if (loading && pcJobsEnabled())
+    {
+        /* Finish/free the previous room's private decode snapshots while the
+         * game is already in its room-transition path. */
+        texture_pending_clear();
+    }
+    room_phase = loading ? 1 : 0;
+}
+
+
+void pcTextureRoomSummary(void)
+{
+    if (new_load_n + new_play_n != 0u)
+        pcLog("texturas nuevas desde la carga anterior: %u durante la carga (%.1f ms), %u ya en juego (%.1f ms, la peor %.1f ms)",
+              new_load_n, new_load_ms, new_play_n, new_play_ms, new_play_max_ms);
+    if (prewarm_queued != 0u)
+        pcLog("texturas en segundo plano: encoladas %u; llegadas tarde al primer uso %u; obsoletas %u",
+              prewarm_queued, prewarm_late, prewarm_stale);
+    if (prewarm_made != 0u)
+        pcLog("texturas precalentadas: %u decodificadas y subidas (%.1f ms CPU); usadas por el juego: %u",
+              prewarm_made, prewarm_ms, prewarm_hit);
+    new_load_n = new_play_n = 0u;
+    new_load_ms = new_play_ms = new_play_max_ms = 0.0;
+    prewarm_made = prewarm_hit = prewarm_stale = prewarm_queued = prewarm_late = 0u;
+    prewarm_ms = 0.0;
+}
+
+/* Crea, al final de la carga de una sala, las texturas nativas de todas las entradas registradas por njLoadTexture que aun no estan en la
+ * cache (decodifica y sube a la GPU, sin enlazar nada). Las entradas ya cacheadas se saltan sin hashear: el enlace normal las valida. Las de
+ * paleta en la VRAM usan el banco y la CLUT que haya ahora; si despues cambian, el enlace normal recrea la textura (cuenta como obsoleta). */
+extern NJS_TEXMEMLIST* Ps2_tex_info;
+extern unsigned int Ps2_texmemlist_num;
+
+void pcTexturePrewarmRoom(void)
+{
+    static int enabled = -1;
+    unsigned int i, made = 0;
+    double t0;
+
+    if (enabled < 0) enabled = pcIniGetInt("tex_prewarm", pcJobsEnabled() ? pcIniGetInt("multithread", 0) : 0) != 0;
+    if (!enabled || Ps2_tex_info == NULL) return;
+
+    t0 = pcOsTime();
+
+    if (pcJobsEnabled())
+    {
+        init_tables();
+        if (!texture_pending_atexit_registered)
+        {
+            if (atexit(texture_pending_shutdown) == 0)
+                texture_pending_atexit_registered = 1;
+        }
+
+        for (i = 0; i < Ps2_texmemlist_num; i++)
+        {
+            NJS_TEXMEMLIST* addr = &Ps2_tex_info[i];
+            const TIM2_PICTUREHEADER_EX* ext;
+            PcTextureDecodeJob* job;
+
+            if (addr->count == 0 || addr->texinfo.texsurface.pSurface == NULL) continue;
+            ext = (const TIM2_PICTUREHEADER_EX*)addr->texinfo.texsurface.pSurface;
+            if (memcmp(ext->FileId, "TIM2", 4) != 0 || ext->FormatId > 1) continue;
+            if (find_entry(ext->Gindex, addr->bank) != NULL) continue;
+            if (texture_pending_contains(ext->Gindex, addr->bank)) continue;
+
+            job = texture_decode_job_create(addr);
+            if (job == NULL) continue;
+
+            if (pcJobsSubmit(texture_decode_job_run, job))
+            {
+                texture_pending_add(job);
+                made++;
+            }
+            else
+            {
+                texture_decode_job_free(job);
+            }
+        }
+
+        prewarm_queued += made;
+        pcLog("texturas: %u decodificaciones TIM2 en segundo plano encoladas de %u entradas (%.1f ms de preparacion)",
+              made, Ps2_texmemlist_num, (pcOsTime() - t0) * 1000.0);
+        return;
+    }
+
+    prewarm_mode = 1;
+    for (i = 0; i < Ps2_texmemlist_num; i++) {
+        NJS_TEXMEMLIST* addr = &Ps2_tex_info[i];
+        const TIM2_PICTUREHEADER_EX* ext;
+        if (addr->count == 0 || addr->texinfo.texsurface.pSurface == NULL) continue;
+        ext = (const TIM2_PICTUREHEADER_EX*)addr->texinfo.texsurface.pSurface;
+        if (memcmp(ext->FileId, "TIM2", 4) != 0 || ext->FormatId > 1) continue;
+        if (find_entry(ext->Gindex, addr->bank) != NULL) continue;
+        if (native_texture_load_impl(addr)) made++;
+    }
+    prewarm_mode = 0;
+    prewarm_made += made;
+    prewarm_ms += (pcOsTime() - t0) * 1000.0;
+    pcLog("texturas precalentadas al final de la carga: %u de %u entradas (%.1f ms)", made, Ps2_texmemlist_num, (pcOsTime() - t0) * 1000.0);
+}
+
 
 /* Perfil (profile_game=1): CPU de pcNativeTextureLoad por frame, repartido en hash de contenido, decodificacion+subida y enlace. */
 static double tex_ms_total, tex_ms_hash, tex_ms_new, tex_ms_bind;
