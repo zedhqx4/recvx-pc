@@ -24,6 +24,8 @@ static TexReplaceMemo memo[TR_MEMO];
 static int memo_count;
 static int enabled = -1;
 static int si_enabled = -1;
+static int initialized;
+static char texture_dir[900];
 
 /* Textura de la pantalla de estado (altura y peso): el cambio a unidades SI es una opcion propia (units_si) y no depende de tex_replace.
  * Se reconoce por Gindex, formato e image_hash (todos fijos en el juego), asi que el archivo se llama simplemente textures/units_si.png|jpg|bmp|tga. */
@@ -31,6 +33,23 @@ static int si_enabled = -1;
 #define SI_FORMAT 7u
 #define SI_HASH 0x949b409d1fc651cdull
 static int si_absent;
+
+void pcTexReplaceInit(void)
+{
+    char dir[900];
+
+    if (initialized)
+        return;
+
+    enabled = pcIniGetInt("tex_replace", 0) != 0;
+    si_enabled = pcIniGetInt("units_si", 0) != 0;
+    pcPlatformExeDir(dir, sizeof(dir));
+    snprintf(texture_dir, sizeof(texture_dir), "%s/textures", dir);
+    initialized = 1;
+
+    if (enabled) pcLog("tex_replace=1: carpeta textures/ (g<Gindex>_f<PictFormat>.png|jpg|bmp|tga)");
+    if (si_enabled) pcLog("units_si=1: pantalla de estado en unidades SI (textures/units_si.png|jpg|bmp|tga; tiene prioridad sobre tex_replace)");
+}
 
 static int memo_absent(unsigned int g, unsigned int f, unsigned int bank, unsigned long long hash)
 {
@@ -54,10 +73,9 @@ static unsigned char* load_named(const char* name, int* w, int* h, int* has_alph
     static const char* const ext[] = { "png", "jpg", "bmp", "tga" };
     int e;
     for (e = 0; e < 4; e++) {
-        char path[1100], dir[900];
+        char path[1100];
         FILE* fp;
-        pcPlatformExeDir(dir, sizeof dir);   /* junto al exe, no relativo al directorio de trabajo */
-        snprintf(path, sizeof path, "%s/textures/%s.%s", dir, name, ext[e]);
+        snprintf(path, sizeof path, "%s/%s.%s", texture_dir, name, ext[e]);
         fp = fopen(path, "rb");
         if (fp) {
             int comp = 0;
@@ -96,12 +114,7 @@ unsigned char* pcTexReplaceLoad(unsigned int gindex, unsigned int pict_format, u
     int w = 0, h = 0, has_alpha = 0;
     char used[1100];
     unsigned char* px;
-    if (enabled < 0) {
-        enabled = pcIniGetInt("tex_replace", 0) != 0;
-        si_enabled = pcIniGetInt("units_si", 0) != 0;
-        if (enabled) pcLog("tex_replace=1: carpeta textures/ (g<Gindex>_f<PictFormat>.png|jpg|bmp|tga)");
-        if (si_enabled) pcLog("units_si=1: pantalla de estado en unidades SI (textures/units_si.png|jpg|bmp|tga; tiene prioridad sobre tex_replace)");
-    }
+    pcTexReplaceInit();
     if (!orig_rgba || orig_w <= 0 || orig_h <= 0) return NULL;
     px = NULL;
     /* units_si va primero y tiene prioridad sobre tex_replace para esa misma textura. */
@@ -133,6 +146,53 @@ unsigned char* pcTexReplaceLoad(unsigned int gindex, unsigned int pict_format, u
     }
     pcLog("tex_replace: Gindex=%u formato=%u banco=%u -> %s (%dx%d, original %dx%d, alfa %s)", gindex, pict_format, bank, used,
           w, h, orig_w, orig_h, has_alpha ? "propio" : "del original");
+    *out_w = w;
+    *out_h = h;
+    return px;
+}
+
+
+/* Worker variant: same file resolution and alpha preparation, but no writes to the
+ * game-thread memo table or the one-shot units_si diagnostic state. Configuration and
+ * texture_dir are initialized on the main thread before jobs are submitted. */
+unsigned char* pcTexReplaceLoadForWorker(unsigned int gindex, unsigned int pict_format, unsigned int bank,
+                                         const unsigned char* orig_rgba, int orig_w, int orig_h,
+                                         unsigned long long image_hash, int* out_w, int* out_h)
+{
+    int w = 0, h = 0, has_alpha = 0;
+    char used[1100];
+    unsigned char* px = NULL;
+
+    pcTexReplaceInit();
+
+    if (!orig_rgba || orig_w <= 0 || orig_h <= 0 || out_w == NULL || out_h == NULL)
+        return NULL;
+
+    if (si_enabled && gindex == SI_GINDEX && pict_format == SI_FORMAT && image_hash == SI_HASH)
+        px = load_named("units_si", &w, &h, &has_alpha, used, sizeof used);
+
+    if (!px && enabled)
+        px = try_load(gindex, pict_format, bank, image_hash, &w, &h, &has_alpha, used, sizeof used);
+
+    if (!px)
+        return NULL;
+
+    if (!has_alpha)
+    {
+        int x, y;
+        for (y = 0; y < h; y++)
+        {
+            int oy = (int)(((long long)y * orig_h) / h);
+            for (x = 0; x < w; x++)
+            {
+                int ox = (int)(((long long)x * orig_w) / w);
+                px[((size_t)y * w + x) * 4u + 3u] = orig_rgba[((size_t)oy * orig_w + ox) * 4u + 3u];
+            }
+        }
+    }
+
+    pcLog("tex_replace: Gindex=%u formato=%u banco=%u -> %s (%dx%d, original %dx%d, alfa %s)",
+          gindex, pict_format, bank, used, w, h, orig_w, orig_h, has_alpha ? "propio" : "del original");
     *out_w = w;
     *out_h = h;
     return px;
