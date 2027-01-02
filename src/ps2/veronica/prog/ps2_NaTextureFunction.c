@@ -385,7 +385,7 @@ Sint32	njSetTextureNumG(Uint32 globalIndex)
     }
     else 
     {
-        printf("Ps2GlobalIndexTexLoad ERROR!!! %08x\n", &index);
+        printf("Ps2GlobalIndexTexLoad ERROR!!! %08x\n", globalIndex);
         
         exit(0);
     }
@@ -511,7 +511,7 @@ void	njRenderTextureNumG(Uint32 globalIndex)
     }
     else 
     {
-        printf("njRenderTextureNumG ERROR!!! %08x\n", index);
+        printf("njRenderTextureNumG ERROR!!! %08x\n", globalIndex);
         
         exit(0);
     }
