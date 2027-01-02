@@ -73,7 +73,7 @@ def pc_sources(backend=DEFAULT_BACKEND):
 # PC platform files that never include game headers: they talk to Windows/SDL and keep the
 # host's 32-bit "long" (game code is compiled with the EE's 64-bit one, see pc_prefix.h).
 NATIVE_LONG = {
-    "pc/src/pc_os_win32.c", "pc/src/pc_platform.c", "pc/src/pc_audio.c", "pc/src/pc_kernel.c",
+    "pc/src/pc_os_win32.c", "pc/src/pc_platform.c", "pc/src/pc_audio.c", "pc/src/pc_kernel.c", "pc/src/pc_jobs.c",
     "pc/src/pc_cdvd.c", "pc/src/pc_iop.c", "pc/src/pc_iop_tsnddrv.c", "pc/src/pc_sce_misc.c", "pc/src/pc_mpeg.c",
     "pc/src/pc_mc.c", "pc/src/pc_overlay.c",
     "pc/src/pc_os_posix.c", "pc/src/pc_overlay_posix.c",   # empty on Windows; listed so this stays the same set as PC_NATIVE_LONG_SOURCES in the Makefile

@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - linux/build-32
+      - experimental/multithread
     paths:
       - 'src/**'
       - 'include/**'
