@@ -1292,6 +1292,12 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
     int from_predecoded = 0;
     double predecoded_ms = 0.0;
     unsigned char* hd_idx = NULL;
+    unsigned char* predecoded_hd = NULL;
+    unsigned char* predecoded_replace = NULL;
+    int predecoded_hd_w = 0, predecoded_hd_h = 0;
+    int predecoded_replace_w = 0, predecoded_replace_h = 0;
+    int predecoded_hd_lookup_done = 0;
+    size_t predecoded_external_bytes = 0;
     PcTextureDecodeJob* decode_job;
 
     texture_pending_cleanup_done();
@@ -1405,10 +1411,21 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         {
             rgba = decode_job->rgba;
             hd_idx = decode_job->hd_idx;
+            predecoded_hd = decode_job->hd_rgba;
+            predecoded_replace = decode_job->replace_rgba;
+            predecoded_hd_w = decode_job->hd_width;
+            predecoded_hd_h = decode_job->hd_height;
+            predecoded_replace_w = decode_job->replace_width;
+            predecoded_replace_h = decode_job->replace_height;
+            predecoded_hd_lookup_done = decode_job->hd_lookup_done;
+            predecoded_external_bytes = decode_job->external_alloc_bytes;
             decode_job->rgba = NULL;
             decode_job->hd_idx = NULL;
+            decode_job->hd_rgba = NULL;
+            decode_job->replace_rgba = NULL;
+            decode_job->external_alloc_bytes = 0;
             decoded_ok = decode_job->decoded_ok;
-            predecoded_ms = decode_job->decode_ms;
+            predecoded_ms = decode_job->decode_ms + decode_job->external_ms;
             texture_decode_job_free(decode_job);
             decode_job = NULL;
 
@@ -1423,8 +1440,14 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
             {
                 free(rgba);
                 free(hd_idx);
+                free(predecoded_hd);
+                pcTexReplaceFree(predecoded_replace);
+                texture_external_release(predecoded_external_bytes);
                 rgba = NULL;
                 hd_idx = NULL;
+                predecoded_hd = NULL;
+                predecoded_replace = NULL;
+                predecoded_external_bytes = 0;
                 decoded_ok = 0;
                 prewarm_stale++;
             }
