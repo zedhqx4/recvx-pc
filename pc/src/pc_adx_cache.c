@@ -849,24 +849,18 @@ void pcAdxCacheDropPartition(int partition_id)
 
         dropped++;
 
-        if (entry->state == PC_ADX_ENTRY_READY && entry->refs != 0)
+        if ((entry->state == PC_ADX_ENTRY_READY ||
+             entry->state == PC_ADX_ENTRY_RETIRED) &&
+            entry->refs != 0)
         {
-            /* An active ADX stream still owns the old data. Let it finish. */
+            /* An active ADX stream still owns the old data. Keep its lease
+             * tracked even when this partition is dropped more than once. */
             entry->state = PC_ADX_ENTRY_RETIRED;
-        }
-        else if (entry->state == PC_ADX_ENTRY_QUEUED ||
-                 entry->state == PC_ADX_ENTRY_LOADING ||
-                 entry->state == PC_ADX_ENTRY_READY)
-        {
-            cache_reset_entry_locked(entry);
         }
         else
         {
-            entry->generation = next_generation(entry->generation);
-            entry->state = PC_ADX_ENTRY_EMPTY;
-            entry->bytes = 0;
-            entry->data = NULL;
-            entry->refs = 0;
+            /* Also invalidates queued/running jobs by advancing generation. */
+            cache_reset_entry_locked(entry);
         }
     }
 
