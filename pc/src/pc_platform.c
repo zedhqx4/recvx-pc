@@ -21,6 +21,7 @@
 #include "pc_audio.h"
 #include "../res/version.h"
 #include "pc_kernel.h"
+#include "pc_jobs.h"
 
 static unsigned int frames;   /* frames presented */
 static struct { double last, sum, worst, swap, present; int n; } frame_time;
@@ -808,6 +809,12 @@ void pcVideoInit(void)
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
     {
         pcPlatformFatal("SDL_Init failed: %s", SDL_GetError());
+    }
+
+    pcJobsInit(pcIniGetInt("multithread", 0) != 0);
+    if (pcJobsEnabled())
+    {
+        atexit(pcJobsShutdown);
     }
 
     pcLog("video: SDL video driver '%s'", SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "?");

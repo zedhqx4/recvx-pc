@@ -140,6 +140,8 @@ Optional, next to `recvx.exe`, one `key=value` per line (the settings app writes
 | `saves=` | save folder (default: `saves` next to the exe; a relative path is relative to the exe, and missing folders are created) |
 | `hd_textures=` | not supported by the native renderer at the moment (the PCSX2 pack lookup depended on the removed GS emulator); kept in the INI for the planned HD fonts |
 | `debug_save=1` | debug: the "Save anywhere" key (F5) opens the typewriter's save screen anywhere in normal play, without an ink ribbon |
+| `multithread=1` | experimental: enables one low-priority native worker for PC-side CPU tasks (default `0`); game logic and renderer calls remain on the main thread |
+| `tex_prewarm=1` | prepares room textures before first use; defaults to `0`, or to `1` when `multithread=1`; with the worker enabled, TIM2 decoding runs in the background and GPU upload stays on the main thread |
 | `scale=` | internal resolution multiplier, 1 to 8 (default 3: 1920x1440 at 4:3) |
 | `aspect=` | display aspect, e.g. `16:9` or `21:9` (default `4:3`) |
 | `window=` | window size, e.g. `1920x1080` (default: 960 pixels high at the chosen aspect) |

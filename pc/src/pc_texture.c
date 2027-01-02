@@ -1,6 +1,7 @@
 /* Native TIM2 asset loader. Decodes source image/CLUT data directly into linear RGBA
  * and uploads a standalone OpenGL texture; it has no GS VRAM, TEX0 packet or GIF dependency. */
 #include <stdint.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +11,7 @@
 #include "pc_renderer.h"
 #include "pc_platform.h"
 #include "../include/pc_texture.h"
+#include "../include/pc_jobs.h"
 #include "../include/pc_texreplace.h"
 #include "../include/pc_hdtex.h"
 #define XXH_INLINE_ALL
@@ -659,7 +661,16 @@ static int room_phase;
 static unsigned int new_load_n, new_play_n;
 static double new_load_ms, new_play_ms, new_play_max_ms;
 
-void pcTextureRoomPhase(int loading) { room_phase = loading ? 1 : 0; }
+void pcTextureRoomPhase(int loading)
+{
+    if (loading && pcJobsEnabled())
+    {
+        /* Finish/free the previous room's private decode snapshots while the
+         * game is already in its room-transition path. */
+        texture_pending_clear();
+    }
+    room_phase = loading ? 1 : 0;
+}
 
 /* Precalentado de la sala (INI tex_prewarm, defecto 0): las texturas nativas se creaban de forma perezosa en el primer dibujo que las
  * usaba, ya con la sala en pantalla (el resumen por sala marcaba 0 durante la carga y decenas ya en juego, con tirones de hasta 100 ms).
@@ -675,12 +686,15 @@ void pcTextureRoomSummary(void)
     if (new_load_n + new_play_n != 0u)
         pcLog("texturas nuevas desde la carga anterior: %u durante la carga (%.1f ms), %u ya en juego (%.1f ms, la peor %.1f ms)",
               new_load_n, new_load_ms, new_play_n, new_play_ms, new_play_max_ms);
+    if (prewarm_queued != 0u)
+        pcLog("texturas en segundo plano: encoladas %u; llegadas tarde al primer uso %u; obsoletas %u",
+              prewarm_queued, prewarm_late, prewarm_stale);
     if (prewarm_made != 0u)
-        pcLog("texturas precalentadas: %u (%.1f ms); usadas despues en juego: %u; recreadas porque cambiaron paleta o banco: %u; sin usar: %u",
-              prewarm_made, prewarm_ms, prewarm_hit, prewarm_stale, prewarm_made > prewarm_hit + prewarm_stale ? prewarm_made - prewarm_hit - prewarm_stale : 0u);
+        pcLog("texturas precalentadas: %u decodificadas y subidas (%.1f ms CPU); usadas por el juego: %u",
+              prewarm_made, prewarm_ms, prewarm_hit);
     new_load_n = new_play_n = 0u;
     new_load_ms = new_play_ms = new_play_max_ms = 0.0;
-    prewarm_made = prewarm_hit = prewarm_stale = 0u;
+    prewarm_made = prewarm_hit = prewarm_stale = prewarm_queued = prewarm_late = 0u;
     prewarm_ms = 0.0;
 }
 
@@ -696,10 +710,52 @@ void pcTexturePrewarmRoom(void)
     unsigned int i, made = 0;
     double t0;
 
-    if (enabled < 0) enabled = pcIniGetInt("tex_prewarm", 0) != 0;
+    if (enabled < 0) enabled = pcIniGetInt("tex_prewarm", pcIniGetInt("multithread", 0)) != 0;
     if (!enabled || Ps2_tex_info == NULL) return;
 
     t0 = pcOsTime();
+
+    if (pcJobsEnabled())
+    {
+        init_tables();
+        if (!texture_pending_atexit_registered)
+        {
+            if (atexit(texture_pending_shutdown) == 0)
+                texture_pending_atexit_registered = 1;
+        }
+
+        for (i = 0; i < Ps2_texmemlist_num; i++)
+        {
+            NJS_TEXMEMLIST* addr = &Ps2_tex_info[i];
+            const TIM2_PICTUREHEADER_EX* ext;
+            PcTextureDecodeJob* job;
+
+            if (addr->count == 0 || addr->texinfo.texsurface.pSurface == NULL) continue;
+            ext = (const TIM2_PICTUREHEADER_EX*)addr->texinfo.texsurface.pSurface;
+            if (memcmp(ext->FileId, "TIM2", 4) != 0 || ext->FormatId > 1) continue;
+            if (find_entry(ext->Gindex, addr->bank) != NULL) continue;
+            if (texture_pending_contains(ext->Gindex, addr->bank)) continue;
+
+            job = texture_decode_job_create(addr);
+            if (job == NULL) continue;
+
+            if (pcJobsSubmit(texture_decode_job_run, job))
+            {
+                texture_pending_add(job);
+                made++;
+            }
+            else
+            {
+                texture_decode_job_free(job);
+            }
+        }
+
+        prewarm_queued += made;
+        pcLog("texturas: %u decodificaciones TIM2 en segundo plano encoladas de %u entradas (%.1f ms de preparacion)",
+              made, Ps2_texmemlist_num, (pcOsTime() - t0) * 1000.0);
+        return;
+    }
+
     prewarm_mode = 1;
     for (i = 0; i < Ps2_texmemlist_num; i++) {
         NJS_TEXMEMLIST* addr = &Ps2_tex_info[i];
@@ -714,6 +770,327 @@ void pcTexturePrewarmRoom(void)
     prewarm_made += made;
     prewarm_ms += (pcOsTime() - t0) * 1000.0;
     pcLog("texturas precalentadas al final de la carga: %u de %u entradas (%.1f ms)", made, Ps2_texmemlist_num, (pcOsTime() - t0) * 1000.0);
+}
+
+
+/* Asynchronous TIM2 decode jobs. The worker receives private snapshots only:
+ * it never reads game-owned texture memory and never touches the renderer/cache. */
+#define PC_TEX_PREWARM_MAX_JOBS 128u
+#define PC_TEX_PREWARM_MAX_BYTES (64u * 1024u * 1024u)
+
+enum
+{
+    PC_TEX_JOB_QUEUED = 0,
+    PC_TEX_JOB_RUNNING = 1,
+    PC_TEX_JOB_DONE = 2
+};
+
+typedef struct PcTextureDecodeJob
+{
+    struct PcTextureDecodeJob* next;
+    TIM2_PICTUREHEADER_EX ext;
+    TIM2_PICTUREHEADER ph;
+    unsigned char* image;
+    unsigned char* clut;
+    unsigned char* rgba;
+    unsigned char* hd_idx;
+    size_t image_size;
+    size_t clut_size;
+    size_t pixels;
+    size_t alloc_bytes;
+    uint64_t image_hash;
+    uint64_t clut_hash;
+    unsigned int gindex;
+    unsigned int bank;
+    int clut_in_vram;
+    int decoded_ok;
+    double decode_ms;
+    _Atomic int state;
+    _Atomic int discard;
+} PcTextureDecodeJob;
+
+extern double pcOsTime(void);
+
+static PcTextureDecodeJob* texture_pending_jobs;
+static size_t texture_pending_bytes;
+static unsigned int texture_pending_count;
+static unsigned int prewarm_queued;
+static unsigned int prewarm_late;
+static int texture_pending_atexit_registered;
+
+static void texture_decode_job_free(PcTextureDecodeJob* job)
+{
+    if (job == NULL) return;
+    free(job->image);
+    free(job->clut);
+    free(job->rgba);
+    free(job->hd_idx);
+    free(job);
+}
+
+static void texture_pending_unlink(PcTextureDecodeJob** link)
+{
+    PcTextureDecodeJob* job = *link;
+    *link = job->next;
+    if (texture_pending_bytes >= job->alloc_bytes)
+        texture_pending_bytes -= job->alloc_bytes;
+    else
+        texture_pending_bytes = 0;
+    if (texture_pending_count != 0)
+        texture_pending_count--;
+    job->next = NULL;
+}
+
+static void texture_pending_cleanup_done(void)
+{
+    PcTextureDecodeJob** link = &texture_pending_jobs;
+
+    while (*link != NULL)
+    {
+        PcTextureDecodeJob* job = *link;
+        if (atomic_load_explicit(&job->state, memory_order_acquire) == PC_TEX_JOB_DONE &&
+            atomic_load_explicit(&job->discard, memory_order_relaxed))
+        {
+            texture_pending_unlink(link);
+            texture_decode_job_free(job);
+        }
+        else
+        {
+            link = &job->next;
+        }
+    }
+}
+
+static void texture_pending_clear(void)
+{
+    PcTextureDecodeJob* job;
+
+    /* The previous room's source buffers may already have been recycled. Jobs
+     * only own snapshots, but finish them before releasing those snapshots. */
+    pcJobsWaitIdle();
+
+    while ((job = texture_pending_jobs) != NULL)
+    {
+        texture_pending_jobs = job->next;
+        texture_decode_job_free(job);
+    }
+
+    texture_pending_bytes = 0;
+    texture_pending_count = 0;
+}
+
+static void texture_pending_shutdown(void)
+{
+    texture_pending_clear();
+}
+
+static int texture_pending_contains(unsigned int gindex, unsigned int bank)
+{
+    PcTextureDecodeJob* job;
+    for (job = texture_pending_jobs; job != NULL; job = job->next)
+        if (job->gindex == gindex && job->bank == bank)
+            return 1;
+    return 0;
+}
+
+static void texture_pending_discard(unsigned int gindex, unsigned int bank)
+{
+    PcTextureDecodeJob* job;
+    for (job = texture_pending_jobs; job != NULL; job = job->next)
+    {
+        if (job->gindex == gindex && job->bank == bank)
+        {
+            atomic_store_explicit(&job->discard, 1, memory_order_relaxed);
+            break;
+        }
+    }
+    texture_pending_cleanup_done();
+}
+
+static PcTextureDecodeJob* texture_pending_take(
+    unsigned int gindex, unsigned int bank, uint64_t image_hash, uint64_t clut_hash,
+    const TIM2_PICTUREHEADER_EX* ext, const TIM2_PICTUREHEADER* ph, int clut_in_vram)
+{
+    PcTextureDecodeJob** link = &texture_pending_jobs;
+
+    while (*link != NULL)
+    {
+        PcTextureDecodeJob* job = *link;
+        int state;
+
+        if (job->gindex != gindex || job->bank != bank)
+        {
+            link = &job->next;
+            continue;
+        }
+
+        state = atomic_load_explicit(&job->state, memory_order_acquire);
+        if (state != PC_TEX_JOB_DONE)
+        {
+            atomic_store_explicit(&job->discard, 1, memory_order_relaxed);
+            prewarm_late++;
+            return NULL;
+        }
+
+        texture_pending_unlink(link);
+
+        if (atomic_load_explicit(&job->discard, memory_order_relaxed) ||
+            !job->decoded_ok ||
+            job->image_hash != image_hash || job->clut_hash != clut_hash ||
+            job->image_size != ph->ImageSize ||
+            job->clut_in_vram != clut_in_vram ||
+            job->ext.FormatId != ext->FormatId ||
+            job->ext.PictFormat != ext->PictFormat ||
+            job->ext.OrgColorType != ext->OrgColorType ||
+            job->ph.ImageType != ph->ImageType ||
+            job->ph.ClutType != ph->ClutType ||
+            job->ph.ClutColors != ph->ClutColors ||
+            job->ph.ImageSize != ph->ImageSize ||
+            job->ph.ImageWidth != ph->ImageWidth ||
+            job->ph.ImageHeight != ph->ImageHeight ||
+            job->ph.ClutSize != ph->ClutSize)
+        {
+            prewarm_stale++;
+            texture_decode_job_free(job);
+            return NULL;
+        }
+
+        return job;
+    }
+
+    return NULL;
+}
+
+static void texture_decode_job_run(void* userdata)
+{
+    PcTextureDecodeJob* job = (PcTextureDecodeJob*)userdata;
+    double t0;
+
+    atomic_store_explicit(&job->state, PC_TEX_JOB_RUNNING, memory_order_release);
+
+    if (!atomic_load_explicit(&job->discard, memory_order_relaxed))
+    {
+        t0 = pcOsTime();
+        job->image_hash = hash_bytes(job->image, job->image_size);
+        job->clut_hash = hash_bytes(job->clut, job->clut_size);
+        job->decoded_ok = decode_tim2(&job->ext, &job->ph, job->image, job->clut,
+                                      job->clut_in_vram, job->rgba, job->hd_idx);
+        job->decode_ms = (pcOsTime() - t0) * 1000.0;
+    }
+
+    atomic_store_explicit(&job->state, PC_TEX_JOB_DONE, memory_order_release);
+}
+
+static PcTextureDecodeJob* texture_decode_job_create(NJS_TEXMEMLIST* addr)
+{
+    const TIM2_PICTUREHEADER_EX* ext;
+    const TIM2_PICTUREHEADER* ph;
+    const unsigned char* image;
+    const unsigned char* clut;
+    size_t pixels, bytes;
+    size_t image_size, clut_size;
+    int clut_in_vram = 0;
+    int want_hd_idx = 0;
+    PcTextureDecodeJob* job;
+
+    if (addr == NULL || addr->texinfo.texsurface.pSurface == NULL)
+        return NULL;
+
+    ext = (const TIM2_PICTUREHEADER_EX*)addr->texinfo.texsurface.pSurface;
+    if (memcmp(ext->FileId, "TIM2", 4) != 0 || ext->FormatId > 1)
+        return NULL;
+
+    ph = (const TIM2_PICTUREHEADER*)((const unsigned char*)ext + ((ext->FormatId != 0) ? 128 : 16));
+    if (ph->HeaderSize < sizeof(TIM2_PICTUREHEADER) ||
+        ph->ImageSize == 0 ||
+        ph->ImageWidth == 0 || ph->ImageHeight == 0 ||
+        ph->TotalSize < ph->HeaderSize ||
+        ph->ImageSize > ph->TotalSize - ph->HeaderSize ||
+        ph->ClutSize > ph->TotalSize - ph->HeaderSize - ph->ImageSize)
+        return NULL;
+
+    image = (const unsigned char*)ph + ph->HeaderSize;
+    clut = image + ph->ImageSize;
+    image_size = ph->ImageSize;
+    clut_size = ph->ClutSize;
+
+    if (ext->PictFormat >= 5 && ext->PictFormat <= 8 &&
+        (ph->ImageType == TIM2_IDTEX4 || ph->ImageType == TIM2_IDTEX8))
+    {
+        unsigned int first = ((addr->bank >> 4) & 3u) * 256u +
+            (ph->ImageType == TIM2_IDTEX4 ? (addr->bank & 0xFu) * 16u : 0u);
+        clut = vram_clut + (size_t)first * 4u;
+        clut_size = (size_t)(ph->ImageType == TIM2_IDTEX4 ? 16u : 256u) * 4u;
+        clut_in_vram = 1;
+    }
+
+    pixels = (size_t)ph->ImageWidth * (size_t)ph->ImageHeight;
+    if (pixels == 0 || pixels > (size_t)2048 * 2048 || pixels > SIZE_MAX / 4u)
+        return NULL;
+
+    if (pcHdTexWantKeys() &&
+        (ph->ImageType == TIM2_IDTEX4 || ph->ImageType == TIM2_IDTEX8) &&
+        (clut_in_vram || (ph->ClutType & 0x7Fu) == (unsigned)TIM2_RGB32))
+        want_hd_idx = 1;
+
+    bytes = sizeof(*job);
+    if (image_size > SIZE_MAX - bytes) return NULL;
+    bytes += image_size;
+    if (clut_size > SIZE_MAX - bytes) return NULL;
+    bytes += clut_size;
+    if (pixels * 4u > SIZE_MAX - bytes) return NULL;
+    bytes += pixels * 4u;
+    if (want_hd_idx)
+    {
+        if (pixels > SIZE_MAX - bytes) return NULL;
+        bytes += pixels;
+    }
+
+    if (texture_pending_count >= PC_TEX_PREWARM_MAX_JOBS ||
+        bytes > PC_TEX_PREWARM_MAX_BYTES - texture_pending_bytes)
+        return NULL;
+
+    job = (PcTextureDecodeJob*)calloc(1, sizeof(*job));
+    if (job == NULL) return NULL;
+
+    job->ext = *ext;
+    job->ph = *ph;
+    job->image_size = image_size;
+    job->clut_size = clut_size;
+    job->pixels = pixels;
+    job->gindex = ext->Gindex;
+    job->bank = addr->bank;
+    job->clut_in_vram = clut_in_vram;
+
+    job->image = (unsigned char*)malloc(image_size);
+    job->clut = clut_size ? (unsigned char*)malloc(clut_size) : NULL;
+    job->rgba = (unsigned char*)malloc(pixels * 4u);
+    if (want_hd_idx)
+        job->hd_idx = (unsigned char*)malloc(pixels);
+
+    if (job->image == NULL || (clut_size != 0 && job->clut == NULL) ||
+        job->rgba == NULL)
+    {
+        texture_decode_job_free(job);
+        return NULL;
+    }
+
+    memcpy(job->image, image, image_size);
+    if (clut_size != 0) memcpy(job->clut, clut, clut_size);
+    job->alloc_bytes = sizeof(*job) + image_size + clut_size + pixels * 4u +
+        (job->hd_idx != NULL ? pixels : 0u);
+
+    atomic_init(&job->state, PC_TEX_JOB_QUEUED);
+    atomic_init(&job->discard, 0);
+    return job;
+}
+
+static void texture_pending_add(PcTextureDecodeJob* job)
+{
+    job->next = texture_pending_jobs;
+    texture_pending_jobs = job;
+    texture_pending_bytes += job->alloc_bytes;
+    texture_pending_count++;
 }
 
 /* Perfil (profile_game=1): CPU de pcNativeTextureLoad por frame, repartido en hash de contenido, decodificacion+subida y enlace. */
@@ -766,7 +1143,12 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
     int clut_in_vram = 0;
     double bind_t0 = 0.0;
     int decoded_ok;
+    int from_predecoded = 0;
+    double predecoded_ms = 0.0;
     unsigned char* hd_idx = NULL;
+    PcTextureDecodeJob* decode_job;
+
+    texture_pending_cleanup_done();
 
     if (addr == NULL || addr->texinfo.texsurface.pSurface == NULL) {
         pcRendererBindTexture(0);
@@ -861,6 +1243,7 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         entry->pict_format == ph->PictFormat) {
         texture = entry->texture;
         entry->last_frame = pcRendererFrameNumber();
+        texture_pending_discard(gindex, bank);
         if (entry->prewarmed && !prewarm_mode) { prewarm_hit++; entry->prewarmed = 0; }
     } else {
         if (entry && entry->prewarmed && !prewarm_mode) prewarm_stale++;   /* precalentada con otra paleta o imagen */
@@ -871,39 +1254,72 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
             pcRendererBindTexture(0);
             return 0;
         }
-        rgba = (unsigned char*)malloc(pixels * 4u);
-        if (rgba == NULL) return 0;
+        decode_job = texture_pending_take(gindex, bank, ih, ch, ext, ph, clut_in_vram);
+        if (decode_job != NULL)
         {
-            /* Doble comprobacion: tras decodificar, la imagen y la paleta de origen deben seguir dando el mismo hash que antes de decodificar
-             * (si el juego las estaba escribiendo, se decodifico un estado a medias). Hasta 3 intentos; si no se estabiliza no se cachea y el
-             * juego la vuelve a pedir en el siguiente frame. */
-            int attempt, stable = 0;
-            decoded_ok = 0;
-            if (pcHdTexWantKeys()) {
-                if ((ph->ImageType == TIM2_IDTEX4 || ph->ImageType == TIM2_IDTEX8) && (clut_in_vram || (ph->ClutType & 0x7Fu) == (unsigned)TIM2_RGB32))
-                    hd_idx = (unsigned char*)malloc(pixels);   /* raster de indices para la clave PCSX2 */
-                else if (pcHdTexLogKeys() && hd_logged_lines < 3000u) {
-                    hd_logged_lines++;
-                    pcLog("hd_textures: Gindex=%u bank=%u %ux%u ImageType=%u paleta_en_VRAM=%d: sin clave PCSX2 (solo se soportan 4 y 8 bits con paleta RGB32)",
-                          gindex, bank, (unsigned)ph->ImageWidth, (unsigned)ph->ImageHeight, (unsigned)ph->ImageType, clut_in_vram ? 1 : 0);
-                }
+            rgba = decode_job->rgba;
+            hd_idx = decode_job->hd_idx;
+            decode_job->rgba = NULL;
+            decode_job->hd_idx = NULL;
+            decoded_ok = decode_job->decoded_ok;
+            predecoded_ms = decode_job->decode_ms;
+            texture_decode_job_free(decode_job);
+            decode_job = NULL;
+
+            /* Match the old post-decode stability check before accepting the
+             * immutable worker result. */
+            if (decoded_ok && hash_bytes(image, image_size) == ih &&
+                hash_bytes(clut, clut_size) == ch)
+            {
+                from_predecoded = 1;
             }
-            for (attempt = 0; attempt < 3 && !stable; attempt++) {
-                decoded_ok = decode_tim2(ext, ph, image, clut, clut_in_vram, rgba, hd_idx);
-                if (!decoded_ok) break;
-                if (hash_bytes(image, image_size) == ih && hash_bytes(clut, clut_size) == ch) stable = 1;
-                else {
-                    ih = hash_bytes(image, image_size);
-                    ch = hash_bytes(clut, clut_size);
-                    image_hash_memo[(unsigned int)(((uintptr_t)image >> 4) % IMAGE_HASH_MEMO_N)].valid = 0;
-                }
-            }
-            if (decoded_ok && !stable) {
+            else
+            {
                 free(rgba);
                 free(hd_idx);
-                pcRendererBindTexture(0);
-                pcPerfEvent("texture_unstable", 0.0, "source changed while decoding");
-                return 0;
+                rgba = NULL;
+                hd_idx = NULL;
+                decoded_ok = 0;
+                prewarm_stale++;
+            }
+        }
+
+        if (!from_predecoded)
+        {
+            rgba = (unsigned char*)malloc(pixels * 4u);
+            if (rgba == NULL) return 0;
+            {
+                /* Doble comprobacion: tras decodificar, la imagen y la paleta de origen deben seguir dando el mismo hash que antes de decodificar
+                 * (si el juego las estaba escribiendo, se decodifico un estado a medias). Hasta 3 intentos; si no se estabiliza no se cachea y el
+                 * juego la vuelve a pedir en el siguiente frame. */
+                int attempt, stable = 0;
+                decoded_ok = 0;
+                if (pcHdTexWantKeys()) {
+                    if ((ph->ImageType == TIM2_IDTEX4 || ph->ImageType == TIM2_IDTEX8) && (clut_in_vram || (ph->ClutType & 0x7Fu) == (unsigned)TIM2_RGB32))
+                        hd_idx = (unsigned char*)malloc(pixels);   /* raster de indices para la clave PCSX2 */
+                    else if (pcHdTexLogKeys() && hd_logged_lines < 3000u) {
+                        hd_logged_lines++;
+                        pcLog("hd_textures: Gindex=%u bank=%u %ux%u ImageType=%u paleta_en_VRAM=%d: sin clave PCSX2 (solo se soportan 4 y 8 bits con paleta RGB32)",
+                              gindex, bank, (unsigned)ph->ImageWidth, (unsigned)ph->ImageHeight, (unsigned)ph->ImageType, clut_in_vram ? 1 : 0);
+                    }
+                }
+                for (attempt = 0; attempt < 3 && !stable; attempt++) {
+                    decoded_ok = decode_tim2(ext, ph, image, clut, clut_in_vram, rgba, hd_idx);
+                    if (!decoded_ok) break;
+                    if (hash_bytes(image, image_size) == ih && hash_bytes(clut, clut_size) == ch) stable = 1;
+                    else {
+                        ih = hash_bytes(image, image_size);
+                        ch = hash_bytes(clut, clut_size);
+                        image_hash_memo[(unsigned int)(((uintptr_t)image >> 4) % IMAGE_HASH_MEMO_N)].valid = 0;
+                    }
+                }
+                if (decoded_ok && !stable) {
+                    free(rgba);
+                    free(hd_idx);
+                    pcRendererBindTexture(0);
+                    pcPerfEvent("texture_unstable", 0.0, "source changed while decoding");
+                    return 0;
+                }
             }
         }
         if (!decoded_ok) {
@@ -997,6 +1413,12 @@ static int native_texture_load_impl(NJS_TEXMEMLIST* addr)
         entry->texture = texture;
         entry->last_frame = pcRendererFrameNumber();
         entry->prewarmed = (unsigned char)(prewarm_mode != 0);
+        if (from_predecoded) {
+            entry->prewarmed = 0;
+            prewarm_made++;
+            prewarm_hit++;
+            prewarm_ms += predecoded_ms;
+        }
         if (tn0 != 0.0) { tex_ms_new += pcGameProfileNowMs() - tn0; tex_calls_new++; }
         {
             double dt = (pcOsTime() - new_t0) * 1000.0;
