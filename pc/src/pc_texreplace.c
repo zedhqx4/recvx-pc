@@ -191,8 +191,6 @@ unsigned char* pcTexReplaceLoadForWorker(unsigned int gindex, unsigned int pict_
         }
     }
 
-    pcLog("tex_replace: Gindex=%u formato=%u banco=%u -> %s (%dx%d, original %dx%d, alfa %s)",
-          gindex, pict_format, bank, used, w, h, orig_w, orig_h, has_alpha ? "propio" : "del original");
     *out_w = w;
     *out_h = h;
     return px;
