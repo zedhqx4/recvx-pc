@@ -193,6 +193,60 @@ int pcHdTexLogKeys(void)
     return log_keys;
 }
 
+/* The background worker may only inspect the immutable index built by hdtex_init().
+ * It deliberately does not touch HdRep cache fields (px/failed/logged), transient, or
+ * controller glyph selection; those remain owned by the game thread. */
+int pcHdTexWorkerEnabled(void)
+{
+    return state == 1 && !glyphs_on;
+}
+
+unsigned char* pcHdTexLoadForWorker(unsigned long long tex_hash, unsigned long long clut_hash,
+                                    unsigned int bits, int* w, int* h)
+{
+    HdRep key, *r;
+
+    if (state != 1 || glyphs_on || w == NULL || h == NULL)
+        return NULL;
+
+    memset(&key, 0, sizeof key);
+    key.tex = tex_hash;
+    key.bits = bits;
+    key.has_clut = 1;
+    key.clut = clut_hash;
+
+    r = (HdRep*)bsearch(&key, reps, (size_t)nreps, sizeof *reps, cmp_rep);
+    if (r == NULL)
+    {
+        key.has_clut = 0;
+        key.clut = 0;
+        r = (HdRep*)bsearch(&key, reps, (size_t)nreps, sizeof *reps, cmp_rep);
+    }
+
+    if (r == NULL && any_palette)
+    {
+        int lo = 0, hi = nreps;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) / 2;
+            if (reps[mid].tex < tex_hash ||
+                (reps[mid].tex == tex_hash && reps[mid].bits < bits))
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        if (lo < nreps && reps[lo].tex == tex_hash && reps[lo].bits == bits)
+            r = &reps[lo];
+    }
+
+    if (r == NULL)
+        return NULL;
+
+    /* load_file returns an independently owned malloc buffer. The worker never
+     * installs it into the shared HD cache; ownership transfers with the job. */
+    return load_file(r->path, w, h);
+}
+
 /* ---- carga de imagenes ------------------------------------------------------------------------------------------------ */
 
 static unsigned int rd32(const unsigned char* p)
