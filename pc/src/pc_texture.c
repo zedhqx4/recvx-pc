@@ -683,6 +683,10 @@ static unsigned int prewarm_queued, prewarm_late;
  * it never reads game-owned texture memory and never touches the renderer/cache. */
 #define PC_TEX_PREWARM_MAX_JOBS 128u
 #define PC_TEX_PREWARM_MAX_BYTES (64u * 1024u * 1024u)
+/* External replacement images are optional worker outputs. Bound retained decoded
+ * replacements separately so a room with many HD assets cannot consume unbounded RAM. */
+#define PC_TEX_PREWARM_MAX_EXTRA_BYTES (64u * 1024u * 1024u)
+#define PC_TEX_PREWARM_MAX_EXTRA_IMAGE_BYTES (32u * 1024u * 1024u)
 
 enum
 {
@@ -700,10 +704,16 @@ typedef struct PcTextureDecodeJob
     unsigned char* clut;
     unsigned char* rgba;
     unsigned char* hd_idx;
+    unsigned char* hd_rgba;
+    unsigned char* replace_rgba;
     size_t image_size;
     size_t clut_size;
     size_t pixels;
     size_t alloc_bytes;
+    size_t external_alloc_bytes;
+    int hd_width, hd_height;
+    int replace_width, replace_height;
+    int hd_lookup_done;
     uint64_t image_hash;
     uint64_t clut_hash;
     unsigned int gindex;
@@ -721,6 +731,50 @@ static PcTextureDecodeJob* texture_pending_jobs;
 static size_t texture_pending_bytes;
 static unsigned int texture_pending_count;
 static int texture_pending_atexit_registered;
+static SDL_Mutex* texture_external_mutex;
+static size_t texture_external_bytes;
+
+static int texture_external_reserve(PcTextureDecodeJob* job, size_t bytes)
+{
+    int ok = 0;
+
+    if (job == NULL || texture_external_mutex == NULL || bytes == 0 ||
+        bytes > PC_TEX_PREWARM_MAX_EXTRA_IMAGE_BYTES)
+        return 0;
+
+    SDL_LockMutex(texture_external_mutex);
+    if (texture_external_bytes <= PC_TEX_PREWARM_MAX_EXTRA_BYTES &&
+        bytes <= PC_TEX_PREWARM_MAX_EXTRA_BYTES - texture_external_bytes)
+    {
+        texture_external_bytes += bytes;
+        job->external_alloc_bytes += bytes;
+        ok = 1;
+    }
+    SDL_UnlockMutex(texture_external_mutex);
+
+    return ok;
+}
+
+static void texture_external_release(size_t bytes)
+{
+    if (bytes == 0 || texture_external_mutex == NULL)
+        return;
+
+    SDL_LockMutex(texture_external_mutex);
+    if (texture_external_bytes >= bytes)
+        texture_external_bytes -= bytes;
+    else
+        texture_external_bytes = 0;
+    SDL_UnlockMutex(texture_external_mutex);
+}
+
+static size_t texture_rgba_bytes(int width, int height)
+{
+    if (width <= 0 || height <= 0 ||
+        (size_t)width > SIZE_MAX / (size_t)height / 4u)
+        return 0;
+    return (size_t)width * (size_t)height * 4u;
+}
 
 static void texture_decode_job_free(PcTextureDecodeJob* job)
 {
@@ -729,6 +783,9 @@ static void texture_decode_job_free(PcTextureDecodeJob* job)
     free(job->clut);
     free(job->rgba);
     free(job->hd_idx);
+    free(job->hd_rgba);
+    pcTexReplaceFree(job->replace_rgba);
+    texture_external_release(job->external_alloc_bytes);
     free(job);
 }
 
