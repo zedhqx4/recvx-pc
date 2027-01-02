@@ -86,7 +86,7 @@ void Ps2SwapDBuff()
             if (Ps2_vcount > before)
             {
                 if (presented == 0) pcVideoPresentHold();
-                else pcVideoPresentRepeat();
+                else if (pcVideo60FpsEnabled()) pcVideoPresentRepeat();
                 presented++;
             }
         }

@@ -1085,6 +1085,16 @@ int pcVideoPumpEvents(void)
             SDL_ShowCursor(SDL_ENABLE);
         }
 
+        /* F1: toggle 60 Hz presentation live; this is session-only and does not rewrite recvx.ini. */
+        if ((ev.type == SDL_EVENT_KEY_DOWN) && !ev.key.repeat && (ev.key.scancode == SDL_SCANCODE_F1))
+        {
+            video_settings();
+            video_cfg.fps_unlock = !video_cfg.fps_unlock;
+            pcLog("video: 60fps presentation %s (F1)", video_cfg.fps_unlock ? "enabled" : "disabled");
+            title_notice_show(video_cfg.fps_unlock ? "60 FPS PRESENTATION: ON" : "60 FPS PRESENTATION: OFF");
+            continue;
+        }
+
         /* F8: save the next 8 rendered frames as recvx_burst_K.bmp (half size) to catch one-frame artifacts */
         /* F7 (solo con perf_log=1; F9 es "volver al titulo"): marca el frame actual en perf_frames.csv (columna mark) cuando notes un tiron */
         if (perf.on && (ev.type == SDL_EVENT_KEY_DOWN) && !ev.key.repeat && (ev.key.scancode == SDL_SCANCODE_F7))
