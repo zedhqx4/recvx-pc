@@ -827,8 +827,12 @@ static void texture_pending_clear(void)
 {
     PcTextureDecodeJob* job;
 
-    /* The previous room's source buffers may already have been recycled. Jobs
-     * only own snapshots, but finish them before releasing those snapshots. */
+    /* The previous room's jobs are no longer useful. Mark them first so queued
+     * work can be skipped and a running TIM2 decode will not start external
+     * replacement I/O. Wait only before freeing worker-owned snapshots. */
+    for (job = texture_pending_jobs; job != NULL; job = job->next)
+        SDL_SetAtomicInt(&job->discard, 1);
+
     pcJobsWaitIdle();
 
     while ((job = texture_pending_jobs) != NULL)
