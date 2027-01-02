@@ -45,15 +45,15 @@ jobs:
 
       - name: Build Windows x86 executable
         env:
-          CPU_PROFILE: ${ github.event.inputs.cpu || 'bdver2' }
-          GRAPHICS_BACKEND: ${ github.event.inputs.backend || 'gl' }
+          CPU_PROFILE: ${{ github.event.inputs.cpu || 'bdver2' }}
+          GRAPHICS_BACKEND: ${{ github.event.inputs.backend || 'gl' }}
         run: |
           python3 pc/tools/build_mingw.py --cpu "$CPU_PROFILE" --backend "$GRAPHICS_BACKEND" --jobs 2
 
       - name: Verify Windows executables and runtime
         env:
-          CPU_PROFILE: ${ github.event.inputs.cpu || 'bdver2' }
-          GRAPHICS_BACKEND: ${ github.event.inputs.backend || 'gl' }
+          CPU_PROFILE: ${{ github.event.inputs.cpu || 'bdver2' }}
+          GRAPHICS_BACKEND: ${{ github.event.inputs.backend || 'gl' }}
         run: |
           DIR="build_pc/mingw-$CPU_PROFILE/$GRAPHICS_BACKEND"
           file "$DIR/recvx.exe"
@@ -65,6 +65,6 @@ jobs:
       - name: Upload Windows build
         uses: actions/upload-artifact@v4
         with:
-          name: recvx-pc-windows-${ github.event.inputs.cpu || 'bdver2' }-${ github.event.inputs.backend || 'gl' }
-          path: build_pc/mingw-${ github.event.inputs.cpu || 'bdver2' }/${ github.event.inputs.backend || 'gl' }/*
+          name: recvx-pc-windows-${{ github.event.inputs.cpu || 'bdver2' }}-${{ github.event.inputs.backend || 'gl' }}
+          path: build_pc/mingw-${{ github.event.inputs.cpu || 'bdver2' }}/${{ github.event.inputs.backend || 'gl' }}/*
           if-no-files-found: error
