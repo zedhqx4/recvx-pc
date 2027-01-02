@@ -103,7 +103,7 @@ PC_NATIVE_LONG_SOURCES := \
 	pc/src/pc_cdvd.c pc/src/pc_iop.c pc/src/pc_iop_tsnddrv.c \
 	pc/src/pc_sce_misc.c pc/src/pc_mpeg.c pc/src/pc_mc.c \
 	pc/src/pc_overlay.c pc/src/pc_overlay_posix.c \
-	pc/src/pc_renderer.c pc/src/pc_texture.c pc/src/pc_uvtable.c \
+	pc/src/pc_renderer.c pc/src/pc_uvtable.c \
 	pc/src/pc_texreplace.c pc/src/pc_hdtex.c
 PC_NATIVE_LONG_OBJECTS := $(patsubst %.c,$(OBJDIR)/%.o,$(PC_NATIVE_LONG_SOURCES))
 
