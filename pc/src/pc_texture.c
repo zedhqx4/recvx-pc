@@ -686,8 +686,8 @@ static unsigned int prewarm_queued, prewarm_late;
 #define PC_TEX_PREWARM_MAX_BYTES (64u * 1024u * 1024u)
 /* External replacement images are optional worker outputs. Bound retained decoded
  * replacements separately so a room with many HD assets cannot consume unbounded RAM. */
-#define PC_TEX_PREWARM_MAX_EXTRA_BYTES (64u * 1024u * 1024u)
-#define PC_TEX_PREWARM_MAX_EXTRA_IMAGE_BYTES (32u * 1024u * 1024u)
+#define PC_TEX_PREWARM_MAX_EXTRA_BYTES (128u * 1024u * 1024u)
+#define PC_TEX_PREWARM_MAX_EXTRA_IMAGE_BYTES (64u * 1024u * 1024u)
 
 enum
 {
